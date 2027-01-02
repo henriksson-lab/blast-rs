@@ -207,6 +207,7 @@ impl ILineReader for CStreamLineReaderConverter {
 }
 
 /// The two kinds of readers of `CBlastFastaInputSource`
+#[allow(clippy::large_enum_variant)] // there is one for each input
 enum EInputReader {
     Blast(CBlastInputReader),
     Customized(CCustomizedFastaReader),
@@ -301,11 +302,10 @@ impl CBlastFastaInputSource {
             // An entry made from an id doesn't go through the FASTA reader, whose mask then stays not set
             *lcase_mask = Some(self.m_InputReader.get().fasta().take_mask().unwrap_or_default());
         }
-        if let Some(mask) = lcase_mask {
-            if !matches!(mask, CSeq_loc::e_not_set) {
+        if let Some(mask) = lcase_mask
+            && !matches!(mask, CSeq_loc::e_not_set) {
                 mask.set_strand(eNa_strand_plus);
             }
-        }
         match &self.m_InputReader {
             EInputReader::Blast(CBlastInputReader { m_Object: Some(object), .. }) => scope.add_top_level_seq_entry_of(&seq_entry, object, CObjectManager::kPriority_Default)?,
             _ => scope.add_top_level_seq_entry(&seq_entry, CObjectManager::kPriority_Default)?,

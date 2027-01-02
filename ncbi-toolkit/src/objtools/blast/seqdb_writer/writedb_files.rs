@@ -274,7 +274,7 @@ impl CWriteDB_IndexFile {
         debug_assert!(self.m_Created);
 
         let use_lmdb = self.m_Version == eBDB_Version5;
-        let format_version = self.m_Version as i32;
+        let format_version = self.m_Version;
         let seq_type = if self.m_Protein { 1 } else { 0 };
 
         // Pad the date string so that the offsets start at a multiple of 8.

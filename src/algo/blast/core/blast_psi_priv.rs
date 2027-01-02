@@ -2054,9 +2054,9 @@ pub fn s_column_specific_pseudocounts(
 ) -> f64 {
     let mut column_probabilities_initial: [f64; EFFECTIVE_ALPHABET as usize] = [0.0; EFFECTIVE_ALPHABET as usize];
     let mut column_probabilities_adjusted: [f64; EFFECTIVE_ALPHABET as usize] = [0.0; EFFECTIVE_ALPHABET as usize];
-    let relative_entropy: f64; /*relative entropy of this column to background probs.*/
-    let alpha: f64; /*intermediate term*/
-    let pseudo_denominator: f64; /*intermediate term*/
+     /*relative entropy of this column to background probs.*/
+     /*intermediate term*/
+     /*intermediate term*/
     /* Constant values, were #defines in posit.c */
     let k_pseudo_mult: f64 = 500.0; /* Was PSEUDO_MULTIPLIER */
     let k_pseudo_numerator: f64 = 0.0457; /*numerator of entropy-based method, was PSEUDO_NUMERATOR */
@@ -2073,9 +2073,9 @@ pub fn s_column_specific_pseudocounts(
         background_probabilities,
         observations,
     );
-    relative_entropy = s_compute_relative_entropy(&column_probabilities_adjusted, background_probabilities);
-    pseudo_denominator = pow(relative_entropy, k_pseudo_exponent);
-    alpha = k_pseudo_numerator / pseudo_denominator;
+    let relative_entropy: f64 = s_compute_relative_entropy(&column_probabilities_adjusted, background_probabilities);
+    let pseudo_denominator: f64 = pow(relative_entropy, k_pseudo_exponent);
+    let alpha: f64 = k_pseudo_numerator / pseudo_denominator;
     if alpha < 1.0 - kPosEpsilon {
         k_pseudo_mult * alpha / (1.0 - alpha)
     } else {
@@ -2095,11 +2095,11 @@ pub fn s_effective_observations(
     let mut indep: f64; /*number of independent observations to return*/
     /*half the number of columns in the interval, rounded
     down*/
-    let half_num_columns: i32;
+    
     /*total number of distinct letters in columns
     used*/
     let mut total_distinct_counts: i32;
-    let ave_distinct_aa: f64; /*average number of distinct letters in columns used*/
+     /*average number of distinct letters in columns used*/
     /*how many of the columns had their
     distinct count totaled so far*/
     let mut columns_accounted_for: i32;
@@ -2115,7 +2115,7 @@ pub fn s_effective_observations(
     /*  Calculate the average number of distinct amino acids in the half of the
     columns within the block in question with the most distinct amino acids;
     +2 in the parentheses is for rounding up.*/
-    half_num_columns = MAX(1, (extent.right - extent.left + 2) / 2);
+    let half_num_columns: i32 = MAX(1, (extent.right - extent.left + 2) / 2);
     let distinct_distrib = &seq_weights.pos_distinct_distrib[column_number as usize];
     k = EFFECTIVE_ALPHABET;
     columns_accounted_for = 0;
@@ -2134,7 +2134,7 @@ pub fn s_effective_observations(
         }
         k -= 1;
     }
-    ave_distinct_aa = total_distinct_counts as f64 / columns_accounted_for as f64;
+    let ave_distinct_aa: f64 = total_distinct_counts as f64 / columns_accounted_for as f64;
 
     /*    Then use the following code to calculate the number of
     independent observations corresponding to

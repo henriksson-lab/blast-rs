@@ -270,7 +270,7 @@ fn s_seq_db_map_na2_to_na8(buf2bit: &[u8], buf8bit: &mut [u8], range: &SSeqDBSli
     if whole_chars_begin <= whole_chars_end {
         let whole;
         (whole, buf8bit) = buf8bit.split_at_mut((whole_chars_end - whole_chars_begin) as usize * 4);
-        for (bases, input) in whole.chunks_exact_mut(4).zip(&buf2bit[whole_chars_begin as usize..whole_chars_end as usize]) {
+        for (bases, input) in whole.as_chunks_mut::<4>().0.iter_mut().zip(&buf2bit[whole_chars_begin as usize..whole_chars_end as usize]) {
             bases.copy_from_slice(&expanded[*input as usize]);
         }
 
@@ -356,16 +356,14 @@ fn s_seq_db_rebuild_dna_na4(buf4bit: &mut [u8], amb_chars: &[i32]) {
     let mut i = 1;
     while i < amb_num + 1 {
         let char_r = s_res_val(amb_chars, i) as u8;
-        let row_len;
-        let position;
+        
+        
 
-        if new_format {
-            row_len = s_res_len_new(amb_chars, i) as i32;
-            position = s_res_pos_new(amb_chars, i) as i32;
+        let (row_len, position) = if new_format {
+            (s_res_len_new(amb_chars, i) as i32, s_res_pos_new(amb_chars, i) as i32)
         } else {
-            row_len = s_res_len_old(amb_chars, i) as i32;
-            position = s_res_pos_old(amb_chars, i) as i32;
-        }
+            (s_res_len_old(amb_chars, i) as i32, s_res_pos_old(amb_chars, i) as i32)
+        };
 
         let pos = position / 2;
         let mut rem = position & 1; // 0 or 1
@@ -413,16 +411,14 @@ fn s_seq_db_rebuild_dna_na8(seq: &mut [u8], amb_chars: &[i32], region: &SSeqDBSl
     let mut i = 1;
     while i < amb_num + 1 {
         let trans_ch = s_res_val(amb_chars, i) as u8;
-        let row_len;
-        let position;
+        
+        
 
-        if new_format {
-            row_len = s_res_len_new(amb_chars, i) as i32 + 1;
-            position = s_res_pos_new(amb_chars, i) as i32;
+        let (row_len, position) = if new_format {
+            (s_res_len_new(amb_chars, i) as i32 + 1, s_res_pos_new(amb_chars, i) as i32)
         } else {
-            row_len = s_res_len_old(amb_chars, i) as i32 + 1;
-            position = s_res_pos_old(amb_chars, i) as i32;
-        }
+            (s_res_len_old(amb_chars, i) as i32 + 1, s_res_pos_old(amb_chars, i) as i32)
+        };
 
         i += 1;
         if new_format {
@@ -592,11 +588,10 @@ fn s_seq_db_mask_sequence(seq: &mut [u8], masks: Option<&TSequenceRanges>, mask_
 
 /// Mark the ends of a range that is fetched.
 fn s_set_fences(seq: &mut [u8], begin: i32, end: i32) {
-    if begin != 0 {
-        if let Some(c) = seq.get_mut(begin as usize - 1) {
+    if begin != 0
+        && let Some(c) = seq.get_mut(begin as usize - 1) {
             *c = FENCE_SENTRY;
         }
-    }
     if let Some(c) = seq.get_mut(end as usize) {
         *c = FENCE_SENTRY;
     }
@@ -636,7 +631,7 @@ pub fn seq_db_unpack_ambiguities(sequence: &[u8], ambiguities: &[u8], result: &m
     }
 
     // The code in this block is derived from x_GetAmbChar().
-    let ambchars: Vec<i32> = ambiguities.chunks_exact(4).map(|c| i32::from_be_bytes(c.try_into().unwrap())).collect();
+    let ambchars: Vec<i32> = ambiguities.as_chunks().0.iter().map(|c| i32::from_be_bytes(*c)).collect();
 
     // Combine and translate to 8 bits per base.
     let range = SSeqDBSlice { begin: 0, end: base_length };
@@ -667,11 +662,10 @@ fn s_include_defline_taxid(def: &CBlast_def_line, user_tax_ids: &BTreeSet<TTaxId
 /// Returns false if a mask leaves out this kind of defline.
 fn s_include_defline_mask_filter(def: &CBlast_def_line, mask: i32) -> bool {
     for seqid in &def.seqid {
-        if mask & fExcludeModel != 0 {
-            if seqid.identify(CSeq_id::fParse_AnyRaw | CSeq_id::fParse_AnyLocal) & CSeq_id::fAcc_predicted != 0 {
+        if mask & fExcludeModel != 0
+            && seqid.identify(CSeq_id::fParse_AnyRaw | CSeq_id::fParse_AnyLocal) & CSeq_id::fAcc_predicted != 0 {
                 return false;
             }
-        }
     }
     true
 }
@@ -945,12 +939,11 @@ impl CSeqDBVol {
                 continue;
             }
 
-            if use_taxinfo_cache {
-                if let Some(desc) = self.m().m_tax_cache.lookup(taxid) {
+            if use_taxinfo_cache
+                && let Some(desc) = self.m().m_tax_cache.lookup(taxid) {
                     taxonomy.push(desc.clone());
                     continue;
                 }
-            }
 
             let mut tnames = SSeqDBTaxInfo::new(taxid);
             let found_taxid_in_taxonomy_blastdb = match CSeqDBTaxInfo::get_tax_names(taxid, &mut tnames) {
@@ -1107,7 +1100,7 @@ impl CSeqDBVol {
         oid: i32,
         nucl_code: i32,
         region: Option<&SSeqDBSlice>,
-        mut masks: Option<&mut TSequenceRanges>,
+        masks: Option<&mut TSequenceRanges>,
     ) -> Result<(B, i32), CException> {
         let mut buffer: B;
 
@@ -1151,11 +1144,10 @@ impl CSeqDBVol {
             let mut range_set = None;
             {
                 let cache = self.m_range_cache.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(r) = cache.get(&oid) {
-                    if region.is_none() && !r.m_ranges.is_empty() && CSeqDBRangeList::immediate_length() < base_length {
+                if let Some(r) = cache.get(&oid)
+                    && region.is_none() && !r.m_ranges.is_empty() && CSeqDBRangeList::immediate_length() < base_length {
                         range_set = Some(r.m_ranges.clone());
                     }
-                }
             }
 
             match range_set {
@@ -1193,7 +1185,7 @@ impl CSeqDBVol {
         }
 
         // Clear the masks so that they are not applied twice.
-        if let Some(masks) = masks.as_deref_mut() {
+        if let Some(masks) = masks {
             masks.clear();
         }
 
@@ -1206,7 +1198,7 @@ impl CSeqDBVol {
         oid: i32,
         nucl_code: i32,
         partial_ranges: &TSequenceRanges,
-        mut masks: Option<&mut TSequenceRanges>,
+        masks: Option<&mut TSequenceRanges>,
     ) -> Result<(B, i32), CException> {
         if partial_ranges.size() == 0 {
             NCBI_THROW!(CSeqDBException, eFileErr, "Error: Empty partial fetching ranges.");
@@ -1245,7 +1237,7 @@ impl CSeqDBVol {
             whole[base_length as usize + 1] = 15;
         }
 
-        if let Some(masks) = masks.as_deref_mut() {
+        if let Some(masks) = masks {
             masks.clear();
         }
         Ok((buffer, base_length))
@@ -1432,11 +1424,10 @@ impl CSeqDBVol {
                 have_memb = have_user && have_volume;
             }
 
-            if have_memb {
-                if let Some(l) = m.m_user_gi_list.as_ref().filter(|l| l.get_num_tax_ids() > 0) {
+            if have_memb
+                && let Some(l) = m.m_user_gi_list.as_ref().filter(|l| l.get_num_tax_ids() > 0) {
                     have_memb = s_include_defline_taxid(defline, l.get_tax_ids_list());
                 }
-            }
             if !have_memb && !m.m_volume_gi_lists.is_empty() {
                 for vtaxid in &m.m_volume_gi_lists {
                     if vtaxid.get_num_tax_ids() > 0 {
@@ -1447,11 +1438,10 @@ impl CSeqDBVol {
                     }
                 }
             }
-            if have_memb {
-                if let Some(l) = m.m_negative_list.as_ref().filter(|l| l.get_num_tax_ids() > 0) {
+            if have_memb
+                && let Some(l) = m.m_negative_list.as_ref().filter(|l| l.get_num_tax_ids() > 0) {
                     have_memb = s_include_defline_negative_taxid(defline, l.get_tax_ids_list());
                 }
-            }
             if have_memb && m.m_oid_mask_type != 0 {
                 have_memb = s_include_defline_mask_filter(defline, m.m_oid_mask_type);
             }
@@ -1523,8 +1513,8 @@ impl CSeqDBVol {
         if adjust_oids && self.m_vol_start != 0 {
             for dl in bdls.iter_mut() {
                 for id in &mut dl.seqid {
-                    if let CSeq_id::e_General(dbt) = id {
-                        if dbt.db == b"BL_ORD_ID" {
+                    if let CSeq_id::e_General(dbt) = id
+                        && dbt.db == b"BL_ORD_ID" {
                             let vol_oid = dbt.tag.get_id()?;
                             dbt.tag = CObject_id::e_Id(self.m_vol_start + vol_oid);
 
@@ -1532,7 +1522,6 @@ impl CSeqDBVol {
                                 *changed = true;
                             }
                         }
-                    }
                 }
             }
         }
@@ -1594,9 +1583,9 @@ impl CSeqDBVol {
             // This is probably unnecessary
             let total = total & 0x7FFFFFFF;
 
-            let amb_chars: Vec<i32> = buffer.chunks_exact(4).take(total as usize).map(seq_db_get_std_ord).collect();
+            let amb_chars: Vec<i32> = buffer.as_chunks::<4>().0.iter().take(total as usize).map(|c| seq_db_get_std_ord(c)).collect();
             // The first number is that of the others, or in the new format of pairs of others.
-            if !amb_chars.first().is_some_and(|&n| (n & 0x7FFFFFFF) as usize <= amb_chars.len() - 1) {
+            if !amb_chars.first().is_some_and(|&n| ((n & 0x7FFFFFFF) as usize) < amb_chars.len()) {
                 return Err(s_damaged(&self.x_seq()?.m_file_name));
             }
             Ok(amb_chars)
@@ -2130,13 +2119,12 @@ impl CSeqDBVol {
 
         let r = cache.entry(oid).or_default();
 
-        if r.m_ranges.is_empty() {
-            if offset_ranges.is_empty() && !cache_data {
+        if r.m_ranges.is_empty()
+            && offset_ranges.is_empty() && !cache_data {
                 // Nothing to do; there is no need to keep an empty list.
                 cache.remove(&oid);
                 return;
             }
-        }
 
         r.set_ranges(offset_ranges, append_ranges, cache_data);
     }

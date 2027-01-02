@@ -58,3 +58,9 @@ impl CSeqMaskerUsetArray {
         if r == ud.len() || ud[r][0] != unit { 0 } else { ud[r][1] }
     }
 }
+
+impl Default for CSeqMaskerUsetArray {
+    fn default() -> Self {
+        Self::new()
+    }
+}

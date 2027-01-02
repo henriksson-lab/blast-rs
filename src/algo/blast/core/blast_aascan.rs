@@ -187,7 +187,7 @@ fn collect_compressed(
         Index calculation done in two steps to let the CPU do
         out-of-order execution. */
         let index = shifted + compressed_char;
-        shifted = (index as i64 * recip as i64 >> 32) as i32;
+        shifted = ((index as i64 * recip as i64) >> 32) as i32;
 
         words[num_words % BLOCK] = (index, k as u32);
         /* PV_TEST() without its sign extension, for which the next word would wait */
@@ -270,7 +270,7 @@ pub fn s_blast_compressed_aa_scan_subject(
         }
 
         next_char = if s <= s_last { letters[s + word_length as usize - 1] } else { 0 };
-        preshift = (index as i64 * recip as i64 >> 32) as i32;
+        preshift = ((index as i64 * recip as i64) >> 32) as i32;
 
         /* main scanning loop */
         while s <= s_last {
@@ -296,7 +296,7 @@ pub fn s_blast_compressed_aa_scan_subject(
                     }
 
                     index = preshift + compressed_char;
-                    preshift = (index as i64 * recip as i64 >> 32) as i32;
+                    preshift = ((index as i64 * recip as i64) >> 32) as i32;
                     skip -= 1;
                     s += 1;
                 }
@@ -334,7 +334,7 @@ pub fn s_blast_compressed_aa_scan_subject(
                             /* the number of hits in the linked list of cells has
                             1 added to it; the extra hit was spilled from the
                             backbone when the list was first created */
-                            let first_cell_entries = (numhits - 3 & COMPRESSED_HITS_CELL_MASK) as usize;
+                            let first_cell_entries = ((numhits - 3) & COMPRESSED_HITS_CELL_MASK) as usize;
 
                             /* copy hits from backbone */
                             rest[0] = hit(backbone_cell.query_offsets[0]);
@@ -411,12 +411,12 @@ pub extern "C-unwind" fn blast_rps_scan_subject(
     offset: &mut i32,
 ) -> i32 {
     let mut index: i32;
-    let table_correction: i32;
+    
     /* offsets into the sequence, where the original has pointers */
     let mut s: i32;
     let letters: &[u8] = &sequence.sequence;
-    let s_first: i32;
-    let s_last: i32;
+    
+    
     /* number of hits found for a given subject
     offset */
     let mut numhits: i32 = 0;
@@ -440,15 +440,15 @@ pub extern "C-unwind" fn blast_rps_scan_subject(
         index += 1;
     }
 
-    s_first = *offset;
-    s_last = sequence.length - lookup.wordsize;
+    let s_first: i32 = *offset;
+    let s_last: i32 = sequence.length - lookup.wordsize;
     let pv: &[u32] = lookup.pv.as_deref().unwrap_or_default();
 
     /* Calling code expects the returned sequence offsets to refer to the
     *first letter* in a word. The legacy RPS blast lookup table stores
     offsets to the *last* letter in each word, and so a correction is
     needed */
-    table_correction = lookup.wordsize - 1;
+    let table_correction: i32 = lookup.wordsize - 1;
 
     /* prime the index */
     index = compute_table_index(lookup.wordsize - 1, lookup.charsize, &letters[s_first as usize..][..lookup.wordsize as usize - 1]);
@@ -524,13 +524,13 @@ pub extern "C-unwind" fn blast_choose_protein_scan_subject(lookup_wrap: &mut Loo
         let lut = lookup_wrap.table_mut::<BlastAaLookupTable>();
         /* normal backbone */
         if lut.bone_type() == eBackbone {
-            (*lut).scansub_callback = Some(s_blast_aa_scan_subject);
+            lut.scansub_callback = Some(s_blast_aa_scan_subject);
         } else {
             /* small bone*/
-            (*lut).scansub_callback = Some(s_blast_small_aa_scan_subject);
+            lut.scansub_callback = Some(s_blast_small_aa_scan_subject);
         }
     } else if lookup_wrap.lut_type() == eCompressedAaLookupTable {
         let lut = lookup_wrap.table_mut::<BlastCompressedAaLookupTable>();
-        (*lut).scansub_callback = Some(s_blast_compressed_aa_scan_subject);
+        lut.scansub_callback = Some(s_blast_compressed_aa_scan_subject);
     }
 }

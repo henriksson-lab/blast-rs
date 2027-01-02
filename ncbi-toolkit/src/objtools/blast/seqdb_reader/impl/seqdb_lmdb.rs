@@ -170,12 +170,11 @@ impl CBlastLMDBManager {
                 list.len() - 1
             }
         };
-        if let Some(opened) = opened {
-            if !opened.load(Relaxed) {
+        if let Some(opened) = opened
+            && !opened.load(Relaxed) {
                 list[i].m_count += 1;
                 opened.store(true, Relaxed);
             }
-        }
         f(&list[i])
     }
 
@@ -338,11 +337,10 @@ impl CSeqDBLMDB {
             let txn = lmdb::txn::begin_rdonly(&env)?;
             let mut cursor = lmdb::cursor::open(&txn, dbi)?;
             for i in 0..accessions.len() {
-                if cursor.find(&accessions[i])? {
-                    if let Some((_k, val)) = cursor.get(MDB_GET_CURRENT)? {
+                if cursor.find(&accessions[i])?
+                    && let Some((_k, val)) = cursor.get(MDB_GET_CURRENT)? {
                         oids[i] = s_get_oid(val);
                     }
-                }
             }
         }
         CBlastLMDBManager::get_instance().close_env(&self.m_lmdb_file);
@@ -440,8 +438,8 @@ impl CSeqDBLMDB {
         for offset in &offsets {
             let list = oid_file.get_data().get(*offset as usize..).and_then(|l| l.split_first_chunk::<4>()).ok_or_else(damaged)?;
             let num_of_oids = u32::from_ne_bytes(*list.0) as usize;
-            for oid in list.1.get(..num_of_oids * 4).ok_or_else(damaged)?.chunks_exact(4) {
-                let oid = u32::from_ne_bytes(*oid.first_chunk().unwrap());
+            for oid in list.1.get(..num_of_oids * 4).ok_or_else(damaged)?.as_chunks().0 {
+                let oid = u32::from_ne_bytes(*oid);
                 let found = oids_set.get_mut(oid as usize).ok_or_else(damaged)?;
                 if !*found {
                     oids.push(oid as TOid);
@@ -455,11 +453,7 @@ impl CSeqDBLMDB {
             oids.sort_unstable();
         } else {
             oids.clear();
-            for i in 0..oids_set.len() {
-                if oids_set[i] {
-                    oids.push(i as TOid);
-                }
-            }
+            oids.extend(oids_set.iter().enumerate().filter(|(_, is_set)| **is_set).map(|(i, _)| i as TOid));
         }
         Ok(())
     }
@@ -635,7 +629,7 @@ impl<'a> CLookupTaxIds<'a> {
     fn get_tax_id_list_for_oid(&self, oid: TOid, taxid_list: &mut Vec<TTaxId>) -> Result<(), CException> {
         taxid_list.clear();
         let data = s_lookup_data(self.m_index, self.m_data, oid, 4, self.m_file)?;
-        taxid_list.extend(data.chunks_exact(4).map(|t| TTaxId::from_ne_bytes(*t.first_chunk().unwrap())));
+        taxid_list.extend(data.as_chunks().0.iter().map(|t| TTaxId::from_ne_bytes(*t)));
         Ok(())
     }
 }

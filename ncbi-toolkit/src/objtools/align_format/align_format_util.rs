@@ -900,7 +900,7 @@ impl CAlignFormatUtil {
             let chunk_vec = salv.get_aln_chunks(row, &salv.get_seq_aln_range(0)?, 0)?;
             for i in 0..chunk_vec.size() {
                 let chunk = chunk_vec.at(i);
-                let chunk_length = chunk.get_aln_range().get_length() as i32;
+                let chunk_length = chunk.get_aln_range().get_length();
                 // Gaps are counted on all rows: gap can only be in one of the rows for any given segment.
                 if chunk.is_gap() {
                     num_gap_opens += 1;
@@ -1291,7 +1291,7 @@ impl CAlignFormatUtil {
         if Self::x_registry().is_none() {
             Self::init_config()?;
         }
-        let Some(reg) = Self::x_registry() else { return Ok(Self::get_url_default(url_name, index)?) }; // can't read .ncbrc file
+        let Some(reg) = Self::x_registry() else { return Self::get_url_default(url_name, index) }; // can't read .ncbrc file
         let l_secion_name = b"BLASTFMTUTIL";
         let mut l_base_dir = reg.get(l_secion_name, b"INCLUDE_BASE_DIR");
         if !l_base_dir.is_empty() && l_base_dir.last() != Some(&b'/') {
@@ -1386,7 +1386,7 @@ impl CAlignFormatUtil {
         ncbism_unpack(packed_mtx, &mut mtx);
         for &i in k_PSymbol {
             for &j in k_PSymbol {
-                retval[(i as usize, j as usize)] = mtx.s[i as usize][j as usize] as i32;
+                retval[(i as usize, j as usize)] = mtx.s[i as usize][j as usize];
             }
         }
         const STAR: usize = b'*' as usize;
@@ -1418,18 +1418,18 @@ impl CAlignFormatUtil {
     /// Calculates the number of spaces and adds them to the parameter value
     pub fn add_spaces(param_val: &[u8], max_param_val_length: usize, spaces_format_flag: i32) -> string {
         let mut param_val = param_val.to_vec();
-        let space_string;
-        if max_param_val_length >= param_val.len() {
+        
+        let space_string = if max_param_val_length >= param_val.len() {
             let mut num_spaces = max_param_val_length - param_val.len() + 1;
             if spaces_format_flag & eSpacePosToCenter != 0 {
                 num_spaces /= 2;
             }
-            space_string = vec![b' '; num_spaces];
+            vec![b' '; num_spaces]
         } else {
             param_val.truncate(max_param_val_length.wrapping_sub(3));
             param_val.extend_from_slice(b"...");
-            space_string = b" ".to_vec();
-        }
+            b" ".to_vec()
+        };
         if spaces_format_flag & eSpacePosAtLineEnd != 0 {
             param_val = STR!(param_val, space_string);
         } else if spaces_format_flag & eSpacePosToCenter != 0 {

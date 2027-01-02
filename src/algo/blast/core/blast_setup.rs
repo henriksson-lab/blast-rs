@@ -47,7 +47,7 @@ pub fn blast_score_blk_kbp_gapped_calc(
         scoring_options->reward, scoring_options->penalty,
         sbp->kbp_std[index], &(sbp->round_down), error_return); */
     } else if sbp.gbp.is_some() {
-        retval = blast_gumbel_blk_calc(sbp.gbp.as_deref_mut(), scoring_options.gap_open, scoring_options.gap_extend, (&sbp.name).as_ref().map(CText::as_text), error_return.as_deref_mut());
+        retval = blast_gumbel_blk_calc(sbp.gbp.as_deref_mut(), scoring_options.gap_open, scoring_options.gap_extend, sbp.name.as_ref().map(CText::as_text), error_return.as_deref_mut());
     }
     if retval != 0 {
         return retval;
@@ -80,9 +80,9 @@ pub fn blast_score_blk_kbp_gapped_calc(
                 retval = blast_karlin_blk_nucl_gapped_calc(&mut kbp_gap, scoring_options.gap_open, scoring_options.gap_extend, scoring_options.reward as i32, scoring_options.penalty as i32, kbp_std, &mut sbp.round_down, error_return.as_deref_mut());
             }
         } else {
-            retval = blast_karlin_blk_gapped_calc(Some(&mut *kbp_gap), scoring_options.gap_open, scoring_options.gap_extend, (&sbp.name).as_ref().map(CText::as_text), error_return.as_deref_mut());
+            retval = blast_karlin_blk_gapped_calc(Some(&mut *kbp_gap), scoring_options.gap_open, scoring_options.gap_extend, sbp.name.as_ref().map(CText::as_text), error_return.as_deref_mut());
         }
-        (&mut sbp.kbp_gap_std).as_mut().unwrap()[index as usize] = Some(kbp_gap.clone());
+        sbp.kbp_gap_std.as_mut().unwrap()[index as usize] = Some(kbp_gap.clone());
         if retval != 0 {
             return retval;
         }
@@ -90,7 +90,7 @@ pub fn blast_score_blk_kbp_gapped_calc(
         /* For right now, copy the contents from kbp_gap_std to
          * kbp_gap_psi (as in old code - BLASTSetUpSearchInternalByLoc) */
         if program != eBlastTypeBlastn && program != eBlastTypeMapping {
-            (&mut sbp.kbp_gap_psi).as_mut().unwrap()[index as usize] = Some(kbp_gap);
+            sbp.kbp_gap_psi.as_mut().unwrap()[index as usize] = Some(kbp_gap);
         }
         index += 1;
     }
@@ -121,13 +121,13 @@ pub fn s_phi_score_blk_fill(
     }
     /* For PHI BLAST, the H value is not used, but it is not allowed to be 0,
     so set it to 1. */
-    (&mut sbp.kbp_gap_std).as_mut().unwrap()[0] = Some(Box::new(Blast_KarlinBlk { h: 1.0, ..Default::default() }));
+    sbp.kbp_gap_std.as_mut().unwrap()[0] = Some(Box::new(Blast_KarlinBlk { h: 1.0, ..Default::default() }));
     /* Point both non-allocated Karlin block arrays to kbp_gap_std. */
     sbp.set_kbp_gap(KbpArray::GAP_STD);
 
     /* This is populated so that the checks for valid contexts don't fail,
      * note that this field is not used at all during a PHI-BLAST search */
-    (&mut sbp.sfp).as_mut().unwrap()[0] = blast_score_freq_new(sbp.loscore, sbp.hiscore);
+    sbp.sfp.as_mut().unwrap()[0] = blast_score_freq_new(sbp.loscore, sbp.hiscore);
 
     /* Ideal Karlin block is filled unconditionally. */
     status = blast_score_blk_kbp_ideal_calc(Some(&mut *sbp));
@@ -135,8 +135,8 @@ pub fn s_phi_score_blk_fill(
         return status;
     }
 
-    let kbp: &mut Blast_KarlinBlk = (&mut sbp.kbp_gap_std).as_mut().unwrap()[0].as_mut().unwrap();
-    let matrix = (&options.matrix).as_deref();
+    let kbp: &mut Blast_KarlinBlk = sbp.kbp_gap_std.as_mut().unwrap()[0].as_mut().unwrap();
+    let matrix = options.matrix.as_deref();
     if matrix == Some(c"BLOSUM62") {
         kbp.param_c = 0.50;
         if 11 == options.gap_open && 1 == options.gap_extend {
@@ -355,7 +355,7 @@ pub extern "C-unwind" fn blast_score_blk_matrix_init(
     } else {
         sbp.read_in_matrix = TRUE;
         blast_score_set_ambig_res(Some(&mut *sbp), b'X');
-        sbp.name = blast_str_to_upper((&scoring_options.matrix).as_ref().map(CText::as_text));
+        sbp.name = blast_str_to_upper(scoring_options.matrix.as_ref().map(CText::as_text));
     }
     status = blast_score_blk_matrix_fill(sbp, get_path);
     if status != 0 {
@@ -386,8 +386,8 @@ pub fn s_jumper_score_blk_fill(
             continue;
         }
 
-        (&mut sbp.sfp).as_mut().unwrap()[context as usize] = None;
-        (&mut sbp.kbp_std).as_mut().unwrap()[context as usize] = (&sbp.kbp_ideal).clone();
+        sbp.sfp.as_mut().unwrap()[context as usize] = None;
+        sbp.kbp_std.as_mut().unwrap()[context as usize] = sbp.kbp_ideal.clone();
         context += 1;
     }
     sbp.set_kbp(KbpArray::STD);
@@ -400,7 +400,7 @@ pub fn s_jumper_score_blk_fill(
 
     let mut kbp: Box<Blast_KarlinBlk> = Box::default();
     status = blast_karlin_blk_nucl_gapped_calc(&mut kbp, BLAST_GAP_OPEN_MEGABLAST, BLAST_GAP_EXTN_MEGABLAST, BLAST_REWARD, BLAST_PENALTY, karlin_blk(&sbp.kbp_std, context as usize), &mut sbp.round_down, error_return);
-    (&mut sbp.kbp_gap_std).as_mut().unwrap()[context as usize] = Some(kbp.clone());
+    sbp.kbp_gap_std.as_mut().unwrap()[context as usize] = Some(kbp.clone());
     if status != 0 {
         return status;
     }
@@ -412,7 +412,7 @@ pub fn s_jumper_score_blk_fill(
             continue;
         }
 
-        (&mut sbp.kbp_gap_std).as_mut().unwrap()[context as usize] = Some(kbp.clone());
+        sbp.kbp_gap_std.as_mut().unwrap()[context as usize] = Some(kbp.clone());
         context += 1;
     }
     sbp.set_kbp_gap(KbpArray::GAP_STD);
@@ -521,7 +521,7 @@ pub extern "C-unwind" fn blast_setup_validate(
             valid_context_found = TRUE;
         } else if let Some(score_blk) = score_blk {
             debug_assert!(score_blk.kbp().is_none_or(|kbp| karlin_blk_of(kbp, index).is_none()));
-            debug_assert!((&score_blk.sfp).as_ref().unwrap()[index as usize].is_none());
+            debug_assert!(score_blk.sfp.as_ref().unwrap()[index as usize].is_none());
             if let Some(kbp_gap) = score_blk.kbp_gap() {
                 debug_assert!(karlin_blk_of(kbp_gap, index).is_none());
             }
@@ -530,9 +530,9 @@ pub extern "C-unwind" fn blast_setup_validate(
     }
 
     if valid_context_found != 0 {
-        return 0;
+        0
     } else {
-        return 1;
+        1
     }
 }
 
@@ -568,7 +568,7 @@ pub fn blast_main_set_up(
     let mut status: i16 = 0; /* return value */
     let mut filter_maskloc: Option<Box<BlastMaskLoc>> = None; /* Local variable for mask locs. */
 
-    let mut filter_options = (&qsup_options.filtering_options).as_deref();
+    let mut filter_options = qsup_options.filtering_options.as_deref();
     let mut filter_options_allocated: Option<Box<SBlastFilterOptions>> = None;
 
 
@@ -576,7 +576,7 @@ pub fn blast_main_set_up(
         *mask = None;
     }
 
-    let filter_string = (&qsup_options.filter_string).as_ref();
+    let filter_string = qsup_options.filter_string.as_ref();
     if filter_options.is_none() && filter_string.is_some() {
         status = blast_filtering_options_from_string(
             program_number,
@@ -713,7 +713,7 @@ pub fn blast_calc_eff_lengths(
     let mut alpha: f64 = 0.0;
     let mut beta: f64 = 0.0; /*alpha and beta for new scoring system */
     let mut index: i32; /* loop index. */
-    let db_num_seqs: i32; /* number of sequences in database. */
+     /* number of sequences in database. */
     let mut db_length: i64; /* total length of database. */
     let eff_len_options = eff_len_params.options;
 
@@ -726,8 +726,8 @@ pub fn blast_calc_eff_lengths(
 
     /* use overriding value from effective lengths options or the real value
     from effective lengths parameters. */
-    if (*eff_len_options).db_length > 0 {
-        db_length = (*eff_len_options).db_length;
+    if eff_len_options.db_length > 0 {
+        db_length = eff_len_options.db_length;
     } else {
         db_length = eff_len_params.real_db_length;
     }
@@ -743,14 +743,14 @@ pub fn blast_calc_eff_lengths(
     }
 
     if blast_subject_is_translated(program_number) != 0 {
-        db_length = db_length / 3;
+        db_length /= 3;
     }
 
-    if (*eff_len_options).dbseq_num > 0 {
-        db_num_seqs = (*eff_len_options).dbseq_num;
+    let db_num_seqs: i32 = if eff_len_options.dbseq_num > 0 {
+        eff_len_options.dbseq_num
     } else {
-        db_num_seqs = eff_len_params.real_num_seqs;
-    }
+        eff_len_params.real_num_seqs
+    };
 
     /* Mapping does not need length correction */
     if blast_program_is_mapping(program_number) != 0 {
@@ -778,7 +778,7 @@ pub fn blast_calc_eff_lengths(
 
     /* N.B.: the old code used kbp_gap_std instead of the kbp_gap alias (which
      * could be kbp_gap_psi), hence we duplicate that behavior here */
-    let kbp_array = if scoring_options.gapped_calculation != 0 { sbp.kbp_gap_std.as_deref().map(|kbp| &kbp[..]) } else { sbp.kbp() };
+    let kbp_array = if scoring_options.gapped_calculation != 0 { sbp.kbp_gap_std.as_deref() } else { sbp.kbp() };
     let kbp_array = kbp_array.unwrap_or_default();
 
     index = query_info.first_context;
@@ -788,7 +788,7 @@ pub fn blast_calc_eff_lengths(
 
         /* Effective search space for a given sequence/strand/frame */
         let mut effective_search_space: i64 =
-            s_get_effective_search_space_for_context(&*eff_len_options, index, blast_message.as_deref_mut());
+            s_get_effective_search_space_for_context(eff_len_options, index, blast_message.as_deref_mut());
 
         /* statistical parameters for the current context */
         let kbp = karlin_blk_of(kbp_array, index);
@@ -926,7 +926,7 @@ pub extern "C-unwind" fn blast_gap_align_set_up<'a>(
     gap_align: &mut Option<Box<BlastGapAlignStruct>>,
 ) -> i16 {
     let mut status: i16 = 0;
-    let max_subject_length: u32;
+    
     let mut min_subject_length: u32;
     let mut total_length: i64 = -1;
     let mut num_seqs: i32 = -1;
@@ -941,8 +941,8 @@ pub extern "C-unwind" fn blast_gap_align_set_up<'a>(
         if sbp.gbp.is_some() {
             let mut dbl: i64 = total_length;
             /* Override the database length or set one (e.g., blast2seq). */
-            if (*eff_len_options).db_length != 0 {
-                dbl = (*eff_len_options).db_length;
+            if eff_len_options.db_length != 0 {
+                dbl = eff_len_options.db_length;
             }
             let dbl = if blast_subject_is_translated(program_number) != 0 { dbl / 3 } else { dbl };
             /* C writes it in each thread; here the first change gives each its own block */
@@ -1004,7 +1004,7 @@ pub extern "C-unwind" fn blast_gap_align_set_up<'a>(
         min_subject_length = (total_length / num_seqs as i64) as u32;
     }
 
-    if min_subject_length <= 0 {
+    if min_subject_length == 0 {
         return BLASTERR_SUBJECT_LENGTH_INVALID as i16;
     }
 
@@ -1023,7 +1023,7 @@ pub extern "C-unwind" fn blast_gap_align_set_up<'a>(
 
     /* To initialize the gapped alignment structure, we need to know the
     maximal subject sequence length */
-    max_subject_length = blast_seq_src_get_max_seq_len(seq_src.expect("there are subjects")) as u32;
+    let max_subject_length: u32 = blast_seq_src_get_max_seq_len(seq_src.expect("there are subjects")) as u32;
 
     status = blast_gap_align_struct_new(score_params.as_deref(), ext_params.as_deref(), max_subject_length, sbp, gap_align);
     if status != 0 {
@@ -1165,7 +1165,7 @@ pub fn blast_set_phi_pattern_info(
 
     /* Save pattern probability, because it needs to be passed back to
     formatting stage, where lookup table will not be available. */
-    let pattern_info = (&mut query_info.pattern_info).as_mut().unwrap();
+    let pattern_info = query_info.pattern_info.as_mut().unwrap();
     pattern_info.probability = pattern_blk.pattern_probability;
 
     /* Also needed for formatting. */

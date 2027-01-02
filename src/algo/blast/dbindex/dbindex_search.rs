@@ -57,7 +57,7 @@ impl<'a> CNmerIterator<'a> {
     #[inline]
     fn next(&mut self) -> bool {
         if self.state_ {
-            while let Some(&letter) = self.query_.next() {
+            for &letter in self.query_.by_ref() {
                 let letter = letter as TWord;
                 self.pos_ += 1;
                 if letter < 4 {

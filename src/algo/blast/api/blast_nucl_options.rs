@@ -228,7 +228,7 @@ impl CBlastNucleotideOptionsHandle {
 
         // set out-of-frame options to invalid? values
         self.m_Opts.set_out_of_frame_mode(false)?;
-        self.m_Opts.set_frame_shift_penalty(INT2_MAX as i32)
+        self.m_Opts.set_frame_shift_penalty(INT2_MAX)
     }
 
     fn set_mb_scoring_options_defaults_impl(&self) -> Result<(), CException> {
@@ -243,7 +243,7 @@ impl CBlastNucleotideOptionsHandle {
 
         // set out-of-frame options to invalid? values
         self.m_Opts.set_out_of_frame_mode(false)?;
-        self.m_Opts.set_frame_shift_penalty(INT2_MAX as i32)
+        self.m_Opts.set_frame_shift_penalty(INT2_MAX)
     }
 
     /// Both variants differ only in the diagonal separation.

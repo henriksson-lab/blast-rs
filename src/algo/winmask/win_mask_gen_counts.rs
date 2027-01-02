@@ -345,9 +345,7 @@ impl<'a> CWinMaskCountsGenerator<'a> {
                 self.min_count = 1;
             }
 
-            for i in 0..max_count {
-                self.score_counts[i] = 0;
-            }
+            self.score_counts[..max_count].fill(0);
 
             log_post(eDiag_Error, format!("pass {passno}").as_bytes());
 
@@ -431,16 +429,12 @@ impl<'a> CWinMaskCountsGenerator<'a> {
 
                                     if unit <= runit && (unit & prefix_mask) == prefix {
                                         let c = &mut counts[(unit & suffix_mask) as usize];
-                                        if *c < 0xffffffff {
-                                            *c += 1;
-                                        }
+                                        *c = c.saturating_add(1);
                                     }
 
                                     if runit <= unit && (runit & prefix_mask) == prefix {
                                         let c = &mut counts[(runit & suffix_mask) as usize];
-                                        if *c < 0xffffffff {
-                                            *c += 1;
-                                        }
+                                        *c = c.saturating_add(1);
                                     }
                                 }
 

@@ -1271,8 +1271,8 @@ impl CDeflineGenerator {
         let Some(mapped_cds) = mapped_cds else { return Ok(None) };
         let gene_of = |data: &CSeqFeatData| if let CSeqFeatData::e_Gene(gene) = data { Some(gene.clone()) } else { None };
         // the last one
-        let xrefs = mapped_cds.get_original_feature()?.xref.iter().flatten();
-        if let Some(gene) = xrefs.filter_map(|sfx| sfx.data.as_ref().and_then(gene_of)).last() {
+        let mut xrefs = mapped_cds.get_original_feature()?.xref.iter().flatten().rev();
+        if let Some(gene) = xrefs.find_map(|sfx| sfx.data.as_ref().and_then(gene_of)) {
             return Ok(Some(gene));
         }
         self.m_Feat_Tree.add_genes_for_cds(scope, mapped_cds)?;
@@ -1481,8 +1481,7 @@ impl CDeflineGenerator {
         }
 
         // string tmp will be used in the case m_GeneralId > 0
-        if self.m_Genome == G::eGenome_plasmid && self.m_Topology == CSeq_inst::eTopology_circular {
-        } else if self.m_Genome == G::eGenome_chromosome {
+        if (self.m_Genome == G::eGenome_plasmid && self.m_Topology == CSeq_inst::eTopology_circular) || self.m_Genome == G::eGenome_chromosome {
         } else if !self.m_GeneralStr.is_empty() {
             if self.m_GeneralStr != self.m_Chromosome && (!self.m_IsWGS || self.m_GeneralStr != self.m_Plasmid) {
                 joiner.add("", &self.m_GeneralStr, eHideType);
@@ -1608,9 +1607,9 @@ impl CDeflineGenerator {
                 } else if !s_find(t, b"whole genome shotgun sequence") {
                     let o = &self.m_Organelle;
                     if !o.is_empty() && !s_find(t, o) {
-                        if (NStr::equal_nocase(o, b"mitochondrial") || NStr::equal_nocase(o, b"mitochondrion")) && (s_find(t, b"mitochondrial") || s_find(t, b"mitochondrion")) {
-                        } else if NStr::equal_nocase(o, b"chromosome") && (s_find(t, b"linkage group") || s_find(t, b"chromosome")) {
-                        } else {
+                        let has_mitochondrion = (NStr::equal_nocase(o, b"mitochondrial") || NStr::equal_nocase(o, b"mitochondrion")) && (s_find(t, b"mitochondrial") || s_find(t, b"mitochondrion"));
+                        let has_chromosome = NStr::equal_nocase(o, b"chromosome") && (s_find(t, b"linkage group") || s_find(t, b"chromosome"));
+                        if !has_mitochondrion && !has_chromosome {
                             type_ = STR!(" ", o);
                         }
                     }

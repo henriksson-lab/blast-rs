@@ -30,9 +30,9 @@ impl CLocalBlastDbAdapter {
 /// Assigns a buffer in Ncbi4na, one base to a byte, to a CSeq_data in Ncbi4na with two in a byte
 fn s_assign_buffer_to_seq_data(buffer: &[u8]) -> CSeq_data {
     let mut v4 = Vec::with_capacity(buffer.len().div_ceil(2));
-    let mut pairs = buffer.chunks_exact(2);
-    v4.extend(pairs.by_ref().map(|b| (b[0] << 4) | b[1]));
-    v4.extend(pairs.remainder().iter().map(|b| b << 4));
+    let (pairs, rest) = buffer.as_chunks();
+    v4.extend(pairs.iter().map(|[first, second]| (first << 4) | second));
+    v4.extend(rest.iter().map(|b| b << 4));
     CSeq_data::e_Ncbi4na(CNCBI4na(v4))
 }
 

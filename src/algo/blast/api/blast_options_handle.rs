@@ -155,6 +155,7 @@ macro_rules! OPTIONS_HANDLE {
         }
 
         unsafe impl $crate::algo::blast::api::blast_options_handle::OptionsHandle for $n {
+            #[allow(clippy::needless_update)] // some classes have all of the functions
             const VTBL: &'static $crate::algo::blast::api::blast_options_handle::VTable = &$crate::algo::blast::api::blast_options_handle::VTable {
                 class: &$crate::algo::blast::api::blast_options_handle::ClassInfo {
                     name: stringify!($n),

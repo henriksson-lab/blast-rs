@@ -84,7 +84,7 @@ impl CSequenceIStream for CSequenceIStreamBlastDB {
 
         if self.oid_ < self.seqdb_.get_num_oids() {
             let seq = deref(self.seqdb_.get_bioseq(self.oid_, Default::default(), None)?)?;
-            entry = Some(Arc::new(CSeq_entry::e_Seq(seq.into())));
+            entry = Some(Arc::new(CSeq_entry::e_Seq(seq)));
 
             if self.use_filter_ {
                 let ids = self.seqdb_.get_seq_ids(self.oid_)?;

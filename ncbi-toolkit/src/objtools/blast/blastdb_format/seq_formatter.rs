@@ -240,7 +240,7 @@ impl CBlastDB_Formatter for CBlastDB_SeqFormatter<'_> {
                 if self.m_DeflineFields.asn_defline {
                     let mut os = CObjectOStreamAsn::new(eFNP_Default);
                     os.write(&*df_set)?;
-                    self.m_Out.write(&os.into_bytes());
+                    self.m_Out.write(os.into_bytes());
                     return Ok(0);
                 }
 
@@ -446,7 +446,7 @@ impl CBlastDB_Formatter for CBlastDB_BioseqFormatter<'_> {
 
         let mut os = CObjectOStreamAsn::new(eFNP_Default);
         os.write(&bioseq)?;
-        self.m_Out.write(&os.into_bytes());
+        self.m_Out.write(os.into_bytes());
         Ok(0)
     }
 

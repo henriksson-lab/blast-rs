@@ -647,14 +647,13 @@ impl CSeqMap {
         if let Some(scope) = scope {
             match loc {
                 CSeq_loc::e_Int(locint) => {
-                    if locint.from == 0 && !locint.strand.is_some_and(is_reverse) {
-                        if let Some(bh) = scope.get_bioseq_handle(&locint.id)? {
+                    if locint.from == 0 && !locint.strand.is_some_and(is_reverse)
+                        && let Some(bh) = scope.get_bioseq_handle(&locint.id)? {
                             if bh.get_bioseq_length()? == locint.to.wrapping_add(1) {
                                 return bh.get_seq_map();
                             }
                             mol = bh.get_sequence_type();
                         }
-                    }
                 }
                 CSeq_loc::e_Whole(id) => {
                     if let Some(bh) = scope.get_bioseq_handle(id)? {
@@ -670,12 +669,11 @@ impl CSeqMap {
                 for seg in &ret.m_Segments[1..] {
                     if seg.m_SegType == eSeqEnd {
                         break;
-                    } else if seg.m_SegType == eSeqRef {
-                        if let Some(bh) = scope.get_bioseq_handle(ret.x_get_ref_seqid(seg)?)? {
+                    } else if seg.m_SegType == eSeqRef
+                        && let Some(bh) = scope.get_bioseq_handle(ret.x_get_ref_seqid(seg)?)? {
                             mol = bh.get_sequence_type();
                             break;
                         }
-                    }
                 }
             }
             ret.m_Mol = mol;

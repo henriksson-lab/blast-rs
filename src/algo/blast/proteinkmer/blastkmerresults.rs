@@ -156,9 +156,9 @@ impl CBlastKmerResultsSet {
 
     /// `operator[](const CSeq_id&)`: Array like acces with CSeq_id indices
     pub fn by_id(&self, ident: &CSeq_id) -> Result<Option<&Rc<CBlastKmerResults>>, CException> {
-        for i in 0..self.m_Results.len() {
-            if e_YES == ident.compare(deref(self.m_Results[i].get_seq_id())?) {
-                return Ok(Some(&self.m_Results[i]));
+        for result in &self.m_Results {
+            if e_YES == ident.compare(deref(result.get_seq_id())?) {
+                return Ok(Some(result));
             }
         }
 

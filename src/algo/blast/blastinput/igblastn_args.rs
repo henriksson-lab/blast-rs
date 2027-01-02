@@ -64,6 +64,12 @@ impl CIgBlastnAppArgs {
     }
 }
 
+impl Default for CIgBlastnAppArgs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IBlastAppArgs for CIgBlastnAppArgs {
     fn base(&self) -> &CBlastAppArgs {
         &self.m_Base

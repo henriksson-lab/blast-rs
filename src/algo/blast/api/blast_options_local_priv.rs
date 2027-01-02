@@ -255,7 +255,7 @@ impl CBlastOptionsLocal {
     }
 
     pub fn set_program(&self, p: EProgram) {
-        debug_assert!(p >= eBlastn && p < eBlastProgramMax);
+        debug_assert!((eBlastn..eBlastProgramMax).contains(&p));
         let mut this = self.write();
         this.m_Program = p;
 
@@ -513,6 +513,7 @@ impl CBlastOptionsLocal {
 
     // ---- blast_options_local_priv.cpp
 
+    #[allow(clippy::new_without_default)] // the constructor of the original
     /// All structures zeroed, except those whose constructors only set defaults that suit any program.
     pub fn new() -> Self {
         fn s_new<T>(f: extern "C-unwind" fn(&mut Option<Box<T>>) -> i16) -> T {

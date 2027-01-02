@@ -244,15 +244,15 @@ pub fn lookup_table_wrap_init_mt(
 
     /* Construct the lookup table. */
     let lookup_wrap = lookup_wrap_ptr.insert(Box::new(LookupTableWrap::default()));
-    lookup_wrap.lut = LookupTables::none((*lookup_options).lut_type);
+    lookup_wrap.lut = LookupTables::none(lookup_options.lut_type);
 
-    match (*lookup_options).lut_type {
+    match lookup_options.lut_type {
         eAaLookupTable => {
             let query = query.unwrap();
             {
                 let matrix: &[ScoreRow];
                 let mut has_pssm: Boolean = FALSE;
-                if (&sbp.psi_matrix).as_ref().is_some_and(|m| m.pssm.is_some()) {
+                if sbp.psi_matrix.as_ref().is_some_and(|m| m.pssm.is_some()) {
                     matrix = pssm_data(sbp);
                     has_pssm = TRUE;
                 } else {
@@ -265,7 +265,7 @@ pub fn lookup_table_wrap_init_mt(
                 blast_aa_lookup_index_query(lookup, matrix, Some(query), lookup_segments, 0);
                 /* if query length less than 64k, we can save cache by using small bone */
                 bone_type =
-                    (if (*query).length >= INT2_MAX * 2 { eBackbone as i32 } else { eSmallbone as i32 })
+                    (if query.length >= INT2_MAX * 2 { eBackbone as i32 } else { eSmallbone as i32 })
                         as EBoneType;
                 blast_aa_lookup_finalize(lookup, bone_type);
                 lookup_wrap.set_table(lut);
@@ -295,9 +295,9 @@ pub fn lookup_table_wrap_init_mt(
             {
                 let mut lut_width: i32 = 0;
                 let mut max_q_off: i32 = 0;
-                let num_table_entries: i32;
+                
 
-                num_table_entries = estimate_num_table_entries(lookup_segments, &mut max_q_off);
+                let num_table_entries: i32 = estimate_num_table_entries(lookup_segments, &mut max_q_off);
                 lookup_wrap.lut = LookupTables::none(blast_choose_na_lookup_table(
                     lookup_options,
                     num_table_entries,
@@ -376,10 +376,10 @@ pub fn lookup_table_wrap_init_mt(
             debug_assert!(lookup_wrap.lut_type() != eMixedMBLookupTable);
         }
         ePhiLookupTable | ePhiNaLookupTable => {
-            let k_is_dna: Boolean = ((*lookup_options).lut_type == ePhiNaLookupTable) as Boolean;
+            let k_is_dna: Boolean = (lookup_options.lut_type == ePhiNaLookupTable) as Boolean;
             let mut lut = None;
             status = sphi_pattern_search_blk_new(
-                (*lookup_options).phi_pattern.as_ref().unwrap().as_text(),
+                lookup_options.phi_pattern.as_ref().unwrap().as_text(),
                 k_is_dna,
                 sbp,
                 &mut lut,
@@ -426,36 +426,30 @@ pub fn lookup_table_wrap_init_mt(
 /// Determine the size of the offsets arrays to be filled by
 /// the ScanSubject function.
 pub extern "C-unwind" fn get_offset_array_size(lookup: &LookupTableWrap) -> i32 {
-    let offset_array_size: i32;
+    
 
-    match lookup.lut_type() {
+    let offset_array_size: i32 = match lookup.lut_type() {
         eMBLookupTable => {
-            offset_array_size =
-                OFFSET_ARRAY_SIZE + lookup.table::<BlastMBLookupTable>().longest_chain;
+            OFFSET_ARRAY_SIZE + lookup.table::<BlastMBLookupTable>().longest_chain
         }
         eAaLookupTable => {
-            offset_array_size =
-                OFFSET_ARRAY_SIZE + lookup.table::<BlastAaLookupTable>().longest_chain;
+            OFFSET_ARRAY_SIZE + lookup.table::<BlastAaLookupTable>().longest_chain
         }
         eCompressedAaLookupTable => {
-            offset_array_size =
-                OFFSET_ARRAY_SIZE + lookup.table::<BlastCompressedAaLookupTable>().longest_chain;
+            OFFSET_ARRAY_SIZE + lookup.table::<BlastCompressedAaLookupTable>().longest_chain
         }
         eSmallNaLookupTable => {
-            offset_array_size =
-                OFFSET_ARRAY_SIZE + lookup.table::<BlastSmallNaLookupTable>().longest_chain;
+            OFFSET_ARRAY_SIZE + lookup.table::<BlastSmallNaLookupTable>().longest_chain
         }
         eNaLookupTable => {
-            offset_array_size =
-                OFFSET_ARRAY_SIZE + lookup.table::<BlastNaLookupTable>().longest_chain;
+            OFFSET_ARRAY_SIZE + lookup.table::<BlastNaLookupTable>().longest_chain
         }
         eNaHashLookupTable => {
-            offset_array_size =
-                OFFSET_ARRAY_SIZE + lookup.table::<BlastNaHashLookupTable>().longest_chain;
+            OFFSET_ARRAY_SIZE + lookup.table::<BlastNaHashLookupTable>().longest_chain
         }
         _ => {
-            offset_array_size = OFFSET_ARRAY_SIZE;
+            OFFSET_ARRAY_SIZE
         }
-    }
+    };
     offset_array_size
 }

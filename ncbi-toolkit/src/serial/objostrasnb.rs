@@ -161,10 +161,7 @@ impl CObjectOStream for CObjectOStreamAsnBinary {
         let mut fixed = string::with_capacity(v.len());
         for &c in v {
             // eFNP_Throw is not used for writing.
-            match if good_visible_char(c) { Some(c) } else { replace_visible_char(c, self.m_fix_method, v).unwrap_or(Some(b'#')) } {
-                Some(c) => fixed.push(c),
-                None => {}
-            }
+            fixed.extend(if good_visible_char(c) { Some(c) } else { replace_visible_char(c, self.m_fix_method, v).unwrap_or(Some(b'#')) });
         }
         self.write_length(fixed.len());
         self.m_output.extend_from_slice(&fixed);

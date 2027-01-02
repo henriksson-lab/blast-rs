@@ -53,7 +53,7 @@ fn x_prelim_search_runner(internal_data: &mut SInternalData, query_info: &mut Bl
     s_blast_progress_reset(progress.as_mut());
     let retval = blast_run_preliminary_search_with_interrupt(
         opts_memento.m_ProgramType,
-        &*queries,
+        &queries,
         query_info,
         deref(internal_data.m_SeqSrc.as_ref())?.get(),
         &opts.m_ScoringOpts,
@@ -359,7 +359,7 @@ impl CBlastPrelimSearch {
     /// any were removed because of it, and `rm_hsps_info` to the queries that this happened to.
     pub fn compute_blast_hsp_results(&self, stream: &TBlastHSPStream, max_num_hsps: u32, rm_hsps: Option<&mut bool>, rm_hsps_info: Option<&mut Vec<bool>>) -> Box<BlastHSPResults> {
         let opts_memento = self.m_Options.create_snapshot();
-        let num_queries = self.m_InternalData.borrow().m_QueryInfo.as_ref().expect("there are queries").get_query_info().ok().expect("made before the search").num_queries;
+        let num_queries = self.m_InternalData.borrow().m_QueryInfo.as_ref().expect("there are queries").get_query_info().expect("made before the search").num_queries;
         debug_assert!(num_queries > 0);
         let mut removed_hsps: Vec<Boolean> = vec![FALSE; num_queries as usize];
         let mut hit_param = None;

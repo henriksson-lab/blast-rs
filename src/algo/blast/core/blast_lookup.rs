@@ -210,7 +210,7 @@ pub fn s_add_word_hit(
     pv_array: Option<&[u32]>,
 ) -> i16 {
     let mut large_index: u32;
-    let index: i64;
+    
 
     /* convert a sequence from 4NA to 2NA */
     large_index = 0;
@@ -226,7 +226,7 @@ pub fn s_add_word_hit(
         return 0;
     }
 
-    index = hash_func.expect("there is a hash function")(&large_index.to_ne_bytes(), mask) as i64;
+    let index: i64 = hash_func.expect("there is a hash function")(&large_index.to_ne_bytes(), mask) as i64;
 
     /* offset zero indicates end of offset list, so we are storing offset + 1
     values */

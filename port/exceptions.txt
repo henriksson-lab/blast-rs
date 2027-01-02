@@ -194,3 +194,4 @@ s_subject_base | place | of na_ungapped.rs: the expression for a base of the sub
 s_four_bases | place | of jumper.rs: four bases of the query as a number, where C casts the pointer
 s_NuclSmithWaterman | numbers | a row of the matrix has room for 32 letters, so that they need no check
 s_SmithWatermanScoreOnly | numbers | a row of the matrix has room for 32 letters, so that they need no check
+BlastChooseNaLookupTable | numbers | 5 is inside the range 4..=6

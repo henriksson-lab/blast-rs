@@ -85,7 +85,7 @@ impl TSequenceRanges {
     /// What is between the elements, before the first and after the last one. Where the first begins and the last ends isn't known: these
     /// two numbers are of no use.
     pub fn gaps(&self) -> impl Iterator<Item = (TSeqPos, TSeqPos)> {
-        self._data.chunks_exact(2).take(self._size + 1).map(|pair| (pair[0], pair[1]))
+        self._data.as_chunks().0.iter().take(self._size + 1).map(|&[start, end]| (start, end))
     }
 
     pub fn get_data(&mut self) -> *mut TOffsetPair {
@@ -103,8 +103,8 @@ impl TSequenceRanges {
     pub fn append_raw(&mut self, src: &[u8]) {
         let num_elements = src.len() / 8;
         self.reserve(self._size + num_elements);
-        for (to, from) in self._data[1 + 2 * self._size..].iter_mut().zip(src[..num_elements * 8].chunks_exact(4)) {
-            *to = TSeqPos::from_ne_bytes(*from.first_chunk().unwrap());
+        for (to, from) in self._data[1 + 2 * self._size..].iter_mut().zip(src[..num_elements * 8].as_chunks().0) {
+            *to = TSeqPos::from_ne_bytes(*from);
         }
         self._size += num_elements;
     }

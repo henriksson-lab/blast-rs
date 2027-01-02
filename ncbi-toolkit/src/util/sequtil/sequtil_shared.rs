@@ -91,8 +91,8 @@ pub fn get_bases_per_byte(coding: TCoding) -> usize {
 pub fn get_bytes_needed(coding: TCoding, length: TSeqPos) -> usize {
     match coding {
         CSeqUtil::e_not_set => 0, // gap
-        CSeqUtil::e_Ncbi2na => (length as usize + 3) / 4,
-        CSeqUtil::e_Ncbi4na => (length as usize + 1) / 2,
+        CSeqUtil::e_Ncbi2na => (length as usize).div_ceil(4),
+        CSeqUtil::e_Ncbi4na => (length as usize).div_ceil(2),
         _ => length as usize,
     }
 }

@@ -36,7 +36,7 @@ pub struct CAlnMixMatches {
 
 impl CAlnMixMatches {
     pub fn sort_by_score(&mut self) {
-        self.m_Matches.sort_by(|match1, match2| match2.m_Score.cmp(&match1.m_Score));
+        self.m_Matches.sort_by_key(|m| std::cmp::Reverse(m.m_Score));
     }
 
     /// `ds_seq` is what `CAlnMixSequences::Add` returned for the same alignment.

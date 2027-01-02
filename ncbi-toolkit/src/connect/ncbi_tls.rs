@@ -55,7 +55,7 @@ fn x_ncbi_setup_tls() -> FSSLSetup {
 /// Setup TLS support in SOCK
 pub fn ncbi_setup_tls() -> Option<SOCKSSL> {
     static s_Setup: OnceLock<FSSLSetup> = OnceLock::new();
-    s_Setup.get_or_init(|| x_ncbi_setup_tls())()
+    s_Setup.get_or_init(x_ncbi_setup_tls)()
 }
 
 #[cfg(feature = "remote")]

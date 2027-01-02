@@ -86,7 +86,7 @@ impl CHitSegment {
 
     /// The data for each position
     fn msa_data(&self) -> impl Iterator<Item = PSICdMsaCellData<'_>> {
-        self.m_WFreqsData.chunks_exact(kAlphabetSize).zip(&self.m_Iobsr).map(|(wfreqs, &iobsr)| PSICdMsaCellData { wfreqs, iobsr })
+        self.m_WFreqsData.as_chunks::<kAlphabetSize>().0.iter().zip(&self.m_Iobsr).map(|(wfreqs, &iobsr)| PSICdMsaCellData { wfreqs, iobsr })
     }
 
     /// Validate hit segment
@@ -123,8 +123,8 @@ impl CHitSegment {
         debug_assert!(self.m_SubjectRange.get_to() < (counts.len() / kAlphabetSize) as i32);
 
         self.m_WFreqsData.resize(self.m_Iobsr.len() * kAlphabetSize, 0.0);
-        let columns = counts.chunks_exact(kAlphabetSize).skip(self.m_SubjectRange.get_from() as usize);
-        for (wfreqs, column) in self.m_WFreqsData.chunks_exact_mut(kAlphabetSize).zip(columns) {
+        let columns = counts.as_chunks::<kAlphabetSize>().0.iter().skip(self.m_SubjectRange.get_from() as usize);
+        for (wfreqs, column) in self.m_WFreqsData.as_chunks_mut::<kAlphabetSize>().0.iter_mut().zip(columns) {
             // column-normalize residue counts
             let sum_freqs = column.iter().fold(0 as TFreqs, |sum, c| sum.wrapping_add(*c as TFreqs));
             for (wfreq, count) in wfreqs.iter_mut().zip(column) {
@@ -138,7 +138,7 @@ impl CHitSegment {
         // Obtain and decompress effective numbers of independent observations for CD: pairs of a value and how often it occurs
         let data = profile_data.observations()?.get(db_oid, 1)?;
         let mut obsr: Vec<TObsr> = vec![];
-        for run in data.chunks_exact(2) {
+        for run in data.as_chunks::<2>().0 {
             obsr.extend(std::iter::repeat_n(run[0] as TObsr, run[1].max(0) as usize));
         }
 

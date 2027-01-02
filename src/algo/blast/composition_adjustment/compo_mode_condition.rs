@@ -114,23 +114,23 @@ pub fn s_test_to_apply_re_adjustment_conditional(len_query: i32, len_match: i32,
     let mut p_match_: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
     /* letter probabilities used in
     constructing matrix name*/
-    let p_matrix: &[f64; COMPO_NUM_TRUE_AA as usize];
-    let d_m_mat: f64;
-    let d_q_mat: f64;
+    
+    
+    
     /* distances between match and
     original between query and
     original between match and
     query*/
-    let d_m_q: f64;
+    
     /* correlation between how p_query
     and p_match deviate from p_matrix
     */
     #[allow(unused_variables)] // as in the original
     let mut corr_factor: f64 = 0.0;
-    let len_q: f64;
+    
     /* lengths of query and matching
     sequence in floating point */
-    let len_m: f64;
+    
     let len_large: f64;
     /* store the larger and smaller of
     len_q and len_m */
@@ -140,23 +140,23 @@ pub fn s_test_to_apply_re_adjustment_conditional(len_query: i32, len_match: i32,
     let mut angle: f64;
 
     /* the caller has the data of the matrix already */
-    p_matrix = blast_get_matrix_background_freq(matrix_name).expect("a supported matrix");
+    let p_matrix: &[f64; COMPO_NUM_TRUE_AA as usize] = blast_get_matrix_background_freq(matrix_name).expect("a supported matrix");
 
     p_query_.copy_from_slice(p_query);
     p_match_.copy_from_slice(p_match);
     for i in 0..COMPO_NUM_TRUE_AA as usize {
         corr_factor += (p_query_[i] - p_matrix[i]) * (p_match_[i] - p_matrix[i]);
     }
-    d_m_mat = blast_get_relative_entropy(&p_match_, p_matrix);
-    d_q_mat = blast_get_relative_entropy(&p_query_, p_matrix);
-    d_m_q = blast_get_relative_entropy(&p_match_, &p_query_);
+    let d_m_mat: f64 = blast_get_relative_entropy(&p_match_, p_matrix);
+    let d_q_mat: f64 = blast_get_relative_entropy(&p_query_, p_matrix);
+    let d_m_q: f64 = blast_get_relative_entropy(&p_match_, &p_query_);
 
     angle = acos((d_m_mat * d_m_mat + d_q_mat * d_q_mat - d_m_q * d_m_q) / 2.0 / d_m_mat / d_q_mat);
     /* convert from radians to degrees */
     angle = angle * HALF_CIRCLE_DEGREES as f64 / PI;
 
-    len_q = 1.0 * len_query as f64;
-    len_m = 1.0 * len_match as f64;
+    let len_q: f64 = 1.0 * len_query as f64;
+    let len_m: f64 = 1.0 * len_match as f64;
     if len_q > len_m {
         len_large = len_q;
         len_small = len_m;

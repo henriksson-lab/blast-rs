@@ -565,7 +565,7 @@ pub fn blast_hspcbs_stream_close(hsp_stream: &mut BlastHSPStream, hitlist_size: 
             if mag < -20 {
                 mag = MAX(mag * pct / 100, mag + 10);
             } else {
-                mag = mag / 2;
+                mag /= 2;
             }
             let evalue_limit: f64 = if mag >= 0 { best_evalue * 3.0 } else { 9.9 * pow(10.0, mag as f64) };
 

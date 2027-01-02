@@ -40,13 +40,13 @@ pub fn s_find_prefix_and_suffix_pos(
     let mut tmp: i32; /*holds different mask combinations*/
     /*mask shifted left 1 plus 1; guarantees 1
     1 character match effectively */
-    let mask_left_plus_one: i32;
+    
     let mut a1: u8;
     let mut a2: u8;
     let mut a3: u8;
     let mut a4: u8; /*four bases packed into an integer*/
 
-    mask_left_plus_one = (mask << 1) + 1;
+    let mask_left_plus_one: i32 = (mask << 1) + 1;
     i = 0;
     while i < PHI_ASCII_SIZE {
         /*find out the 4 bases packed in integer i*/
@@ -259,7 +259,7 @@ pub extern "C-unwind" fn s_num_of_one(mut a: i32) -> i32 {
         if a % 2 == 1 {
             return_value += 1;
         }
-        a = a >> 1;
+        a >>= 1;
     }
     return_value
 }
@@ -592,7 +592,7 @@ pub fn sphi_pattern_search_blk_new(
                     next_char != b']'
                 } {
                     /*end of set*/
-                    if next_char < b'A' || next_char > b'Z' || next_char == 0 {
+                    if !next_char.is_ascii_uppercase() {
                         blast_message_write(
                             error_msg,
                             eBlastSevWarning,
@@ -602,7 +602,7 @@ pub fn sphi_pattern_search_blk_new(
 
                         return -1;
                     }
-                    char_set_mask = char_set_mask | (1i32 << k_order(next_char)) as u32;
+                    char_set_mask |= (1i32 << k_order(next_char)) as u32;
                     position_probability += prob[k_order(next_char) as usize];
                 }
                 prev_set_mask = current_set_mask;
@@ -773,7 +773,7 @@ pub fn sphi_pattern_search_blk_new(
         );
     }
 
-    return 0; /*return number of places for pattern representation*/
+    0/*return number of places for pattern representation*/
 }
 
 /// Implementation of the ScanSubject function for PHI BLAST.
@@ -809,7 +809,7 @@ pub fn phi_blast_scan_subject(
 
     let twice_num_hits = find_pattern_hits(&mut hit_array, subject, length, k_is_dna, pattern_blk);
 
-    for (count, hit) in hit_array[..twice_num_hits as usize].chunks_exact(2).enumerate() {
+    for (count, hit) in hit_array[..twice_num_hits as usize].as_chunks::<2>().0.iter().enumerate() {
         offset_pairs[count] = BlastOffsetPair::of_pattern(hit[1] as u32, hit[0] as u32);
     }
     twice_num_hits / 2

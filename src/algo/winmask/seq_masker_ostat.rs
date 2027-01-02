@@ -151,9 +151,9 @@ pub trait CSeqMaskerOstat {
 
         if !b.count_map.is_empty() {
             let mut oss = STR!("##pct: ", b.max_count.to_string());
-            for i in 0..=b.max_count as usize {
+            for pct in &b.count_map[..=b.max_count as usize] {
                 oss.push(b' ');
-                oss.extend(double_str(b.count_map[i]));
+                oss.extend(double_str(*pct));
             }
             th_formatted = oss;
             sz += th_formatted.len() as u32 + 1;
@@ -188,8 +188,8 @@ pub trait CSeqMaskerOstat {
         }
 
         if !b.count_map.is_empty() {
-            for i in 0..=b.max_count as usize {
-                os.extend(STR!("##pct: ", i.to_string(), " ", double_str(b.count_map[i]), "\n"));
+            for (i, pct) in b.count_map[..=b.max_count as usize].iter().enumerate() {
+                os.extend(STR!("##pct: ", i.to_string(), " ", double_str(*pct), "\n"));
             }
         }
         os

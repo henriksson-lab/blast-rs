@@ -40,7 +40,7 @@ pub fn s_smith_waterman_score_only<'a>(
     gap_align: &mut BlastGapAlignStruct,
 ) -> i32 {
     let mut i: i32;
-    let matrix: &[ScoreRow];
+    
     let mut matrix_row: &ScoreRow;
 
     let mut final_best_score: i32;
@@ -52,8 +52,8 @@ pub fn s_smith_waterman_score_only<'a>(
     let gap_open_extend: i32 = gap_open + gap_extend;
 
     /* choose the score matrix */
-    if is_pssm != 0 {
-        matrix = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
+    let matrix: &[ScoreRow] = if is_pssm != 0 {
+        pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"))
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -63,13 +63,11 @@ pub fn s_smith_waterman_score_only<'a>(
         if a_size < b_size {
             (a, b) = (b, a);
             {
-                let tmp: i32 = a_size;
-                a_size = b_size;
-                b_size = tmp;
+                std::mem::swap(&mut a_size, &mut b_size);
             }
         }
-        matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
-    }
+        &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data
+    };
 
     /* allocate space for scratch structures */
     let dp_mem = &mut gap_align.dp_mem;
@@ -161,7 +159,7 @@ pub fn s_nucl_smith_waterman(
     gap_align: &mut BlastGapAlignStruct,
 ) -> i32 {
     let mut i: i32;
-    let matrix: &[ScoreRow];
+    
     let mut matrix_row: &ScoreRow;
 
     let mut final_best_score: i32;
@@ -173,7 +171,7 @@ pub fn s_nucl_smith_waterman(
 
     /* position-specific scoring is not allowed, because
     the loops below assume the score matrix is symmetric */
-    matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
+    let matrix: &[ScoreRow] = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
 
     let dp_mem = &mut gap_align.dp_mem;
     if a_size + 1 > dp_mem.len() as i32 {
@@ -303,7 +301,7 @@ pub fn s_get_traceback<'a>(
     let mut traceback_row: i32; /* where it begins */
     let mut a_start: i32;
     let mut b_start: i32;
-    let matrix: &[ScoreRow];
+    
     let mut curr_score: i32 = -best_score;
     let is_pssm: Boolean = gap_align.position_based;
     let prelim_tback = &mut gap_align.fwd_prelim_tback;
@@ -315,11 +313,11 @@ pub fn s_get_traceback<'a>(
     script = (trace[(traceback_row + j) as usize] as i32 & EDIT_OP_MASK) as u8;
     gap_prelim_edit_block_reset(prelim_tback);
 
-    if is_pssm != 0 {
-        matrix = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
+    let matrix: &[ScoreRow] = if is_pssm != 0 {
+        pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"))
     } else {
-        matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
-    }
+        &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data
+    };
 
     /* Only the start point of the alignment is unknown, but
     there was no bookkeeping performed to remember where the
@@ -390,14 +388,10 @@ pub fn s_get_traceback<'a>(
     if swapped != 0 {
         (a, b) = (b, a);
         {
-            let tmp: i32 = a_start;
-            a_start = b_start;
-            b_start = tmp;
+            std::mem::swap(&mut a_start, &mut b_start);
         }
         {
-            let tmp: i32 = a_end;
-            a_end = b_end;
-            b_end = tmp;
+            std::mem::swap(&mut a_end, &mut b_end);
         }
     }
 
@@ -497,9 +491,7 @@ pub fn smith_waterman_score_with_traceback<'a>(
             swapped = TRUE;
             (a, b) = (b, a);
             {
-                let tmp: i32 = a_size;
-                a_size = b_size;
-                b_size = tmp;
+                std::mem::swap(&mut a_size, &mut b_size);
             }
         }
     }
@@ -610,8 +602,8 @@ pub fn smith_waterman_score_with_traceback<'a>(
                         hsp_list,
                         swapped,
                         template_hsp,
-                        &score_params.options,
-                        &hit_params.options,
+                        score_params.options,
+                        hit_params.options,
                         start_shift,
                     );
                 }
@@ -665,8 +657,8 @@ pub fn smith_waterman_score_with_traceback<'a>(
                 hsp_list,
                 swapped,
                 template_hsp,
-                &score_params.options,
-                &hit_params.options,
+                score_params.options,
+                hit_params.options,
                 start_shift,
             );
         }
@@ -694,8 +686,8 @@ pub fn smith_waterman_score_with_traceback<'a>(
                 hsp_list,
                 swapped,
                 template_hsp,
-                &score_params.options,
-                &hit_params.options,
+                score_params.options,
+                hit_params.options,
                 start_shift,
             );
         }
@@ -719,7 +711,7 @@ pub fn blast_smith_waterman_get_gapped_score(
     _gapped_stats: Option<&mut BlastGappedStats>,
     _fence_hit: Option<&mut Boolean>,
 ) -> i16 {
-    let is_prot: Boolean;
+    
     let mut cutoff_score: i32 = 0;
     let mut context: i32;
     /* Pointer to concatenated PSSMs in
@@ -732,9 +724,9 @@ pub fn blast_smith_waterman_get_gapped_score(
         return 1;
     };
     let hit_options = hit_params.options;
-    let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, &hit_options);
+    let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, hit_options);
 
-    is_prot = (program_number != eBlastTypeBlastn
+    let is_prot: Boolean = (program_number != eBlastTypeBlastn
         && program_number != eBlastTypePhiBlastn
         && program_number != eBlastTypeMapping) as Boolean;
 
@@ -756,7 +748,7 @@ pub fn blast_smith_waterman_get_gapped_score(
     context = query_info.first_context;
     while context <= query_info.last_context() {
         let curr_ctx: &BlastContextInfo = &query_info.contexts()[context as usize];
-        let score: i32;
+        
         let mut new_hsp: Option<Box<BlastHSP>> = None;
 
         if curr_ctx.is_valid == 0 {
@@ -770,8 +762,8 @@ pub fn blast_smith_waterman_get_gapped_score(
             cutoff_score = (&hit_params.cutoffs)[context as usize].cutoff_score;
         }
 
-        if is_prot != 0 {
-            score = s_smith_waterman_score_only(
+        let score: i32 = if is_prot != 0 {
+            s_smith_waterman_score_only(
                 query.sequence.part(curr_ctx.query_offset as usize),
                 curr_ctx.query_length,
                 &subject.sequence,
@@ -779,9 +771,9 @@ pub fn blast_smith_waterman_get_gapped_score(
                 score_params.gap_open,
                 score_params.gap_extend,
                 gap_align,
-            );
+            )
         } else {
-            score = s_nucl_smith_waterman(
+            s_nucl_smith_waterman(
                 &subject.sequence,
                 subject.length,
                 query.sequence.part(curr_ctx.query_offset as usize),
@@ -789,8 +781,8 @@ pub fn blast_smith_waterman_get_gapped_score(
                 score_params.gap_open,
                 score_params.gap_extend,
                 gap_align,
-            );
-        }
+            )
+        };
 
         if score >= cutoff_score {
             /* we know the score of the highest-scoring alignment but

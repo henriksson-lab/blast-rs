@@ -1013,12 +1013,11 @@ impl<'a> CObjectIStreamXml<'a> {
 
     /// For a member or variant found by its tag without the class: a list of simple values has no tag of its own.
     fn undo_if_simple_list(&mut self, t: &CTypeInfo) {
-        if let Some((elem_family, elem_name)) = t.element {
-            if elem_family == eTypeFamilyPrimitive && elem_name == t.name {
+        if let Some((elem_family, elem_name)) = t.element
+            && elem_family == eTypeFamilyPrimitive && elem_name == t.name {
                 self.top_frame().notag = true;
                 self.undo_class_member();
             }
-        }
     }
 
     /// `BeginClassMember(classType)`
@@ -1027,11 +1026,10 @@ impl<'a> CObjectIStreamXml<'a> {
             return Ok(None);
         }
         let tag_name = self.next_opening_tag()?;
-        if self.m_enforced_std_xml {
-            if let Some(ind) = find(names, &tag_name, 0) {
+        if self.m_enforced_std_xml
+            && let Some(ind) = find(names, &tag_name, 0) {
                 return Ok(Some(ind));
             }
-        }
         let id = self.skip_stack_tag_name_and(&tag_name, 1, b'_')?;
         match find(names, id, 0) {
             None => self.unexpected_member(id, items),

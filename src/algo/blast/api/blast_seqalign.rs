@@ -50,9 +50,9 @@ fn s_get_alignment_start(curr_pos: &mut i32, num: i32, strand: ENa_strand, trans
     let frame = frame as i32;
     let curr = s_get_curr_pos(curr_pos, num);
     let retval = if strand == eNa_strand_minus {
-        if translate { original_length - CODON_LENGTH as i32 * (curr + num) + frame + 1 } else { length - curr - num }
+        if translate { original_length - CODON_LENGTH * (curr + num) + frame + 1 } else { length - curr - num }
     } else if translate {
-        frame - 1 + CODON_LENGTH as i32 * curr
+        frame - 1 + CODON_LENGTH * curr
     } else {
         curr
     };
@@ -61,7 +61,7 @@ fn s_get_alignment_start(curr_pos: &mut i32, num: i32, strand: ENa_strand, trans
 
 /// Finds length of a protein frame given a nucleotide length and a frame number.
 fn s_get_protein_frame_length(nuc_length: i32, frame: i16) -> i32 {
-    (nuc_length - ((frame as i32).abs() - 1) % CODON_LENGTH as i32) / CODON_LENGTH as i32
+    (nuc_length - ((frame as i32).abs() - 1) % CODON_LENGTH) / CODON_LENGTH
 }
 
 /// Fills vectors of start positions, lengths and strands for all alignment segments.
@@ -561,7 +561,7 @@ fn s_hsp_to_std_seg(hsp: CCoreRef<BlastHSP>, query_id: &CSeq_id, subject_id: &CS
 
 /// Creates a Std-seg object from HSP information and sequence identifiers for a translated ungapped search.
 fn x_ungapped_hsp_to_std_seg(hsp: CCoreRef<BlastHSP>, query_id: &CSeq_id, subject_id: &CSeq_id, query_length: i32, subject_length: i32, seqid_list: &[string]) -> CStd_seg {
-    const kCodon: i32 = CODON_LENGTH as i32;
+    const kCodon: i32 = CODON_LENGTH;
     s_hsp_to_std_seg(hsp, query_id, subject_id, query_length, subject_length, seqid_list, |seg, length| {
         let frame = seg.frame as i32;
         match frame {

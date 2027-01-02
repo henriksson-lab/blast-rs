@@ -1516,6 +1516,12 @@ impl CKBlastpArgs {
     }
 }
 
+impl Default for CKBlastpArgs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IBlastCmdLineArgs for CKBlastpArgs {
     fn set_argument_descriptions(&self, arg_desc: &mut CArgDescriptions) -> Result<(), CException> {
         arg_desc.set_current_group("KBLASTP options");
@@ -1831,7 +1837,7 @@ impl IBlastCmdLineArgs for CIgBlastArgs {
                 let arg_seqidlist = arg_db + "_seqidlist";
                 if set(&arg_seqidlist)? {
                     let fn_ = seq_db_resolve_db_path(args.get(&arg_seqidlist)?.as_string()?)?;
-                    db.set_gi_list(Some(Arc::new(CSeqDBFileGiList::new(&fn_, EIdType::eSiList)?.into())))?;
+                    db.set_gi_list(Some(Arc::new(CSeqDBFileGiList::new(&fn_, EIdType::eSiList)?)))?;
                 }
 
                 ig.m_Db[gene] = Some(Rc::new(CLocalDbAdapter::from_database(&db)));
@@ -2773,7 +2779,7 @@ impl CFormattingArgs {
             // probably a conversion error
             Err(_) => NCBI_THROW!(CInputException, eInvalidInput, STR!("'", fmt_choice, "' is not a valid output format")),
         };
-        if val < 0 || val >= eEndValue {
+        if !(0..eEndValue).contains(&val) {
             return Err(out_of_range(line!(), "Formatting choice is out of range"));
         }
         if self.m_IsIgBlast && ![3, 4, 7, eAirrRearrangement].contains(&val) {
@@ -3657,6 +3663,12 @@ impl CBlastAppArgs {
             }
         }
         Ok(())
+    }
+}
+
+impl Default for CBlastAppArgs {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

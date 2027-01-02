@@ -411,9 +411,7 @@ fn s_set_airr_alignment_info(
         alnvec.get_whole_aln_seq_string(row, &mut whole_germline_alignment)?;
         let (start, last_stop) = (alnvec.get_seq_aln_start(row)?, alnvec.get_seq_aln_stop(row - 1)?);
         if start > last_stop {
-            for _ in last_stop + 1..start {
-                germline_alignment.push(b'N');
-            }
+            germline_alignment.resize(germline_alignment.len() + (start - last_stop - 1) as usize, b'N');
             germline_alignment.extend(NStr::truncate_spaces(&whole_germline_alignment));
         } else {
             // v-d, d-j or v-j overlap
@@ -594,7 +592,6 @@ impl CIgBlastTabularInfo {
     /// `annot` is only used if there are alignments.
     pub fn set_airr_format_data(&mut self, scope: &CScope, annot: Option<&CIgAnnotation>, query_handle: &CBioseq_Handle, align_result: Option<&CSeq_align_set>, ig_opts: &CIgBlastOptions) -> Result<(), CException> {
         const locus_name: [(&str, &str); 7] = [("VH", "IGH"), ("VK", "IGK"), ("VL", "IGL"), ("VB", "TRB"), ("VD", "TRD"), ("VA", "TRA"), ("VG", "TRG")];
-        let mut index = 1;
         let mut found_v = false;
         let mut found_d = false;
         let mut found_j = false;
@@ -604,8 +601,8 @@ impl CIgBlastTabularInfo {
         self.m_TopAlign_J = None;
         self.m_TopAlign_C = None;
 
-        for iter in align_result.into_iter().flat_map(|r| r.iter()) {
-            let chain_type = &deref(annot)?.m_ChainType[index][..];
+        for (index, iter) in align_result.into_iter().flat_map(|r| r.iter()).enumerate() {
+            let chain_type = &deref(annot)?.m_ChainType[index + 1][..];
             if chain_type == b"V" && !found_v {
                 self.m_TopAlign_V = Some(iter.clone());
                 found_v = true;
@@ -628,7 +625,6 @@ impl CIgBlastTabularInfo {
                 self.m_TopAlign_C = Some(iter.clone());
                 found_c = true;
             }
-            index += 1;
         }
 
         // `m_AirrData`, until the end of the function

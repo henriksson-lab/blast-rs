@@ -570,18 +570,18 @@ The port gives an error.
 SIGBUS, after the message "bad id: |: ignoring" of `CWinMaskConfig::CIdSet_TextMatch::insert()`. Whether it reads or writes is not established. The port ignores the line.
 
 ### BLAST-B041: windowmasker -mk_counts -smem 0 crashes
-- Type: validation
+- Type: integer
 - Effect: crash
 - Trigger: invalid-option
 - Input: option
 - Severity: low
 - Security: no
 - Evidence: reproduced
-- Location: unknown
-- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Location: algo/winmask/seq_masker_ostat_opt.cpp:212, CSeqMaskerOstatOpt::doFinalize
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
 - Port: fixed
 
-Seen once; not with another input (2026-12-31), where both programs ran to the end.
+With `-sformat oascii` or `obinary` and units of 1 to 3 bases. The number of bits of the hash key, `k`, is an unsigned byte that is counted down until it is less than `unit_bit_size - 7`. For these units that is never so: after 0 comes 255, and arrays of 8 elements are used with what follows from that. The port gives the error "Can not find parameters to satisfy memory requirements", as both programs do for longer units. Suggested fix: stop at 0.
 
 ### BLAST-B042: A Nexus alignment with an empty command makes the reader use the first of no tokens
 - Type: memory (CWE-125)

@@ -136,8 +136,8 @@ pub fn s_matrix_square(a: &[f64], prod: &mut [f64], dim: i32) {
                     + a_row[k + 2] * a_col(k + 2)
                     + a_row[k + 3] * a_col(k + 3);
             }
-            for k in full_entries..dim {
-                accum += a_row[k] * a_col(k);
+            for (k, a_k) in a_row.iter().enumerate().take(dim).skip(full_entries) {
+                accum += a_k * a_col(k);
             }
 
             prod_row[j] = accum;
@@ -183,10 +183,10 @@ pub fn s_find_hit_probability(
     exponentiation process */
     mask = 0x80000000;
     while min_align_length as u32 & mask == 0 {
-        mask = mask / 2;
+        mask /= 2;
     }
 
-    mask = mask / 2;
+    mask /= 2;
     num_squares = 0;
     while mask != 0 {
         if num_squares == 0 {
@@ -200,7 +200,7 @@ pub fn s_find_hit_probability(
             s_matrix_multiply(&m.power_matrix, m.percent_identity, &mut m.prod_matrix, m.matrix_dim);
             core::mem::swap(&mut m.prod_matrix, &mut m.power_matrix);
         }
-        mask = mask / 2;
+        mask /= 2;
         num_squares += 1;
     }
 
@@ -292,13 +292,13 @@ pub fn s_find_word_size(
     /* bisect the initial range until the bounds have
     converged to each other */
     while (w1 - w0).abs() > 1.0 {
-        let p2: f64;
+        
         let w2: f64 = (w0 + w1) / 2.0;
 
         if s_find_hit_probability(m, (w2 + 0.5) as i32, min_percent_identity, min_align_length) != 0 {
             return 0;
         }
-        p2 = m.hit_probability - TARGET_HIT_PROB;
+        let p2: f64 = m.hit_probability - TARGET_HIT_PROB;
 
         if p2 > 0.0 {
             w0 = w2;

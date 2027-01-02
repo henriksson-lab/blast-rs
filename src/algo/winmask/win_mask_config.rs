@@ -424,35 +424,35 @@ impl CWinMaskConfig {
         }
 
         if !ids_file_name.is_empty() {
-            let ids: &mut Box<dyn CIdSet>;
-            if r.text_match {
-                ids = r.ids.insert(Box::new(CIdSet_TextMatch::default()));
+            
+            let ids: &mut Box<dyn CIdSet> = if r.text_match {
+                r.ids.insert(Box::new(CIdSet_TextMatch::default()))
             } else if r.iformatstr == b"blastdb" {
-                ids = r.ids.insert(Box::new(CIdSet_SeqId::default()));
+                r.ids.insert(Box::new(CIdSet_SeqId::default()))
             } else {
                 NCBI_THROW!(
                     CWinMaskConfigException,
                     eInconsistentOptions = "inconsistent program options",
                     STR!("-text_match false can be used only with ", kInputFormat, " blastdb")
                 );
-            }
+            };
 
             Self::fill_id_list(ids_file_name, &mut **ids)?;
         }
 
         if !exclude_ids_file_name.is_empty() {
-            let exclude_ids: &mut Box<dyn CIdSet>;
-            if r.text_match {
-                exclude_ids = r.exclude_ids.insert(Box::new(CIdSet_TextMatch::default()));
+            
+            let exclude_ids: &mut Box<dyn CIdSet> = if r.text_match {
+                r.exclude_ids.insert(Box::new(CIdSet_TextMatch::default()))
             } else if r.iformatstr == b"blastdb" {
-                exclude_ids = r.exclude_ids.insert(Box::new(CIdSet_SeqId::default()));
+                r.exclude_ids.insert(Box::new(CIdSet_SeqId::default()))
             } else {
                 NCBI_THROW!(
                     CWinMaskConfigException,
                     eInconsistentOptions = "inconsistent program options",
                     STR!("-text_match false can be used only with ", kInputFormat, " blastdb")
                 );
-            }
+            };
 
             Self::fill_id_list(exclude_ids_file_name, &mut **exclude_ids)?;
         }

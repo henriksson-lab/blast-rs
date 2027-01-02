@@ -442,7 +442,7 @@ pub fn rps_lookup_table_new(
 ) -> i16 {
     let mut i: i32;
     let lookup = lut.insert(Box::new(BlastRPSLookupTable::default()));
-    let num_pssm_rows: i32;
+    
 
 
     /* Fill in the lookup table information. */
@@ -463,11 +463,11 @@ pub fn rps_lookup_table_new(
 
     lookup.wordsize = BLAST_WORDSIZE_PROT;
     lookup.charsize = ilog2(lookup.alphabet_size as i64) + 1;
-    lookup.backbone_size = 1i32 << lookup.wordsize * lookup.charsize;
+    lookup.backbone_size = 1i32 << (lookup.wordsize * lookup.charsize);
     lookup.mask = lookup.backbone_size - 1;
     /* the file is damaged if they are not in it */
     let start_of_backbone = lookup_header.start_of_backbone as usize;
-    if start_of_backbone % size_of::<i32>() != 0 || start_of_backbone / size_of::<i32>() > info.lookup_header.len() {
+    if !start_of_backbone.is_multiple_of(size_of::<i32>()) || start_of_backbone / size_of::<i32>() > info.lookup_header.len() {
         return -1;
     }
     let backbone_cells = (lookup.backbone_size + 1) as usize;
@@ -499,7 +499,7 @@ pub fn rps_lookup_table_new(
     }
 
     lookup.num_profiles = profile_header.num_profiles;
-    num_pssm_rows = profile_header.start_offsets()[lookup.num_profiles as usize];
+    let num_pssm_rows: i32 = profile_header.start_offsets()[lookup.num_profiles as usize];
     let Some(rps_pssm) = profile_header.rows(lookup.alphabet_size) else {
         return -2;
     };
@@ -531,12 +531,12 @@ pub extern "C-unwind" fn blast_aa_lookup_table_new(
 
     i = 0;
     while i < lookup.word_length {
-        lookup.backbone_size |= BLASTAA_SIZE - 1 << i * lookup.charsize;
+        lookup.backbone_size |= (BLASTAA_SIZE - 1) << (i * lookup.charsize);
         i += 1;
     }
     lookup.backbone_size += 1;
 
-    lookup.mask = (1i32 << opt.word_size * lookup.charsize) - 1;
+    lookup.mask = (1i32 << (opt.word_size * lookup.charsize)) - 1;
     lookup.alphabet_size = BLASTAA_SIZE;
     lookup.threshold = opt.threshold as i32;
     lookup.thin_backbone = Some(CArray::with_defaults(lookup.backbone_size as usize));
@@ -852,7 +852,7 @@ pub fn s_add_word_hits(
     query_bias: i32,
     row_max: &[i32],
 ) {
-    let w: &[u8];
+    
     let mut s: [u8; 32] = [0; 32]; /* larger than any possible wordsize */
     let mut score: i32;
     let mut i: i32;
@@ -860,7 +860,7 @@ pub fn s_add_word_hits(
     /* All of the offsets in the list refer to the same query word. Thus,
     neighboring words only have to be found for the first offset in the
     list (since all other offsets would have the same neighbors) */
-    w = &query[offset_list[0] as usize..][..lookup.word_length as usize];
+    let w: &[u8] = &query[offset_list[0] as usize..][..lookup.word_length as usize];
 
     /* Compute the self-score of this word */
     score = matrix[w[0] as usize][w[0] as usize];
@@ -885,8 +885,7 @@ pub fn s_add_word_hits(
                 query_bias + offset,
             );
         }
-    } else {
-    }
+    } 
 
     /* check if neighboring words need to be found */
     if lookup.threshold == 0 {
@@ -1146,7 +1145,7 @@ pub fn s_compressed_lookup_add_word_hit(
         0 => {
             backbone_cell.query_offset = query_offset;
         }
-        1 | 2 | 3 | 4 => {
+        1..=4 => {
             backbone_cell.query_offsets[(num_entries - 1) as usize] = query_offset;
         }
         5 => {
@@ -1165,7 +1164,7 @@ pub fn s_compressed_lookup_add_word_hit(
             /* find the index into the current overflow cell; we
             do not store the current index in every cell, to
             save space */
-            let cell_index: i32 = num_entries - 3 & COMPRESSED_HITS_CELL_MASK;
+            let cell_index: i32 = (num_entries - 3) & COMPRESSED_HITS_CELL_MASK;
             let mut head: i32 = backbone_cell.query_offsets[COMPRESSED_OVERFLOW_HEAD];
 
             if cell_index == 0 {
@@ -1197,7 +1196,7 @@ pub fn s_compressed_lookup_add_encoded(
     w: &[u8],
     query_offset: i32,
 ) {
-    let index: i32;
+    
 
     static w7p1: [i32; 10] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];
     static w7p2: [i32; 10] = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900];
@@ -1221,35 +1220,35 @@ pub fn s_compressed_lookup_add_encoded(
         9112500, 9871875, 10631250,
     ];
 
-    match lookup.word_length {
+    let index: i32 = match lookup.word_length {
         5 => {
-            index = w[0] as i32
-                + w6p1[w[1] as usize]
-                + w6p2[w[2] as usize]
-                + w6p3[w[3] as usize]
-                + w6p4[w[4] as usize];
-        }
-        6 => {
-            index = w[0] as i32
+            w[0] as i32
                 + w6p1[w[1] as usize]
                 + w6p2[w[2] as usize]
                 + w6p3[w[3] as usize]
                 + w6p4[w[4] as usize]
-                + w6p5[w[5] as usize];
+        }
+        6 => {
+            w[0] as i32
+                + w6p1[w[1] as usize]
+                + w6p2[w[2] as usize]
+                + w6p3[w[3] as usize]
+                + w6p4[w[4] as usize]
+                + w6p5[w[5] as usize]
         }
         7 => {
-            index = w[0] as i32
+            w[0] as i32
                 + w7p1[w[1] as usize]
                 + w7p2[w[2] as usize]
                 + w7p3[w[3] as usize]
                 + w7p4[w[4] as usize]
                 + w7p5[w[5] as usize]
-                + w7p6[w[6] as usize];
+                + w7p6[w[6] as usize]
         }
         _ => {
-            index = 0;
+            0
         }
-    }
+    };
 
     s_compressed_lookup_add_word_hit(lookup, index, query_offset);
 }
@@ -1345,7 +1344,7 @@ pub fn s_load_sorted_matrix(info: &mut CompressedNeighborInfo) {
             short_char += 1;
         }
 
-        qsort_slice(&mut sort_table[..(*info).compressed_alphabet_size as usize], score_difference_sort);
+        qsort_slice(&mut sort_table[..info.compressed_alphabet_size as usize], score_difference_sort);
 
         i = 0;
         while i < info.compressed_alphabet_size {
@@ -1445,8 +1444,7 @@ pub fn s_compressed_add_word_hits<'a>(
     the lookup table */
     if lookup.threshold == 0 || score < lookup.threshold {
         s_compressed_lookup_add_unencoded(lookup, w, query_offset);
-    } else {
-    }
+    } 
 
     /* check if neighboring words need to be found */
     if lookup.threshold == 0 {
@@ -1603,7 +1601,7 @@ pub fn blast_compressed_aa_lookup_table_new(
 ) -> i32 {
     let k_matrix_scale: f64 = 100.0;
     let word_size: i32 = opt.word_size;
-    let table_scale: i32;
+    
     let lookup = lut.insert(Box::new(BlastCompressedAaLookupTable::default()));
 
     debug_assert!(word_size == 5 || word_size == 6 || word_size == 7);
@@ -1637,7 +1635,7 @@ pub fn blast_compressed_aa_lookup_table_new(
     /* copy the mapping from protein to compressed
     representation; also save a scaled version of the
     mapping, for use in the scanning phase */
-    table_scale = iexp(lookup.compressed_alphabet_size, word_size - 1);
+    let table_scale: i32 = iexp(lookup.compressed_alphabet_size, word_size - 1);
     lookup.compress_table = Some(CArray::from(&new_alphabet.compress_table[..]));
     let scaled = lookup.scaled_compress_table.insert(Box::new([-1; 256]));
     for (to, &letter) in scaled.iter_mut().zip(&new_alphabet.compress_table[..]) {

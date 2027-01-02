@@ -455,19 +455,17 @@ impl<'a> CAlnMap<'a> {
         if sseq_pos < self.get_seq_start(row)? as TSignedSeqPos {
             if dir == eNone {
                 return Ok(-1);
-            } else if dir == eForward || dir == (if plus { eRight } else { eLeft }) || try_reverse_dir {
-                if let Some(seg) = self.x_first_seq_seg(row, plus) {
+            } else if (dir == eForward || dir == (if plus { eRight } else { eLeft }) || try_reverse_dir)
+                && let Some(seg) = self.x_first_seq_seg(row, plus) {
                     return Ok(seg);
                 }
-            }
         } else if sseq_pos > self.get_seq_stop(row)? as TSignedSeqPos {
             if dir == eNone {
                 return Ok(-1);
-            } else if dir == eBackwards || dir == (if plus { eLeft } else { eRight }) || try_reverse_dir {
-                if let Some(seg) = self.x_first_seq_seg(row, !plus) {
+            } else if (dir == eBackwards || dir == (if plus { eLeft } else { eRight }) || try_reverse_dir)
+                && let Some(seg) = self.x_first_seq_seg(row, !plus) {
                     return Ok(seg);
                 }
-            }
         }
 
         // main loop

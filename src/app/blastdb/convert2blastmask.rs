@@ -62,8 +62,8 @@ impl IFastaReader for CMaskFromFasta {
         if s[0].is_ascii_digit() && s.iter().position(|&c| c == b'-') != Some(0) {
             let (s1, s2, _) = NStr::split_in_two(s, b"-");
             self.m_hasMask = true;
-            let from = NStr::string_to_uint(NStr::truncate_spaces(s1.as_ref()), 0, 10)?;
-            let to = NStr::string_to_uint(NStr::truncate_spaces(s2.as_ref()), 0, 10)?;
+            let from = NStr::string_to_uint(NStr::truncate_spaces(s1), 0, 10)?;
+            let to = NStr::string_to_uint(NStr::truncate_spaces(s2), 0, 10)?;
             self.m_mask.push((from, to));
             self.fasta_parse_data_line(b"A")
         } else {

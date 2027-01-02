@@ -207,11 +207,10 @@ pub fn get_start(loc: &CSeq_loc, scope: Option<&CScope>, ext: ESeqLocExtremes) -
 pub fn get_stop(loc: &CSeq_loc, scope: Option<&CScope>, ext: ESeqLocExtremes) -> Result<TSeqPos, CException> {
     // Throw CObjmgrUtilException if loc does not represent one CBioseq
     get_id(loc, scope)?;
-    if let (CSeq_loc::e_Whole(id), Some(scope)) = (loc, scope) {
-        if let Some(seq) = scope.get_bioseq_handle(id)? {
+    if let (CSeq_loc::e_Whole(id), Some(scope)) = (loc, scope)
+        && let Some(seq) = scope.get_bioseq_handle(id)? {
             return Ok(seq.get_bioseq_length()?.wrapping_sub(1));
         }
-    }
     loc.get_stop(ext)
 }
 

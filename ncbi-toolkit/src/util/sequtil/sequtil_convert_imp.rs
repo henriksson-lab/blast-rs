@@ -400,11 +400,10 @@ impl CSeqConvert_imp {
                     best_coding = Some(&best_codings.ncbieaa);
                 }
             }
-            CSeqUtil::e_Ncbi8aa | CSeqUtil::e_Ncbistdaa => {
-                if gaps_ok {
+            CSeqUtil::e_Ncbi8aa | CSeqUtil::e_Ncbistdaa
+                if gaps_ok => {
                     best_coding = Some(&best_codings.ncbi8aa);
                 }
-            }
             _ => {}
         }
         if let Some(best_coding) = best_coding {

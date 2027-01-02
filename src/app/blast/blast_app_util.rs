@@ -554,7 +554,7 @@ pub fn is_istream_empty(r#in: &mut CNcbiIstream) -> bool {
 
 /// The command line, with a space after each argument
 pub fn get_cmdline_args(a: &[string]) -> string {
-    a.iter().flat_map(|arg| arg.iter().copied().chain([b' '])).collect()
+    a.iter().flat_map(|arg| arg.iter().copied().chain(*b" ")).collect()
 }
 
 /// Whether the format writes files of its own, which the name of the output file is the base of
@@ -577,9 +577,9 @@ pub fn get_subject_file(args: &CArgs) -> Result<string, CException> {
 /// With the archive format, prints the messages as an archive.
 pub fn print_error_archive(a: &CArgs, msg: &[CBlast4_error]) {
     let print = || -> Result<(), CException> {
-        let format = NStr::string_to_int(&NStr::truncate_spaces(a.get(ncbi_toolkit::objtools::align_format::format_flags::kArgOutputFormat)?.as_string()?), 0, 10)?;
+        let format = NStr::string_to_int(NStr::truncate_spaces(a.get(ncbi_toolkit::objtools::align_format::format_flags::kArgOutputFormat)?.as_string()?), 0, 10)?;
         if format == eArchiveFormat {
-            let info = CBlast4_get_request_info_request { request_id: b"Error".to_vec(), ..Default::default() };
+            let info = CBlast4_get_request_info_request { request_id: b"Error".to_vec() };
             let archive = CBlast4_archive {
                 request: CBlast4_request { body: CBlast4_request_body::e_Get_request_info(info), ..Default::default() },
                 messages: Some(msg.to_vec()),

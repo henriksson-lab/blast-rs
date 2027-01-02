@@ -60,6 +60,12 @@ impl<const ALLOCSIZE: usize> CWriteDB_PackedBuffer<ALLOCSIZE> {
     }
 }
 
+impl<const ALLOCSIZE: usize> Default for CWriteDB_PackedBuffer<ALLOCSIZE> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Strings that lie in a packed buffer, which the caller gives to `insert()`.
 pub struct CWriteDB_PackedStrings<const ALLOCSIZE: usize> {
     m_KeyLoc: Vec<SPackedString>,
@@ -85,6 +91,12 @@ impl<const ALLOCSIZE: usize> CWriteDB_PackedStrings<ALLOCSIZE> {
 
     pub fn get_list(&self) -> &[SPackedString] {
         &self.m_KeyLoc
+    }
+}
+
+impl<const ALLOCSIZE: usize> Default for CWriteDB_PackedStrings<ALLOCSIZE> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -163,10 +175,10 @@ impl CWriteDB_PackedSemiTree {
     /// Insert string data into the container.
     pub fn insert(&mut self, x: &[u8]) {
         if x.len() <= PREFIX {
-            let packed = self.m_Packed.entry(CArrayString::new(x)).or_insert_with(TPacked::new);
+            let packed = self.m_Packed.entry(CArrayString::new(x)).or_default();
             packed.insert(&mut self.m_Buffer, b"");
         } else {
-            let packed = self.m_Packed.entry(CArrayString::new(&x[..PREFIX])).or_insert_with(TPacked::new);
+            let packed = self.m_Packed.entry(CArrayString::new(&x[..PREFIX])).or_default();
             packed.insert(&mut self.m_Buffer, &x[PREFIX..]);
         }
         self.m_Size += 1;
@@ -196,6 +208,12 @@ impl CWriteDB_PackedSemiTree {
         self.m_Packed = TPackedMap::new();
         self.m_Buffer.clear();
         self.m_Size = 0;
+    }
+}
+
+impl Default for CWriteDB_PackedSemiTree {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

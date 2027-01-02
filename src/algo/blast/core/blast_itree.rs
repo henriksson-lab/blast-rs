@@ -229,7 +229,7 @@ pub fn s_hs_ps_have_common_endpoint(
     tree_q_start: i32,
     which_end: EIntervalDirection,
 ) -> Option<bool> {
-    let match_: Boolean;
+    
 
     /* check if alignments are from different query sequences
     or query strands */
@@ -242,19 +242,19 @@ pub fn s_hs_ps_have_common_endpoint(
         return None;
     }
 
-    if which_end == eIntervalTreeLeft {
-        match_ = (in_hsp.query.offset == tree_hsp.query.offset
-            && in_hsp.subject.offset == tree_hsp.subject.offset) as Boolean;
+    let match_: Boolean = if which_end == eIntervalTreeLeft {
+        (in_hsp.query.offset == tree_hsp.query.offset
+            && in_hsp.subject.offset == tree_hsp.subject.offset) as Boolean
     } else {
-        match_ = (in_hsp.query.end == tree_hsp.query.end
-            && in_hsp.subject.end == tree_hsp.subject.end) as Boolean;
-    }
+        (in_hsp.query.end == tree_hsp.query.end
+            && in_hsp.subject.end == tree_hsp.subject.end) as Boolean
+    };
 
     if match_ != 0 {
-        let in_q_length: i32;
-        let tree_q_length: i32;
-        let in_s_length: i32;
-        let tree_s_length: i32;
+        
+        
+        
+        
 
         /* keep the higher scoring HSP */
         if in_hsp.score > tree_hsp.score {
@@ -265,8 +265,8 @@ pub fn s_hs_ps_have_common_endpoint(
         }
 
         /* for equal scores, pick the shorter HSP */
-        in_q_length = in_hsp.query.end - in_hsp.query.offset;
-        tree_q_length = tree_hsp.query.end - tree_hsp.query.offset;
+        let in_q_length: i32 = in_hsp.query.end - in_hsp.query.offset;
+        let tree_q_length: i32 = tree_hsp.query.end - tree_hsp.query.offset;
         if in_q_length > tree_q_length {
             return Some(false);
         }
@@ -274,8 +274,8 @@ pub fn s_hs_ps_have_common_endpoint(
             return Some(true);
         }
 
-        in_s_length = in_hsp.subject.end - in_hsp.subject.offset;
-        tree_s_length = tree_hsp.subject.end - tree_hsp.subject.offset;
+        let in_s_length: i32 = in_hsp.subject.end - in_hsp.subject.offset;
+        let tree_s_length: i32 = tree_hsp.subject.end - tree_hsp.subject.offset;
         if in_s_length > tree_s_length {
             return Some(false);
         }
@@ -315,14 +315,14 @@ pub fn s_midpoint_tree_has_hsp_endpoint(
     let mut list_node: usize;
     let mut next_node: usize;
     let mut tmp_index: i32;
-    let target_offset: i32;
+    
     let mut midpt: i64;
 
-    if which_end == eIntervalTreeLeft {
-        target_offset = in_hsp.subject.offset;
+    let target_offset: i32 = if which_end == eIntervalTreeLeft {
+        in_hsp.subject.offset
     } else {
-        target_offset = in_hsp.subject.end;
-    }
+        in_hsp.subject.end
+    };
 
     /* Descend the tree */
     loop {
@@ -428,14 +428,14 @@ pub fn s_interval_tree_has_hsp_endpoint(
     let mut root_node: usize = 0;
     let mut next_node: usize;
     let mut tmp_index: i32;
-    let target_offset: i32;
+    
     let mut midpt: i64;
 
-    if which_end == eIntervalTreeLeft {
-        target_offset = in_q_start + in_hsp.query.offset;
+    let target_offset: i32 = if which_end == eIntervalTreeLeft {
+        in_q_start + in_hsp.query.offset
     } else {
-        target_offset = in_q_start + in_hsp.query.end;
-    }
+        in_q_start + in_hsp.query.end
+    };
 
     /* Descend the tree */
     loop {
@@ -445,11 +445,10 @@ pub fn s_interval_tree_has_hsp_endpoint(
         /* First perform matching endpoint tests on all of the HSPs
         in the midpoint tree for the current node */
         tmp_index = tree.nodes[root_node].midptr;
-        if tmp_index != 0 {
-            if s_midpoint_tree_has_hsp_endpoint(tree, tmp_index, in_hsp, in_q_start, which_end) != 0 {
+        if tmp_index != 0
+            && s_midpoint_tree_has_hsp_endpoint(tree, tmp_index, in_hsp, in_q_start, which_end) != 0 {
                 return TRUE;
             }
-        }
 
         /* Descend to the left or right subtree, whichever one
         contains the endpoint from in_hsp */
@@ -516,7 +515,7 @@ pub fn blast_interval_tree_add_hsp(
     let mut region_start: i32;
     let mut region_end: i32;
     let mut root_index: i32;
-    let new_index: i32;
+    
     let mut mid_index: i32;
     let mut old_index: i32;
     let mut middle: i64;
@@ -579,7 +578,7 @@ pub fn blast_interval_tree_add_hsp(
 
     /* encapsulate the input HSP in an SIntervalNode */
     root_index = 0;
-    new_index = s_interval_node_init(tree, 0, eIntervalTreeNeither);
+    let new_index: i32 = s_interval_node_init(tree, 0, eIntervalTreeNeither);
     tree.nodes[new_index as usize].leftptr = query_start;
     tree.nodes[new_index as usize].midptr = 0;
     tree.hsps.push(hsp.into());
@@ -935,11 +934,10 @@ pub fn blast_interval_tree_contains_hsp(
         /* First perform containment tests on all of the HSPs
         in the midpoint tree for the current node */
         tmp_index = node.midptr;
-        if tmp_index > 0 {
-            if s_midpoint_tree_contains_hsp(tree, tmp_index, hsp, query_start, min_diag_separation) != 0 {
+        if tmp_index > 0
+            && s_midpoint_tree_contains_hsp(tree, tmp_index, hsp, query_start, min_diag_separation) != 0 {
                 return TRUE;
             }
-        }
 
         /* Descend to the left subtree if the input HSP lies completely
         to the left of this node's center, or to the right subtree if
@@ -1033,7 +1031,7 @@ pub extern "C-unwind" fn s_hsp_query_range_is_masklevel_contained(
     let tree_hsp_end: i32;
     let mut overlap_start: i32;
     let mut overlap_end: i32;
-    let perc_overlap: i32;
+    
 
     /* check if alignments are from different query sequences
     or query strands. Also check if tree_hsp has score strictly
@@ -1060,7 +1058,7 @@ pub extern "C-unwind" fn s_hsp_query_range_is_masklevel_contained(
     if overlap_end > in_end {
         overlap_end = in_end;
     }
-    perc_overlap = (100.0 * ((overlap_end - overlap_start) as f64 / (in_end - in_offset) as f64)) as i32;
+    let perc_overlap: i32 = (100.0 * ((overlap_end - overlap_start) as f64 / (in_end - in_offset) as f64)) as i32;
 
     if perc_overlap >= masklevel {
         return 1;

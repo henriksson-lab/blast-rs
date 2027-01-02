@@ -295,7 +295,7 @@ impl BlastdbCopyApplication {
     fn x_db_version(args: &CArgs, sourcedb: &CSeqDBExpert) -> Result<EBlastDbVersion, CException> {
         let version = args.get("blastdb_version")?;
         Ok(if version.has_value() {
-            if version.as_integer()? == eBDB_Version4 as i32 { eBDB_Version4 } else { eBDB_Version5 }
+            if version.as_integer()? == eBDB_Version4 { eBDB_Version4 } else { eBDB_Version5 }
         } else {
             sourcedb.get_blast_db_version()
         })
@@ -374,7 +374,7 @@ impl CNcbiApplication for BlastdbCopyApplication {
         arg_desc.add_optional_key(kCopyOnly, "membership_bit", "Membership bit by which copied entries are filtered", eString)?;
         arg_desc.add_flag("skip_gis", "Do not copy GI data", true)?;
         arg_desc.add_optional_key("blastdb_version", "version", "Version of BLAST database to be created. Default is the same version as source BLAST database", eInteger)?;
-        arg_desc.set_constraint("blastdb_version", CArgAllow_Integers::new(eBDB_Version4 as i32, eBDB_Version5 as i32))?;
+        arg_desc.set_constraint("blastdb_version", CArgAllow_Integers::new(eBDB_Version4, eBDB_Version5))?;
 
         // Create the map of membership bit names, and allow only these
         let kSwissprot = "swissprot";

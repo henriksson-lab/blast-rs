@@ -174,9 +174,9 @@ fn s_get_cache_size() -> Result<usize, CException> {
         return Ok(*size);
     }
     let value = g_get_config_string("OBJMGR", "BLOB_CACHE", "OBJMGR_BLOB_CACHE", "10");
-    let size = match NStr::string_to_int(&value, 0, 10) {
-        Ok(size) => size as u32 as usize,
-        Err(e) => return Err(e),
+    let size = {
+        let size = NStr::string_to_int(&value, 0, 10)?;
+        size as u32 as usize
     };
     Ok(*S_CACHE_SIZE.get_or_init(|| size))
 }
@@ -360,7 +360,7 @@ impl CDataSource {
     /// `x_GetSeqMatch(idh)`: nothing is loaded
     pub(super) fn x_get_loaded_match(&self, idh: &CSeq_id) -> Result<Option<(Arc<CTSE_Info>, CSeq_id)>, CException> {
         match self.x_get_seq_match(idh, &[]) {
-            Err(exc) if exc.is("CObjMgrException", CObjMgrException::eFindConflict as i32) => Ok(None),
+            Err(exc) if exc.is("CObjMgrException", CObjMgrException::eFindConflict) => Ok(None),
             ret => ret,
         }
     }

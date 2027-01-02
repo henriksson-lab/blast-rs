@@ -196,7 +196,7 @@ impl CTSE_Chunk_Info {
         CChunkInitGuard(self)
     }
 
-    pub fn load(self: &Self) -> Result<(), CException> {
+    pub fn load(&self) -> Result<(), CException> {
         if self.is_loaded() {
             return Ok(());
         }

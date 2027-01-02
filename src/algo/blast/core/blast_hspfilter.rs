@@ -10,6 +10,7 @@ use crate::algo::blast::core::spliced_hits::BlastMappingResults;
 // ===== include/algo/blast/core/blast_hspfilter.h =====
 
 /// What a stream does with the hits that are written to it. The original has a table of functions and untyped data.
+#[allow(clippy::large_enum_variant)] // there is one for each stream
 pub enum BlastHSPWriter {
     Collector(BlastHSPCollectorData),
     /// For profiles, where a list has the hits of several subjects

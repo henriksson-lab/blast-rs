@@ -467,12 +467,12 @@ pub fn s_distinct_alignments_sort<C>(plist: &mut AlignmentList<C>, hspcnt: i32) 
     if hspcnt > 1 {
         let mut leftlist: AlignmentList<C>;
         let mut rightlist: AlignmentList<C>;
-        let leftcnt: i32;
-        let rightcnt: i32;
+        
+        
 
         /* Split the list in half */
-        leftcnt = hspcnt / 2;
-        rightcnt = hspcnt - leftcnt;
+        let leftcnt: i32 = hspcnt / 2;
+        let rightcnt: i32 = hspcnt - leftcnt;
 
         leftlist = plist.take();
         /* Find the point to split the list */
@@ -970,10 +970,10 @@ pub fn s_get_composition<C>(
     let mut right: i32 = data.len() as i32;
 
     if query_is_translated || subject_is_translated {
-        let start: i32;
-        let end: i32;
-        start = (if query_is_translated { align.query_start } else { align.match_start }) - range.begin;
-        end = (if query_is_translated { align.query_end } else { align.match_end }) - range.begin;
+        
+        
+        let start: i32 = (if query_is_translated { align.query_start } else { align.match_start }) - range.begin;
+        let end: i32 = (if query_is_translated { align.query_end } else { align.match_end }) - range.begin;
         blast_get_composition_range(&mut left, &mut right, data, start, end);
     }
     /* otherwise use the whole subject to compute the composition */
@@ -1098,7 +1098,7 @@ pub fn s_preliminary_test_near_identical<C>(
     } else {
         /* Otherwise fallback to the old near identical test. This is left for
         compatibility with the code in c toolkit's tools/kappa.c */
-        if window.hspcnt > 1 || window.hspcnt < 1 {
+        if window.hspcnt != 1 {
             return false;
         }
 

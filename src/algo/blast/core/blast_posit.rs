@@ -115,7 +115,7 @@ pub fn fill_sfp(
 ) -> bool {
     let mut min_score: i32;
     let mut max_score: i32; /* observed minimum and maximum scores */
-    let one_pos_frac: f64; /* 1/matrix length as a double */
+     /* 1/matrix length as a double */
 
     min_score = BLAST_SCORE_MAX;
     max_score = BLAST_SCORE_MIN;
@@ -142,7 +142,7 @@ pub fn fill_sfp(
     return_sfp.score_min = min_score;
     return_sfp.score_max = max_score;
     return_sfp.sprob0.fill(0.0);
-    one_pos_frac = 1.0 / matrix_length as f64;
+    let one_pos_frac: f64 = 1.0 / matrix_length as f64;
     for i in 0..matrix_length as usize {
         for k in trueCharPositions {
             let score = matrix[i][k as usize];
@@ -177,7 +177,7 @@ pub fn impala_scale_matrix(
     do_binary_search: Boolean,
     sbp: &mut BlastScoreBlk,
 ) -> Boolean {
-    let dim1: i32; /* number of rows */
+     /* number of rows */
     let mut too_high = true;
     /* control variables for
     binary search */
@@ -186,9 +186,9 @@ pub fn impala_scale_matrix(
     let mut factor: f64;
     let mut factor_low: f64 = 1.0;
     let mut factor_high: f64 = 1.0;
-    let lambda: f64;
-    let scalefactor: f64; /* local version of amount of scaling */
-    let div_factor: f64; /* 1/scalefacor */
+    
+     /* local version of amount of scaling */
+     /* 1/scalefacor */
     /* score frequency pointers
     to compute lambda */
     let mut return_sfp = Blast_ScoreFreq {
@@ -201,10 +201,10 @@ pub fn impala_scale_matrix(
     };
 
     /* Bracket the values. */
-    dim1 = compact_search.query.len() as i32;
+    let dim1: i32 = compact_search.query.len() as i32;
 
-    lambda = compact_search.lambda_ideal / scaling_factor;
-    div_factor = kPSIScaleFactor as f64 / scaling_factor;
+    let lambda: f64 = compact_search.lambda_ideal / scaling_factor;
+    let div_factor: f64 = kPSIScaleFactor as f64 / scaling_factor;
     factor = 1.0;
 
     if do_binary_search != 0 {
@@ -283,7 +283,7 @@ pub fn impala_scale_matrix(
 
     _psi_update_lambda_k(pos_matrix, compact_search.query, &compact_search.standard_prob, sbp);
 
-    scalefactor = scaling_factor / kPSIScaleFactor as f64;
+    let scalefactor: f64 = scaling_factor / kPSIScaleFactor as f64;
     /* the matrix for composition adjustment has another row */
     for private in &mut pos_private_matrix.data_mut()[..pos_matrix.data().len()] {
         if BLAST_SCORE_MIN != *private {

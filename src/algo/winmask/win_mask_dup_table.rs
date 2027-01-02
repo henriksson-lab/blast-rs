@@ -60,7 +60,7 @@ impl dup_lookup_table {
             next_offset += SAMPLE_SKIP;
         }
 
-        next_offset = if next_offset <= data_len { 0 } else { next_offset - data_len };
+        next_offset = next_offset.saturating_sub(data_len);
         NEXT_OFFSET.store(next_offset, Relaxed);
         Ok(())
     }

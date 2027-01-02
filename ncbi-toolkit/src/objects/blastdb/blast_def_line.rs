@@ -16,11 +16,10 @@ impl CBlast_def_line {
             self.taxid = t.first().copied();
         } else {
             let mut overwrite = true;
-            if let Some(taxid) = self.taxid {
-                if taxid != 0 && t.contains(&taxid) {
+            if let Some(taxid) = self.taxid
+                && taxid != 0 && t.contains(&taxid) {
                     overwrite = false;
                 }
-            }
             if overwrite {
                 self.taxid = t.first().copied();
             }

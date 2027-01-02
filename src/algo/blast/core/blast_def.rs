@@ -119,7 +119,7 @@ pub extern "C-unwind" fn s_seq_range_intersects_with(a: Option<&SSeqRange>, b: O
         return FALSE;
     };
 
-    if b.right < (*a).left || b.left > (*a).right {
+    if b.right < a.left || b.left > a.right {
         return FALSE;
     }
 

@@ -88,7 +88,7 @@ impl CEffectiveSearchSpaceCalculator {
     }
 
     pub fn get_query_info(&self) -> CQueryPart<'_, BlastQueryInfo> {
-        self.m_LocalData.get_query_info().ok().expect("the constructor used it")
+        self.m_LocalData.get_query_info().expect("the constructor used it")
     }
 
     /// Retrieve the effective search space calculated for a given query

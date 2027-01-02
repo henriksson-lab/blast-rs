@@ -372,7 +372,7 @@ pub extern "C-unwind" fn blast_initial_word_parameters_new<'a>(
     subject_length: u32,
     parameters: &mut Option<Box<BlastInitialWordParameters<'a>>>,
 ) -> i16 {
-    let status: i16;
+    
     let mut context: i32;
     /* For blastn, use hash table rather
     than diag array for any query longer
@@ -438,8 +438,7 @@ pub extern "C-unwind" fn blast_initial_word_parameters_new<'a>(
         p.container_type = eDiagArray;
     }
 
-    status =
-        blast_initial_word_parameters_update(program_number, hit_params, sbp, query_info, subject_length, p);
+    let status: i16 = blast_initial_word_parameters_update(program_number, hit_params, sbp, query_info, subject_length, p);
 
     if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
         let mut i: i32;
@@ -565,11 +564,10 @@ pub extern "C-unwind" fn blast_initial_word_parameters_update(
         Ungapped blastn is an exception, and it's not clear that it
         should be exceptional. */
         /* this may not be set for gapped blastn */
-        if let Some(kbp) = karlin_blk(&sbp.kbp_std, context as usize) {
-            if s_blast_karlin_blk_is_valid(Some(kbp)) != 0 {
-                gap_trigger = (((*k_options).gap_trigger * NCBIMATH_LN2 + kbp.log_k) / kbp.lambda) as i32;
+        if let Some(kbp) = karlin_blk(&sbp.kbp_std, context as usize)
+            && s_blast_karlin_blk_is_valid(Some(kbp)) != 0 {
+                gap_trigger = ((k_options.gap_trigger * NCBIMATH_LN2 + kbp.log_k) / kbp.lambda) as i32;
             }
-        }
 
         if gapped_calculation == 0 || sbp.matrix_only_scoring != 0 {
             let mut cutoff_e: f64 = s_get_cutoff_evalue(program_number);
@@ -671,7 +669,7 @@ pub extern "C-unwind" fn blast_extension_parameters_new<'a>(
         return -1;
     }
 
-    let params = parameters.insert(Box::new(BlastExtensionParameters { options: options, gap_x_dropoff: 0, gap_x_dropoff_final: 0 }));
+    let params = parameters.insert(Box::new(BlastExtensionParameters { options, gap_x_dropoff: 0, gap_x_dropoff_final: 0 }));
 
     /* Set gapped X-dropoffs only if it is a gapped search. */
     /* @todo FIXME there are no per-context X-dropoff structures
@@ -789,7 +787,7 @@ pub extern "C-unwind" fn blast_effective_lengths_parameters_new<'a>(
     parameters: &mut Option<Box<BlastEffectiveLengthsParameters<'a>>>,
 ) -> i16 {
     *parameters = Some(Box::new(BlastEffectiveLengthsParameters {
-        options: options,
+        options,
         real_db_length: db_length,
         real_num_seqs: num_seqs,
     }));
@@ -851,23 +849,23 @@ pub extern "C-unwind" fn s_get_estimated_phi_expect(
     sbp: &BlastScoreBlk,
     eff_num_patterns: i32,
 ) -> f64 {
-    let param_c: f64;
-    let lambda: f64;
-    let evalue: f64;
-    let pattern_space: i64;
+    
+    
+    
+    
 
     let kbp = sbp.kbp().and_then(|kbp| karlin_blk_of(kbp, 0)).expect("a pattern search has statistics");
-    param_c = kbp.param_c;
-    lambda = kbp.lambda;
+    let param_c: f64 = kbp.param_c;
+    let lambda: f64 = kbp.lambda;
 
-    pattern_space = query_info.contexts()[0].eff_searchsp;
+    let pattern_space: i64 = query_info.contexts()[0].eff_searchsp;
 
     /* We estimate the number of times pattern will occur. */
-    evalue = pattern_space as f64
+    let evalue: f64 = pattern_space as f64
         * param_c
         * (1.0 + lambda * score as f64)
         * eff_num_patterns as f64
-        * (&query_info.pattern_info).as_ref().unwrap().probability
+        * query_info.pattern_info.as_ref().unwrap().probability
         * exp(-lambda * score as f64);
 
     evalue
@@ -952,7 +950,7 @@ pub extern "C-unwind" fn blast_hit_saving_parameters_new<'a>(
     /* If parameters have not yet been created, allocate and fill all
     parameters that are constant throughout the search */
     let params = parameters.insert(Box::new(BlastHitSavingParameters {
-        options: options,
+        options,
         cutoff_score_min: 0,
         /* Each context gets its own gapped cutoff data */
         cutoffs: CArray::new(BlastGappedCutoffs::default(), (query_info.last_context() + 1) as usize),
@@ -976,9 +974,9 @@ pub extern "C-unwind" fn blast_hit_saving_parameters_new<'a>(
             collections of distinct alignments */
             /* the largest gap permitted in the
              * translated sequence */
-            let max_protein_gap: i32;
+            
 
-            max_protein_gap = (options.longest_intron - 2) / 3;
+            let max_protein_gap: i32 = (options.longest_intron - 2) / 3;
             if gapped_calculation != 0 {
                 if options.longest_intron == 0 {
                     /* a zero value of longest_intron invokes the
@@ -1047,7 +1045,7 @@ pub extern "C-unwind" fn blast_hit_saving_parameters_update(
     carefully analyzed */
     if program_number == eBlastTypeBlastp
         && gapped_calculation != 0
-        && (*options).expect_value <= RESTRICTED_ALIGNMENT_WORST_EVALUE
+        && options.expect_value <= RESTRICTED_ALIGNMENT_WORST_EVALUE
     {
         params.restricted_align = TRUE;
     }
@@ -1063,18 +1061,18 @@ pub extern "C-unwind" fn blast_hit_saving_parameters_update(
     } else {
         return -1;
     }
-    params.prelim_evalue = (*options).expect_value; /* evalue and prelim_evalue same if no CBS. */
+    params.prelim_evalue = options.expect_value; /* evalue and prelim_evalue same if no CBS. */
 
     // Set masklevel parameter -RMH-
     if (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping)
-        && (*options).mask_level >= 0
+        && options.mask_level >= 0
     {
-        params.mask_level = (*options).mask_level;
+        params.mask_level = options.mask_level;
     }
 
     /* Calculate cutoffs based on effective length information */
-    if (*options).cutoff_score > 0 {
-        let new_cutoff: i32 = (*options).cutoff_score * sbp.scale_factor as i32;
+    if options.cutoff_score > 0 {
+        let new_cutoff: i32 = options.cutoff_score * sbp.scale_factor as i32;
         context = query_info.first_context;
         while context <= query_info.last_context() {
             params.cutoffs[context as usize].cutoff_score = new_cutoff;
@@ -1088,15 +1086,15 @@ pub extern "C-unwind" fn blast_hit_saving_parameters_update(
                  * initial value.
                  * -RMH-
                  */
-                params.cutoffs[context as usize].cutoff_score = (*options).cutoff_score;
-                params.cutoffs[context as usize].cutoff_score_max = (*options).cutoff_score / 2;
+                params.cutoffs[context as usize].cutoff_score = options.cutoff_score;
+                params.cutoffs[context as usize].cutoff_score_max = options.cutoff_score / 2;
             }
             context += 1;
         }
         params.cutoff_score_min = new_cutoff;
     } else if blast_program_is_phi_blast(program_number) != 0 {
         let new_cutoff: i32 = sbp.scale_factor as i32
-            * s_phi_blast_cutoff_score(5.0 * (*options).expect_value, query_info, sbp);
+            * s_phi_blast_cutoff_score(5.0 * options.expect_value, query_info, sbp);
         context = query_info.first_context;
         while context <= query_info.last_context() {
             params.cutoffs[context as usize].cutoff_score = new_cutoff;
@@ -1111,7 +1109,7 @@ pub extern "C-unwind" fn blast_hit_saving_parameters_update(
         while context <= query_info.last_context() {
             let mut searchsp: i64;
             let mut new_cutoff: i32 = 1;
-            let mut evalue: f64 = (*options).expect_value;
+            let mut evalue: f64 = options.expect_value;
 
             if query_info.contexts()[context as usize].is_valid == 0 {
                 params.cutoffs[context as usize].cutoff_score = INT4_MAX;
@@ -1131,7 +1129,7 @@ pub extern "C-unwind" fn blast_hit_saving_parameters_update(
 
             params.prelim_evalue = evalue; /* evalue and prelim_evalue same if no CBS. */
             /* Get cutoff_score for specified evalue. */
-            if sbp.gbp.is_some() && (&sbp.gbp).as_ref().unwrap().filled != 0 {
+            if sbp.gbp.is_some() && sbp.gbp.as_ref().unwrap().filled != 0 {
                 /* If cbs greater than 1 (2 or 3), then increase expect value by 5 for preliminary search. */
                 let cbs_stretch: i32 = if composition_based_stats > 1 { 5 } else { 1 };
                 params.prelim_evalue = cbs_stretch as f64 * evalue;
@@ -1213,14 +1211,14 @@ pub extern "C-unwind" fn calculate_link_hsp_cutoffs(
     mut subject_length: i32,
 ) {
     let mut kbp: Option<&Blast_KarlinBlk> = None;
-    let gap_prob: f64;
-    let gap_decay_rate: f64;
+    
+    
     let mut x_variable: f64;
-    let y_variable: f64;
-    let expected_length: i32;
-    let window_size: i32;
+    
+    
+    
     let mut query_length: i32;
-    let search_sp: i64;
+    
     let k_epsilon: f64 = 1.0e-9;
 
     let Some(link_hsp_params) = link_hsp_params else {
@@ -1233,10 +1231,10 @@ pub extern "C-unwind" fn calculate_link_hsp_cutoffs(
         return;
     };
 
-    window_size = link_hsp_params.gap_size + link_hsp_params.overlap_size + 1;
+    let window_size: i32 = link_hsp_params.gap_size + link_hsp_params.overlap_size + 1;
     link_hsp_params.gap_prob = BLAST_GAP_PROB;
-    gap_prob = link_hsp_params.gap_prob;
-    gap_decay_rate = link_hsp_params.gap_decay_rate;
+    let gap_prob: f64 = link_hsp_params.gap_prob;
+    let gap_decay_rate: f64 = link_hsp_params.gap_decay_rate;
     /* Use average query length */
     query_length = (query_info.contexts()[query_info.last_context() as usize].query_offset
         + query_info.contexts()[query_info.last_context() as usize].query_length
@@ -1250,24 +1248,23 @@ pub extern "C-unwind" fn calculate_link_hsp_cutoffs(
     }
 
     /* Subtract off the expected score. */
-    expected_length =
-        blast_nint(log(kbp.k * query_length as f64 * subject_length as f64) / kbp.h) as i32;
-    query_length = query_length - expected_length;
+    let expected_length: i32 = blast_nint(log(kbp.k * query_length as f64 * subject_length as f64) / kbp.h) as i32;
+    query_length -= expected_length;
 
-    subject_length = subject_length - expected_length;
+    subject_length -= expected_length;
     query_length = MAX(query_length, 1);
     subject_length = MAX(subject_length, 1);
 
     /* If this is a database search, use database length, else the single
     subject sequence length */
-    if db_length > subject_length as i64 {
-        y_variable = log(db_length as f64 / subject_length as f64) * kbp.k / gap_decay_rate;
+    let y_variable: f64 = if db_length > subject_length as i64 {
+        log(db_length as f64 / subject_length as f64) * kbp.k / gap_decay_rate
     } else {
-        y_variable = log((subject_length + expected_length) as f64 / subject_length as f64) * kbp.k
-            / gap_decay_rate;
-    }
+        log((subject_length + expected_length) as f64 / subject_length as f64) * kbp.k
+            / gap_decay_rate
+    };
 
-    search_sp = query_length as i64 * subject_length as i64;
+    let search_sp: i64 = query_length as i64 * subject_length as i64;
     x_variable = 0.25 * y_variable * search_sp as f64;
 
     /* To use "small" gaps the query and subject must be "large" compared to

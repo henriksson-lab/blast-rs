@@ -157,7 +157,7 @@ impl CSeq_loc_Mapper_Base {
         }
         // x_OptimizeSeq_loc
         Ok(match dst.len() {
-            0 => CSeq_loc::e_Null(Default::default()),
+            0 => CSeq_loc::e_Null(()),
             1 => dst.pop().unwrap(),
             _ if dst.iter().all(|x| matches!(x, CSeq_loc::e_Int(_))) => {
                 CSeq_loc::e_Packed_int(CPacked_seqint(dst.into_iter().filter_map(|x| if let CSeq_loc::e_Int(x) = x { Some(x) } else { None }).collect()))

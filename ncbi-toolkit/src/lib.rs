@@ -20,7 +20,23 @@
 //! - `remote`: secure connections
 //! - `vdb`: SRA runs and WGS projects (`sra`), with NCBI's VDB library; see `build.rs` for where it is looked for
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-#![allow(clippy::all)]
+// Functions have the arguments and types, and modules and types the names of the original.
+#![allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::module_inception,
+    clippy::enum_variant_names,
+    clippy::should_implement_trait,
+    clippy::upper_case_acronyms,
+    clippy::new_ret_no_self,
+    clippy::new_without_default
+)]
+// The choices of the data model are as large as in its specification.
+#![allow(clippy::large_enum_variant)]
+// `..Default::default()` also where there are no other fields: new versions of the specification add some.
+#![allow(clippy::needless_update)]
+// `Arc` stands for `CRef` and `shared_ptr`, also where the data stays in one thread.
+#![allow(clippy::arc_with_non_send_sync)]
 // First pass: C function bodies are carried over as they are.
 #![allow(unsafe_op_in_unsafe_fn, static_mut_refs, unused_assignments, unused_labels, unreachable_code)]
 

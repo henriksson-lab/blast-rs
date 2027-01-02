@@ -68,6 +68,12 @@ impl CSeqDBMemReg {
     }
 }
 
+impl Default for CSeqDBMemReg {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub type EFilesCount = i32;
 pub const eFileCounterNoChange: EFilesCount = 0;
 pub const eFileCounterIncrement: EFilesCount = 1;

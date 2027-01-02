@@ -128,27 +128,27 @@ impl SId2ReaderBase {
 }
 
 fn s_get_blob_id_request(seq_id: &CSeq_id) -> CID2_Request_Get_Blob_Id {
-    let seq_id = CID2_Request_Get_Seq_id { seq_id: CID2_Seq_id::e_Seq_id(seq_id.clone().into()), ..Default::default() };
-    CID2_Request_Get_Blob_Id { seq_id: seq_id.into(), external: Some(()), ..Default::default() }
+    let seq_id = CID2_Request_Get_Seq_id { seq_id: CID2_Seq_id::e_Seq_id(seq_id.clone()), ..Default::default() };
+    CID2_Request_Get_Blob_Id { seq_id, external: Some(()), ..Default::default() }
 }
 
 fn s_request(request: CID2_Request_C_Request) -> CID2_Request {
-    CID2_Request { request: request.into(), ..Default::default() }
+    CID2_Request { request, ..Default::default() }
 }
 
 fn s_get_seq_id_request(seq_id: &CSeq_id_Handle, seq_id_type: i32) -> CID2_Request {
-    let seq_id = CID2_Seq_id::e_Seq_id(seq_id.get_seq_id().clone().into());
-    s_request(CID2_Request_C_Request::e_Get_seq_id(CID2_Request_Get_Seq_id { seq_id: seq_id.into(), seq_id_type: Some(seq_id_type) }.into()))
+    let seq_id = CID2_Seq_id::e_Seq_id(seq_id.get_seq_id().clone());
+    s_request(CID2_Request_C_Request::e_Get_seq_id(CID2_Request_Get_Seq_id { seq_id, seq_id_type: Some(seq_id_type) }))
 }
 
 /// Asks for an entry, with its data (the details are the default ones: `x_SetDetails` does nothing)
 fn s_get_blob_info_request(blob_id: CID2_Request_Get_Blob_Info_C_Blob_id, get_data: bool) -> CID2_Request {
-    let get_data = get_data.then(|| CID2_Get_Blob_Details::default().into());
-    s_request(CID2_Request_C_Request::e_Get_blob_info(CID2_Request_Get_Blob_Info { blob_id: blob_id.into(), get_data, ..Default::default() }.into()))
+    let get_data = get_data.then(CID2_Get_Blob_Details::default);
+    s_request(CID2_Request_C_Request::e_Get_blob_info(CID2_Request_Get_Blob_Info { blob_id, get_data, ..Default::default() }))
 }
 
 fn s_get_blob_request(blob_id: &CBlob_id, get_data: bool) -> CID2_Request {
-    s_get_blob_info_request(CID2_Request_Get_Blob_Info_C_Blob_id::e_Blob_id(s_id2_blob_id(blob_id).into()), get_data)
+    s_get_blob_info_request(CID2_Request_Get_Blob_Info_C_Blob_id::e_Blob_id(s_id2_blob_id(blob_id)), get_data)
 }
 
 /// `x_SetResolve(CID2_Blob_Id, CBlob_id)`
@@ -162,7 +162,7 @@ fn get_blob_id(blob_id: &CID2_Blob_Id) -> CBlob_id {
 
 /// Asks for the entry of a sequence, except for those that are loaded (`x_SetExclude_blobs`)
 fn s_get_blob_of_id_request(result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> R<CID2_Request> {
-    let request = s_get_blob_id_request(seq_id.get_seq_id()).into();
+    let request = s_get_blob_id_request(seq_id.get_seq_id());
     let mut exclude_blobs = None;
     if !separate_chunks_requests(get_max_chunks_request_size()?) {
         let loaded_blob_ids = result.m_Loader.get_loaded_blob_ids(seq_id);
@@ -170,7 +170,7 @@ fn s_get_blob_of_id_request(result: &CReaderRequestResult, seq_id: &CSeq_id_Hand
             exclude_blobs = Some(loaded_blob_ids.iter().map(s_id2_blob_id).collect());
         }
     }
-    Ok(s_get_blob_info_request(CID2_Request_Get_Blob_Info_C_Blob_id::e_Resolve(CID2_Request_Get_Blob_Info_C_Blob_id_C_Resolve { request, exclude_blobs }.into()), true))
+    Ok(s_get_blob_info_request(CID2_Request_Get_Blob_Info_C_Blob_id::e_Resolve(CID2_Request_Get_Blob_Info_C_Blob_id_C_Resolve { request, exclude_blobs }), true))
 }
 
 fn s_get_chunks_request(blob: &CLoadLockBlob, blob_id: &CBlob_id, chunks: &[TChunkId]) -> R<CID2_Request> {
@@ -179,8 +179,8 @@ fn s_get_chunks_request(blob: &CLoadLockBlob, blob_id: &CBlob_id, chunks: &[TChu
         id.version = Some(blob.get_known_blob_version());
     }
     let chunks = chunks.iter().map(|x| CID2S_Chunk_Id(*x)).collect();
-    let get_chunks = CID2S_Request_Get_Chunks { blob_id: id.into(), chunks, split_version: Some(blob.get_split_version()?) };
-    Ok(s_request(CID2_Request_C_Request::e_Get_chunks(get_chunks.into())))
+    let get_chunks = CID2S_Request_Get_Chunks { blob_id: id, chunks, split_version: Some(blob.get_split_version()?) };
+    Ok(s_request(CID2_Request_C_Request::e_Get_chunks(get_chunks)))
 }
 
 /// `LoadedChunksPacket`: after the reply. Chunks that weren't in it have no data.
@@ -311,7 +311,7 @@ trait CId2ReaderBaseImpl: CId2ReaderBase + CReader + Sized {
             if CLoadLockBlobIds::new(result, id).is_loaded() {
                 continue;
             }
-            packet.push(s_request(CID2_Request_C_Request::e_Get_blob_id(s_get_blob_id_request(id.get_seq_id()).into())));
+            packet.push(s_request(CID2_Request_C_Request::e_Get_blob_id(s_get_blob_id_request(id.get_seq_id()))));
             if limit_chunks_requests(max_request_size) && packet.len() >= max_request_size {
                 // Request collected blob-ids
                 self.x_process_packet(result, &mut packet, None)?;
@@ -1023,7 +1023,7 @@ impl<T: CId2ReaderBase> CReader for T {
 
     fn load_seq_id_blob_ids(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle, sel: Option<&SAnnotSelector>) -> R<bool> {
         if !CLoadLockBlobIds::new(result, seq_id).is_loaded() {
-            self.x_process_request(result, s_request(CID2_Request_C_Request::e_Get_blob_id(s_get_blob_id_request(seq_id.get_seq_id()).into())), sel)?;
+            self.x_process_request(result, s_request(CID2_Request_C_Request::e_Get_blob_id(s_get_blob_id_request(seq_id.get_seq_id()))), sel)?;
         }
         Ok(true)
     }

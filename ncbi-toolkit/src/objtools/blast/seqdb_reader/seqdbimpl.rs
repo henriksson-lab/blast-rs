@@ -159,6 +159,12 @@ impl CSeqDB_IdRemapper {
     }
 }
 
+impl Default for CSeqDB_IdRemapper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Values of a column id
 const kUnknownTitle: i32 = -1;
 const kColumnNotFound: i32 = -2;
@@ -415,13 +421,11 @@ impl CSeqDBImpl {
 
             if ft.has_filter() {
                 // An alias file that has only a range of OIDs sets the range to iterate over.
-                if let [node] = &ft.get_nodes()[..] {
-                    if let [alias_mask] = &node.get_filters()[..] {
-                        if alias_mask.get_type() == EMaskType::eOidRange {
+                if let [node] = &ft.get_nodes()[..]
+                    && let [alias_mask] = &node.get_filters()[..]
+                        && alias_mask.get_type() == EMaskType::eOidRange {
                             self.set_iteration_range(alias_mask.get_begin(), alias_mask.get_end());
                         }
-                    }
-                }
             }
         }
 
@@ -457,15 +461,14 @@ impl CSeqDBImpl {
 
         self.x_need_oid_list(locked)?;
 
-        if success {
-            if let Some(oid_list) = &self.m().m_oid_list {
+        if success
+            && let Some(oid_list) = &self.m().m_oid_list {
                 success = oid_list.check_or_find_oid(next_oid);
 
                 if *next_oid > self.m().m_restrict_end {
                     success = false;
                 }
             }
-        }
 
         Ok(success)
     }

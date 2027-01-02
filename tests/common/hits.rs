@@ -82,7 +82,7 @@ impl Stream {
             },
             Stream::Rust(stream) => {
                 let stream = &mut stream.lock().unwrap();
-                Box::into_raw(if limit == 0 { blast_hsp_results_from_hsp_stream(stream, queries as usize, hits) }
+                Box::into_raw(if limit == 0 { blast_hsp_results_from_hsp_stream(stream, queries as usize, &hits) }
                     else if ex { blast_hsp_results_from_hsp_stream_with_limit_ex(stream, queries, hits, limit, Some(over)) }
                     else { blast_hsp_results_from_hsp_stream_with_limit(stream, queries, hits, limit, Some(&mut over[0])) })
             }

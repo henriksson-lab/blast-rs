@@ -78,15 +78,14 @@ fn s_next_line(input: &mut CNcbiIstream) -> Result<Option<string>, CException> {
 }
 
 fn s_pre_process_accessions_for_dbv5(id: &string) -> string {
-    if id.contains(&b'|') || id.contains(&b'_') {
-        if let Ok(seqid) = CSeq_id::from_string(id, CSeq_id::fParse_RawText | CSeq_id::fParse_AnyLocal | CSeq_id::fParse_PartialOK) {
+    if (id.contains(&b'|') || id.contains(&b'_'))
+        && let Ok(seqid) = CSeq_id::from_string(id, CSeq_id::fParse_RawText | CSeq_id::fParse_AnyLocal | CSeq_id::fParse_PartialOK) {
             return match seqid {
                 CSeq_id::e_Pir(_) | CSeq_id::e_Prf(_) => seqid.as_fasta_string(),
                 CSeq_id::e_Pdb(_) => seqid.get_seq_id_string(false),
                 _ => seqid.get_seq_id_string(true),
             };
         }
-    }
     id.to_ascii_uppercase()
 }
 
@@ -749,7 +748,7 @@ impl CBlastDBCmdApp {
             json_out.set_default_string_encoding(EEncoding::eEncoding_Ascii);
             json_out.preserve_key_names();
             json_out.write_object(&m)?;
-            out.write(&json_out.into_bytes());
+            out.write(json_out.into_bytes());
             out.write(b"\n");
             out.flush();
         } else if args.is_set("tax_info") {

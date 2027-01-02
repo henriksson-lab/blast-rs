@@ -106,11 +106,11 @@ pub fn s_thread_local_data_array_consolidate_results(array: &mut SThreadLocalDat
 
     let num_hsplists_per_query = s_count_hsp_lists_per_query(array, &mut num_queries);
     let mut retval = blast_hsp_results_new(num_queries);
-    let hitlist_size: i32 = (*array.data(0).hit_params.as_ref().unwrap().options).hitlist_size;
+    let hitlist_size: i32 = array.data(0).hit_params.as_ref().unwrap().options.hitlist_size;
 
-    for query_idx in 0..num_queries as usize {
+    for (query_idx, &num_hsplists) in num_hsplists_per_query.iter().enumerate().take(num_queries as usize) {
         let hits4query = retval.hit_lists_mut()[query_idx].insert(blast_hit_list_new(hitlist_size));
-        let mut lists = CArray::with_defaults(num_hsplists_per_query[query_idx] as usize);
+        let mut lists = CArray::with_defaults(num_hsplists as usize);
 
         /* Consolidate the results for query_idx from all threads */
         for tid in 0..array.num_elems {

@@ -31,7 +31,7 @@ impl DiagStruct {
     }
     #[inline(always)]
     pub fn set_last_hit(&mut self, v: i32) {
-        self.bits_last_hit_flag = (self.bits_last_hit_flag & !0x7fffffff) | (((v as u32) << 0) & 0x7fffffff);
+        self.bits_last_hit_flag = (self.bits_last_hit_flag & !0x7fffffff) | (v as u32 & 0x7fffffff);
     }
     /// Reset the next extension?
     #[inline(always)]
@@ -40,7 +40,7 @@ impl DiagStruct {
     }
     #[inline(always)]
     pub fn set_flag(&mut self, v: u32) {
-        self.bits_last_hit_flag = (self.bits_last_hit_flag & !0x80000000) | (((v as u32) << 31) & 0x80000000);
+        self.bits_last_hit_flag = (self.bits_last_hit_flag & !0x80000000) | ((v << 31) & 0x80000000);
     }
 }
 
@@ -67,7 +67,7 @@ impl DiagHashCell {
     }
     #[inline(always)]
     pub fn set_level(&mut self, v: i32) {
-        self.bits_level_hit_saved = (self.bits_level_hit_saved & !0x7fffffff) | (((v as u32) << 0) & 0x7fffffff);
+        self.bits_level_hit_saved = (self.bits_level_hit_saved & !0x7fffffff) | (v as u32 & 0x7fffffff);
     }
     /// Whether or not this hit has been saved
     #[inline(always)]
@@ -76,7 +76,7 @@ impl DiagHashCell {
     }
     #[inline(always)]
     pub fn set_hit_saved(&mut self, v: u32) {
-        self.bits_level_hit_saved = (self.bits_level_hit_saved & !0x80000000) | (((v as u32) << 31) & 0x80000000);
+        self.bits_level_hit_saved = (self.bits_level_hit_saved & !0x80000000) | ((v << 31) & 0x80000000);
     }
 }
 
@@ -216,7 +216,7 @@ pub fn s_blast_diag_table_new(qlen: i32, multiple_hits: Boolean, window_size: i3
     diag_array_length = 1;
     /* What power of 2 is just longer than the query? */
     while diag_array_length < qlen + window_size {
-        diag_array_length = diag_array_length << 1;
+        diag_array_length <<= 1;
     }
     /* These are used in the word finders to shift and mask
     rather than dividing and taking the remainder. */
@@ -252,7 +252,7 @@ pub extern "C-unwind" fn blast_extend_word_new(
     ewp_ptr: &mut Option<Box<Blast_ExtendWord>>,
 ) -> i16 {
     let mut ewp = Box::<Blast_ExtendWord>::default();
-    let window_size: i32 = (*word_params.options).window_size;
+    let window_size: i32 = word_params.options.window_size;
 
     *ewp_ptr = None;
 

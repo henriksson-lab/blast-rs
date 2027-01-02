@@ -219,13 +219,11 @@ impl CBioseq_Info {
         }
         // CSeqMap::x_ResolveSegmentLength first looks in the sequence's own entry.
         for seg in &map.m_Segments {
-            if seg.m_SegType == eSeqRef && seg.length() == kInvalidSeqPos {
-                if let Some(seq) = self.find_matching_bioseq(map.x_get_ref_seqid(seg)?)? {
-                    if let Ok(length) = self.x_get_length_of(seq) {
+            if seg.m_SegType == eSeqRef && seg.length() == kInvalidSeqPos
+                && let Some(seq) = self.find_matching_bioseq(map.x_get_ref_seqid(seg)?)?
+                    && let Ok(length) = self.x_get_length_of(seq) {
                         seg.m_Length.store(length, Release);
                     }
-                }
-            }
         }
         Ok(self.m_SeqMap.get_or_init(|| Arc::new(map)).clone())
     }

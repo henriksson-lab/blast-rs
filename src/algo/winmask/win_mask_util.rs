@@ -218,7 +218,7 @@ impl CInputBioseq_CI {
                 if id.is_empty() || id[0] == b'#' {
                     continue;
                 }
-                self.m_CurrentBioseq = scope.get_bioseq_handle(&CSeq_id_Handle::get_handle(&CSeq_id::from_string(&id, CSeq_id::fParse_AnyRaw)?).get_seq_id())?;
+                self.m_CurrentBioseq = scope.get_bioseq_handle(CSeq_id_Handle::get_handle(&CSeq_id::from_string(&id, CSeq_id::fParse_AnyRaw)?).get_seq_id())?;
                 break;
             }
         }

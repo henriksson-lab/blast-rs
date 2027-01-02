@@ -27,10 +27,10 @@ pub extern "C-unwind" fn iexp(x: i32, mut n: i32) -> i32 {
         if n % 2 == 1 {
             r *= y;
         }
-        n = n >> 1;
+        n >>= 1;
         y = y * y;
     }
-    r = r * y;
+    r *= y;
     r
 }
 
@@ -46,7 +46,7 @@ pub extern "C-unwind" fn ilog2(mut x: i64) -> i32 {
     }
 
     while {
-        x = x >> 1;
+        x >>= 1;
         x != 0
     } {
         lg += 1;

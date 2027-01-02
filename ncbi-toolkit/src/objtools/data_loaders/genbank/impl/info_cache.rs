@@ -132,7 +132,7 @@ impl CInfoManager {
 
     fn x_unlock_info_mutex(&self, lock: &CInfoRequestorLock) {
         if let Some(mutex) = lock.m_Mutex.borrow_mut().take() {
-            debug_assert!(mutex.m_LoadingRequestor.load(Acquire) as *const _ == lock.m_Requestor);
+            debug_assert!(std::ptr::eq(mutex.m_LoadingRequestor.load(Acquire), lock.m_Requestor));
             mutex.m_LoadingRequestor.store(std::ptr::null_mut(), Release);
             mutex.m_Mutex.unlock();
         }
@@ -220,7 +220,7 @@ impl CInfoManager {
                 if req.is_null() {
                     return false;
                 }
-                if req == requestor as *const _ {
+                if std::ptr::eq(req, requestor) {
                     return true;
                 }
                 info_ptr = *(*req).m_WaitingForInfo.get();
@@ -251,6 +251,12 @@ impl CInfoManager {
     }
 }
 
+impl Default for CInfoManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// `CInfoCache_Base`, for the release of infos of any type
 trait IInfoCache {
     fn release_infos(&self, infos: &[*const CInfo_Base]);
@@ -270,6 +276,7 @@ pub struct CInfoRequestor {
 }
 
 impl CInfoRequestor {
+    /// # Safety
     /// The manager and its caches must live longer than the requestor.
     pub unsafe fn new(manager: *const CInfoManager, request_time: TExpirationTime, expiration_timeout: [TExpirationTime; 2]) -> Self {
         CInfoRequestor {

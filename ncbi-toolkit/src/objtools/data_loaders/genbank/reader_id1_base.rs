@@ -115,7 +115,7 @@ pub fn create_ext_annot_blob_ids(blob_ids: &mut Vec<CBlob_Info>, gi: i64, mut ex
 
 pub fn get_next_ext_annot_bit(ext_feat: &mut i32) -> i32 {
     let bits = *ext_feat;
-    let bit = bits & bits.wrapping_neg();
+    let bit = bits.isolate_lowest_one();
     *ext_feat = bits.wrapping_sub(bit);
     bit
 }

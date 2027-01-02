@@ -91,7 +91,7 @@ impl AsRef<[u8]> for CRpsMmappedFile {
 
 impl CRpsMmappedFile {
     /// The numbers in the file, which stays mapped as long as they are used
-    fn new(filename_no_extn: &string, kExtension: &str, kind: &str) -> Result<Shared<i32>, CException> {
+    fn open(filename_no_extn: &string, kExtension: &str, kind: &str) -> Result<Shared<i32>, CException> {
         let filename = STR!(filename_no_extn, kExtension);
         let m_MmappedFile = CMemoryFile::new(&filename).map_err(|e| {
             if !e.is_a("CFileException") {
@@ -114,7 +114,7 @@ impl CRpsMmappedFile {
 
     /// A file that has something for each profile
     fn with_profiles(filename_no_extn: &string, kExtension: &str, kind: &str) -> Result<BlastRPSProfileHeader, CException> {
-        let words = Self::new(filename_no_extn, kExtension, kind)?;
+        let words = Self::open(filename_no_extn, kExtension, kind)?;
         BlastRPSProfileHeader::new(words).ok_or_else(|| Self::x_corrupt(&STR!(filename_no_extn, kExtension), kind))
     }
 }
@@ -175,7 +175,7 @@ impl CBlastRPSInfo {
             m_RpsInfo.aux_info = CRpsAuxFile::new(&path)?.m_Data;
         }
         if flags & fLookupTableFile != 0 {
-            m_RpsInfo.lookup_header = CRpsMmappedFile::new(&path, ".loo", "profile")?;
+            m_RpsInfo.lookup_header = CRpsMmappedFile::open(&path, ".loo", "profile")?;
         }
         if flags & fPssmFile != 0 {
             m_RpsInfo.profile_header = Some(CRpsMmappedFile::with_profiles(&path, ".rps", "profile")?);

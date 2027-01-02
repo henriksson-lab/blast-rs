@@ -423,7 +423,7 @@ unsafe impl Sync for CSeqTableInfo {}
 
 impl CSeqTableInfo {
     fn is_good_feat_table(table: &CSeq_table) -> bool {
-        if table.feat_type <= CSeqFeatData_E_Choice::e_not_set as i32 || table.feat_type >= CSeqFeatData_E_Choice::e_Variation as i32 + 1 {
+        if table.feat_type <= CSeqFeatData_E_Choice::e_not_set as i32 || table.feat_type > CSeqFeatData_E_Choice::e_Variation as i32 {
             return false; // not a feature table
         }
         if let Some(subtype) = table.feat_subtype

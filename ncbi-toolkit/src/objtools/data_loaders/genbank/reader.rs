@@ -172,6 +172,12 @@ impl CReaderBase {
     }
 }
 
+impl Default for CReaderBase {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// What a function finds in the entries of a sequence: `value` gets the sequence
 fn s_find_in_blobs<T>(
     result: &CReaderRequestResult, seq_id: &CSeq_id_Handle, mask: TContentsMask, value: impl Fn(&CBioseq_Info) -> Result<T, CException>,

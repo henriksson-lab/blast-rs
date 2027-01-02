@@ -596,7 +596,7 @@ impl CSeq_loc_Conversion {
         for i in &src.0 {
             dst_equiv.extend(self.convert(i, eCnvAlways)?);
         }
-        Ok((!dst_equiv.is_empty()).then(|| CSeq_loc::e_Equiv(CSeq_loc_equiv(dst_equiv))))
+        Ok(if dst_equiv.is_empty() { None } else { Some(CSeq_loc::e_Equiv(CSeq_loc_equiv(dst_equiv))) })
     }
 
     fn convert_bond(&mut self, src_bond: &CSeq_bond) -> Result<Option<CSeq_loc>, CException> {

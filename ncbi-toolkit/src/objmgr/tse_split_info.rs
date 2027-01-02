@@ -135,7 +135,7 @@ impl CTSE_Split_Info {
             if let Set(set) = object
                 && let Some(CObject_id::e_Id(id)) = unsafe { &(*set).id }
             {
-                contents.m_Bioseq_sets.insert(*id as i32, set as usize);
+                contents.m_Bioseq_sets.insert(*id, set as usize);
             }
             contents.m_EntryCount = contents.m_EntryCount.max(path.last().map_or(0, |x| x.m_Number) + 1);
             contents.m_Bases.insert(object, Box::new(CBioseq_Base_Info::new(object, parents.to_vec(), path.to_vec())));

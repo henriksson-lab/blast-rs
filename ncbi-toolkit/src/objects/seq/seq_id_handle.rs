@@ -158,7 +158,7 @@ impl CSeq_id_Handle {
     /// Normal way of getting a handle, works for any seq-id.
     pub fn get_handle(id: &CSeq_id) -> Self {
         let m_Packed = match id {
-            CSeq_id::e_Gi(gi) => *gi as i64,
+            CSeq_id::e_Gi(gi) => *gi,
             CSeq_id::e_General(dbtag) => s_pack_general(dbtag),
             _ => id.get_textseq_id().map_or(0, s_pack_textseq),
         };

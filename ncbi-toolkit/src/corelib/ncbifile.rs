@@ -613,10 +613,7 @@ impl CFile {
         }
 
         // Preserve attributes
-        if flags & fCF_PreserveAll != 0 && !s_copy_attrs(&src, &dst, flags) {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(flags & fCF_PreserveAll == 0 || s_copy_attrs(&src, &dst, flags))
     }
 
     /// `Remove()`: whether it worked

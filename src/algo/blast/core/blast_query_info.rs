@@ -120,11 +120,11 @@ impl BlastQueryInfo {
 /// @return Query index in a set of queries or -1 on error
 pub extern "C-unwind" fn blast_get_query_index_from_context(context: i32, program: EBlastProgramType) -> i32 {
     if program == eBlastTypePsiTblastn || blast_query_is_protein(program) != 0 {
-        return context;
+        context
     } else if blast_query_is_translated(program) != 0 {
-        return context / NUM_FRAMES;
+        context / NUM_FRAMES
     } else {
-        return context / NUM_STRANDS;
+        context / NUM_STRANDS
     }
 }
 
@@ -234,7 +234,7 @@ pub extern "C-unwind" fn blast_query_info_get_query_length(
     debug_assert!(query_index < qinfo.num_queries);
 
     if blast_query_is_translated(program) != 0 {
-        return s_get_translated_query_dna_length(qinfo, query_index);
+        s_get_translated_query_dna_length(qinfo, query_index)
     } else if program == eBlastTypeBlastn || program == eBlastTypeMapping {
         let mut retval: i32 =
             qinfo.contexts()[(query_index as u32 * k_num_contexts) as usize].query_length;
@@ -242,9 +242,9 @@ pub extern "C-unwind" fn blast_query_info_get_query_length(
             retval =
                 qinfo.contexts()[(query_index as u32 * k_num_contexts + 1) as usize].query_length;
         }
-        return retval;
+        retval
     } else {
-        return qinfo.contexts()[(query_index as u32 * k_num_contexts) as usize].query_length;
+        qinfo.contexts()[(query_index as u32 * k_num_contexts) as usize].query_length
     }
 }
 
@@ -422,20 +422,20 @@ pub extern "C-unwind" fn blast_get_one_query_structs(
     query: Option<&BLAST_SequenceBlk>,
     query_index: i32,
 ) -> i16 {
-    let num_frames: i32;
-    let first_context: i32;
-    let query_offset: i32;
+    
+    
+    
 
     let (Some(query_info), Some(query)) = (query_info, query) else {
         return -1;
     };
-    if query_index >= (*query_info).num_queries {
+    if query_index >= query_info.num_queries {
         return -1;
     }
 
-    num_frames = (*query_info).last_context / (*query_info).num_queries + 1;
-    first_context = query_index * num_frames;
-    query_offset = (*query_info).contexts()[first_context as usize].query_offset;
+    let num_frames: i32 = query_info.last_context / query_info.num_queries + 1;
+    let first_context: i32 = query_index * num_frames;
+    let query_offset: i32 = (*query_info).contexts()[first_context as usize].query_offset;
 
     /* If this hasn't been already done, allocate new query information
     structure. */

@@ -147,8 +147,8 @@ impl CBlastxNode {
             } else {
                 let mut lcl_blast = CLocalBlast::from_adapter(queries.clone(), &opts_hndl, db_adapter.clone())?;
                 lcl_blast.set_number_of_threads(1);
-                let results = lcl_blast.run()?;
-                results
+                
+                lcl_blast.run()?
             };
 
             if is_archive_format {

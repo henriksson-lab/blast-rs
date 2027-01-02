@@ -111,9 +111,9 @@ pub(super) fn fnv_hash(num: u32) -> u32 {
     const fnv_offset_basis: u32 = 2166136261;
     let key = num.to_le_bytes();
     let mut hash = fnv_offset_basis;
-    for i in 0..4 {
+    for k in key {
         hash = hash.wrapping_mul(fnv_prime);
-        hash ^= key[i] as u32;
+        hash ^= k as u32;
     }
     hash
 }
@@ -145,15 +145,15 @@ fn estimate_jaccard2(query_hash: &[u32], subject: &[u32], num_hashes: i32) -> f6
     let b = &subject[..num_hashes as usize];
 
     let mut bindex = 0;
-    for h in 0..num_hashes as usize {
-        while bindex < num_hashes as usize && a[h] > b[bindex] {
+    for a in a {
+        while bindex < num_hashes as usize && *a > b[bindex] {
             bindex += 1;
         }
         if bindex == num_hashes as usize {
             break;
         }
 
-        if a[h] == b[bindex] {
+        if *a == b[bindex] {
             score += 1;
         }
     }
@@ -469,9 +469,7 @@ pub fn minhash_query(query: &string, seq_hash: &mut Vec<Vec<u32>>, num_hashes: i
         } // end each kmer
 
         // save the kmers with the minimum hash values
-        for h in 0..num_hashes {
-            seq_hash[chunk_iter][h] = idx_tmp[h];
-        }
+        seq_hash[chunk_iter][..num_hashes].copy_from_slice(&idx_tmp[..num_hashes]);
     }
     kmers_found
 }
@@ -503,38 +501,31 @@ pub fn minhash_query2(query: &string, seq_hash: &mut Vec<Vec<u32>>, kmer_num: i3
             hash_values.push(hashval);
         } // end each kmer
         if hash_values.len() < num_hashes as usize {
-            let rem = 1 + num_hashes - hash_values.len() as i32;
-            let hashval = 0xffffffff; // Fill in empties
-            for _ in 0..rem {
-                hash_values.push(hashval);
-            }
+            hash_values.resize(num_hashes as usize + 1, 0xffffffff); // Fill in empties
         }
         hash_values.sort_unstable();
 
         // save the kmers with the minimum hash values
-        for h in 0..num_hashes as usize {
-            seq_hash[chunk_iter][h] = hash_values[h];
-        }
+        seq_hash[chunk_iter][..num_hashes as usize].copy_from_slice(&hash_values[..num_hashes as usize]);
     }
     kmers_found
 }
 
 /// Find candidate matches with LSH (based on array in index)
 pub fn get_lsh_hashes(query_hash: &[Vec<u32>], lsh_hash_vec: &mut Vec<Vec<u32>>, num_bands: i32, rows_per_band: i32) {
-    let num_chunks = query_hash.len();
     let rows_per_band = rows_per_band as usize;
-    for n in 0..num_chunks {
+    for chunk_hash in query_hash {
         let mut lsh_chunk_vec = vec![];
         for b in 0..num_bands as usize {
             // LSH
             let mut key = [0u8; 9];
             for r in 0..rows_per_band {
-                let temp_hash = query_hash[n][b * rows_per_band + r];
+                let temp_hash = chunk_hash[b * rows_per_band + r];
                 key[r * 4..r * 4 + 4].copy_from_slice(&temp_hash.to_le_bytes());
             }
             key[8] = b as u8;
-            let foo = do_pearson_hash(&key);
-            lsh_chunk_vec.push(foo);
+            let lsh_hash = do_pearson_hash(&key);
+            lsh_chunk_vec.push(lsh_hash);
         }
         lsh_chunk_vec.sort_unstable();
         lsh_hash_vec.push(lsh_chunk_vec);
@@ -543,31 +534,30 @@ pub fn get_lsh_hashes(query_hash: &[Vec<u32>], lsh_hash_vec: &mut Vec<Vec<u32>>,
 
 /// Gets the LSH hash for one hash function.
 pub fn get_lsh_hashes5(query_hash: &[Vec<u32>], lsh_hash_vec: &mut Vec<Vec<u32>>, num_hashes: i32, num_rows: i32) {
-    let num_chunks = query_hash.len();
     let num_hash_max = num_hashes - num_rows + 1;
     let num_rows = num_rows as usize;
 
-    for n in 0..num_chunks {
+    for chunk_hash in query_hash {
         let mut lsh_chunk_vec = vec![];
         for b in 0..num_hash_max {
             // LSH
             let mut key = [0u8; 8];
             for r in 0..num_rows {
-                let temp_hash = query_hash[n][b as usize + r];
+                let temp_hash = chunk_hash[b as usize + r];
                 key[r * 4..r * 4 + 4].copy_from_slice(&temp_hash.to_le_bytes());
             }
-            let foo = do_pearson_hash(&key[..4 * num_rows]);
-            lsh_chunk_vec.push(foo);
+            let lsh_hash = do_pearson_hash(&key[..4 * num_rows]);
+            lsh_chunk_vec.push(lsh_hash);
         }
 
         for b in 0..num_hash_max - 1 {
             let mut key = [0u8; 8];
             for r in 0..num_rows {
-                let temp_hash = query_hash[n][b as usize + 2 * r];
+                let temp_hash = chunk_hash[b as usize + 2 * r];
                 key[r * 4..r * 4 + 4].copy_from_slice(&temp_hash.to_le_bytes());
             }
-            let foo = do_pearson_hash(&key[..4 * num_rows]);
-            lsh_chunk_vec.push(foo);
+            let lsh_hash = do_pearson_hash(&key[..4 * num_rows]);
+            lsh_chunk_vec.push(lsh_hash);
         }
         lsh_chunk_vec.sort_unstable();
         lsh_hash_vec.push(lsh_chunk_vec);
@@ -611,18 +601,16 @@ pub fn get_k_values(kvector: &mut Vec<Vec<i32>>, k_value: i32, l_value: i32, arr
 pub fn get_lsh_hashes2(query_hash: &[Vec<u32>], lsh_hash_vec: &mut Vec<Vec<u32>>, num_k: i32, num_l: i32, kvector: &[Vec<i32>]) {
     let max = 4 * num_k as usize + 1;
     let mut key = vec![0u8; max];
-    let num_chunks = query_hash.len();
-    for n in 0..num_chunks {
+    for chunk_hash in query_hash {
         let mut lsh_chunk_vec = vec![];
-        for r in 0..num_l as usize {
-            for i in 0..num_k as usize {
-                let temp_index = kvector[r][i];
-                let temp_hash = query_hash[n][temp_index as usize];
+        for (r, kvalues) in kvector.iter().enumerate().take(num_l as usize) {
+            for (i, &temp_index) in kvalues.iter().enumerate().take(num_k as usize) {
+                let temp_hash = chunk_hash[temp_index as usize];
                 key[i * 4..i * 4 + 4].copy_from_slice(&temp_hash.to_le_bytes());
             }
             key[max - 1] = r as u8;
-            let foo = do_pearson_hash(&key);
-            lsh_chunk_vec.push(foo);
+            let lsh_hash = do_pearson_hash(&key);
+            lsh_chunk_vec.push(lsh_hash);
         }
         lsh_chunk_vec.sort_unstable();
         lsh_hash_vec.push(lsh_chunk_vec);
@@ -644,11 +632,10 @@ pub fn get_lsh_match_from_hash(query_lsh_hash: &[Vec<u32>], mhfile: &CMinHashFil
 
 /// Hashes the values of the query's signatures like those in the index, if it has fewer than four bytes for each.
 fn s_hash_hash_query(query_hash: &[Vec<u32>], query_hash_hash: &mut Vec<Vec<u32>>, compress: i32, version: i32) {
-    let num_chunks = query_hash.len();
     const kBig: u32 = 0xffffffff;
-    for n in 0..num_chunks {
+    for chunk_hash in query_hash {
         let mut tmp_hash = vec![];
-        for i in &query_hash[n] {
+        for i in chunk_hash {
             let hash_value = if compress == 2 {
                 pearson_hash_int2short(*i, kSeed1, kSeed2) as i32
             } else if compress == 1 {
@@ -691,10 +678,9 @@ pub fn neighbor_query(
     kmer_stats: &mut BlastKmerStats,
     kmer_ver: i32,
 ) -> Option<()> {
-    let num_chunks = query_hash.len();
-    let mut candidate_oids: Vec<Vec<u32>> = vec![vec![]; num_chunks];
-    for num in 0..num_chunks {
-        for i in &candidates[num] {
+    let mut candidate_oids: Vec<Vec<u32>> = vec![vec![]; query_hash.len()];
+    for (oids, chunk_candidates) in candidate_oids.iter_mut().zip(candidates) {
+        for i in chunk_candidates {
             let offset = mhfile.get_lsh(*i as usize)?;
             if offset != 0 {
                 let mut index = *i as usize + 1;
@@ -704,14 +690,14 @@ pub fn neighbor_query(
                         end => break end,
                     }
                 };
-                candidate_oids[num].extend(mhfile.get_hits(offset, end)?);
+                oids.extend(mhfile.get_hits(offset, end)?);
             }
         }
     }
 
-    for index in 0..num_chunks {
-        kmer_stats.hit_count += candidates[index].len() as i32;
-        kmer_stats.oids_considered += candidate_oids[index].len() as i32;
+    for (oids, chunk_candidates) in candidate_oids.iter().zip(candidates) {
+        kmer_stats.hit_count += chunk_candidates.len() as i32;
+        kmer_stats.oids_considered += oids.len() as i32;
     }
 
     let mut query_hash_hash = vec![];
@@ -722,11 +708,11 @@ pub fn neighbor_query(
     let mut score_map: BTreeMap<i32, f64> = BTreeMap::new();
 
     // for each candidate with hits estimate Jaccard distance.
-    for n in 0..num_chunks {
-        candidate_oids[n].sort_unstable();
+    for (n, oids) in candidate_oids.iter_mut().enumerate() {
+        oids.sort_unstable();
         let mut last_oid: i32 = -1;
         let mut oid_count = 1;
-        for i in &candidate_oids[n] {
+        for i in &*oids {
             // check that min_hits criteria satisfied.
             if last_oid as u32 == *i {
                 oid_count += 1;
@@ -842,10 +828,9 @@ pub fn blast_kmer_verify_index(seqdb: &CSeqDB, error_msg: &mut string) -> i32 {
     let mut status = 0;
     let mut kmer_files = vec![];
     seqdb.find_volume_paths(&mut kmer_files, false);
-    let num_files = kmer_files.len();
 
-    for i in 0..num_files {
-        match CMinHashFile::new(&kmer_files[i]) {
+    for (i, kmer_file) in kmer_files.iter().enumerate() {
+        match CMinHashFile::new(kmer_file) {
             Ok(mhfile) => status = s_blast_kmer_verify_volume(&mhfile, error_msg, i as i32),
             Err(e) => {
                 *error_msg = match e.class {

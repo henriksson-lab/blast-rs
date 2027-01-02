@@ -233,8 +233,7 @@ impl CBlastKmer {
         let results = omp_parallel_for(num_threads, num_files, |index| {
             let mhfile = CMinHashFile::new(&kmer_files[index as usize])?;
             let mut retval = vec![];
-            for i in 0..num_query as usize {
-                let kmer_search = &searches[i];
+            for kmer_search in searches {
                 let mut score_vector = TBlastKmerPrelimScoreVector::new();
                 let mut kmer_stats = BlastKmerStats::default();
                 if kmer_search.status == 0 {

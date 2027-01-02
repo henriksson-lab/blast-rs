@@ -150,7 +150,7 @@ pub fn blast_apply_pseudocounts(
     background_probs20: &[f64],
     pseudocounts: i32,
 ) {
-    let weight: f64; /* weight assigned to pseudocounts */
+     /* weight assigned to pseudocounts */
     let mut sum: f64; /* sum of the observed frequencies */
     /* pseudocounts as a double */
     let dpseudocounts: f64 = pseudocounts as f64;
@@ -164,7 +164,7 @@ pub fn blast_apply_pseudocounts(
         /* Can't normalize a zero vector */
         sum = 1.0;
     }
-    weight = dpseudocounts / (number_of_observations as f64 + dpseudocounts);
+    let weight: f64 = dpseudocounts / (number_of_observations as f64 + dpseudocounts);
     for (prob, background_prob) in probs20.iter_mut().zip(background_probs20) {
         *prob = (1.0 - weight) * *prob / sum + weight * background_prob;
     }
@@ -306,14 +306,14 @@ pub fn blast_calc_lambda_full_precision(
     while k < max_iterations {
         let mut slope: f64; /* slope of f at x */
         let fold: f64 = f; /* previous value of f */
-        let x_pow_max_score: f64; /* x raised to the power max_score */
+         /* x raised to the power max_score */
         let lambda: f64 = -log(x); /* the iterate lambda, see above */
         /* true if the previous iteration
         was a Newton step; instead of a
         bisection step */
         let was_newton = is_newton;
         /* Evaluate the function and its derivative */
-        x_pow_max_score = exp(-max_score * lambda);
+        let x_pow_max_score: f64 = exp(-max_score * lambda);
         f = -x_pow_max_score;
         slope = max_score * f / x;
         for (i, &row_prob_i) in row_prob[..alphsize].iter().enumerate() {
@@ -804,10 +804,10 @@ pub fn s_get_matrix_score_probs(
 ) -> i32 {
     /* smallest score in matrix; the same value as
     (*obs_min). */
-    let min_score: i32;
+    
 
     s_get_score_range(obs_min, obs_max, matrix, alphsize);
-    min_score = *obs_min;
+    let min_score: i32 = *obs_min;
     *score_prob = vec![0.0; (*obs_max - *obs_min + 1) as usize];
     for irow in 0..alphsize as usize {
         let row = &matrix[irow];
@@ -843,15 +843,15 @@ pub fn s_get_pssm_score_probs(
     rows: i32,
     subject_prob_array: &[f64],
 ) -> i32 {
-    let one_pos_frac: f64; /* matrix length as a double*/
+     /* matrix length as a double*/
     /* smallest score in matrix; the same value as
     (*obs_min). */
-    let min_score: i32;
+    
 
     s_get_score_range(obs_min, obs_max, matrix, rows);
-    min_score = *obs_min;
+    let min_score: i32 = *obs_min;
     *score_prob = vec![0.0; (*obs_max - *obs_min + 1) as usize];
-    one_pos_frac = 1.0 / rows as f64;
+    let one_pos_frac: f64 = 1.0 / rows as f64;
     for irow in 0..rows as usize {
         let row = &matrix[irow];
         for &jcol in &trueCharPositions {
@@ -915,12 +915,12 @@ pub fn s_scale_pssm(
     let mut row_matrix = Nlm_DenseMatrix::new(1, cols);
 
     for p in 0..rows as usize {
-        let xscore: f64;
+        
         row_matrix[0].copy_from_slice(&freq_ratios[p]);
 
         blast_freq_ratio_to_score(&mut row_matrix, 1, cols, lambda);
         let row = &mut row_matrix[0];
-        xscore = s_calc_x_score(row, cols, 1, col_prob);
+        let xscore: f64 = s_calc_x_score(row, cols, 1, col_prob);
         row[eXchar as usize] = xscore;
         /* use Cysteine score for Selenocysteine */
         row[eSelenocysteine as usize] = row[eCchar as usize];
@@ -983,7 +983,7 @@ pub fn blast_composition_based_stats(
     calc_lambda: calc_lambda_type,
     p_value_adjustment: bool,
 ) -> i32 {
-    let correct_ungapped_lambda: f64; /* new value of ungapped lambda */
+     /* new value of ungapped lambda */
     let mut obs_min: i32 = 0;
     /* smallest and largest score in the
     unscaled matrix */
@@ -995,7 +995,7 @@ pub fn blast_composition_based_stats(
     } else {
         s_get_matrix_score_probs(&mut score_array, &mut obs_min, &mut obs_max, &ss.start_matrix, ss.cols, res_prob, query_prob);
     }
-    correct_ungapped_lambda = calc_lambda(&mut score_array, obs_min, obs_max, ss.ungapped_lambda);
+    let correct_ungapped_lambda: f64 = calc_lambda(&mut score_array, obs_min, obs_max, ss.ungapped_lambda);
 
     /* calc_lambda will return -1 in the case where the
      * expected score is >=0; however, because of the MAX statement 3

@@ -536,7 +536,7 @@ impl CRemoteBlast {
     /// Send a request and get its reply
     fn x_send_request(&self, body: CBlast4_request_body) -> Result<CBlast4_reply, CException> {
         self.x_check_config()?;
-        let request = CBlast4_request { ident: (!self.m_ClientId.is_empty()).then(|| self.m_ClientId.clone()), body, ..Default::default() };
+        let request = CBlast4_request { ident: (!self.m_ClientId.is_empty()).then(|| self.m_ClientId.clone()), body };
         x_ask(&request)
     }
 
@@ -1017,7 +1017,6 @@ impl CRemoteBlast {
         let request = CBlast4_request {
             ident: (!self.m_ClientId.is_empty()).then(|| self.m_ClientId.clone()),
             body: CBlast4_request_body::e_Get_request_info(CBlast4_get_request_info_request { request_id: self.m_RID.clone() }),
-            ..Default::default()
         };
         if let CBlast4_reply_body::e_Get_request_info(grir) = x_ask(&request)?.body {
             if grir.database.name != b"n/a" {
@@ -1454,7 +1453,7 @@ fn s_create_blast_mask(packed_int: &CPacked_seqint, program: EBlastProgramType) 
     // The frame can only be notset for protein queries or plus1 for nucleotide queries
     let nucleotide = blast_query_is_nucleotide(program) != 0 || blast_query_is_translated(program) != 0;
     let frame = if nucleotide { eBlast4_frame_type_plus1 } else { eBlast4_frame_type_notset };
-    CBlast4_mask { locations: vec![seqloc], frame, ..Default::default() }
+    CBlast4_mask { locations: vec![seqloc], frame }
 }
 
 /// `CRemoteBlast::ConvertToRemoteMasks`. The original's warnings are never set.

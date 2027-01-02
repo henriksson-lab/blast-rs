@@ -437,7 +437,7 @@ impl CFastaReader {
         }
         // warn if more than a certain percentage is ambiguous
         const kWarnPercentAmbiguous: usize = 40; // e.g. "40" means "40%"
-        let percent_ambig = if good == 0 { 100 } else { (ambig_nuc * 100) / good };
+        let percent_ambig = (ambig_nuc * 100).checked_div(good).unwrap_or(100);
         if len_to_check > 3 && percent_ambig > kWarnPercentAmbiguous {
             FASTA_WARNING!(
                 self,
@@ -793,7 +793,7 @@ pub trait IFastaReader: Send {
         match entry.len() {
             0 => Ok(CSeq_entry::default()),
             1 => Ok(entry.pop().unwrap()),
-            _ => Ok(CSeq_entry::e_Set(CBioseq_set { seq_set: entry, ..Default::default() }.into())),
+            _ => Ok(CSeq_entry::e_Set(CBioseq_set { seq_set: entry, ..Default::default() })),
         }
     }
 

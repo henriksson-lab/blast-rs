@@ -43,7 +43,7 @@ pub fn blast_aa_word_finder(
 ) -> i16 {
     let mut status: i16 = 0;
 
-    if (&ewp.diag_table).as_ref().unwrap().multiple_hits != 0 {
+    if ewp.diag_table.as_ref().unwrap().multiple_hits != 0 {
         status = s_blast_aa_word_finder_two_hit(
             subject,
             query,
@@ -104,7 +104,7 @@ pub fn blast_rps_word_finder(
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut status: i16 = 0;
-    let cutoffs: &BlastUngappedCutoffs;
+    
     let mut context: i32 = subject.oid;
 
     /* for rpsblast, query contains the concatenated database
@@ -115,9 +115,9 @@ pub fn blast_rps_word_finder(
         context =
             subject.oid * NUM_FRAMES + blast_frame_to_context(subject.frame, eBlastTypeRpsTblastn);
     }
-    cutoffs = &word_params.cutoffs[context as usize];
+    let cutoffs: &BlastUngappedCutoffs = &word_params.cutoffs[context as usize];
 
-    if (&ewp.diag_table).as_ref().unwrap().multiple_hits != 0 {
+    if ewp.diag_table.as_ref().unwrap().multiple_hits != 0 {
         status = s_blast_rps_word_finder_two_hit(
             subject,
             query,
@@ -158,38 +158,38 @@ pub fn s_blast_rps_word_finder_two_hit(
     ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
-    let lookup: &BlastRPSLookupTable;
-    let wordsize: i32;
+    
+    
     let mut i: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut first_offset: i32 = 0;
-    let last_offset: i32;
+    
     let mut score: i32;
     let mut hsp_q: i32 = 0;
     let mut hsp_s: i32 = 0;
     let mut hsp_len: i32 = 0;
-    let window: i32;
+    
     let mut last_hit: i32;
     let mut s_last_off: i32 = 0;
     let mut diff: i32;
-    let diag_offset: i32;
+    
     let mut diag_coord: i32;
-    let diag_mask: i32;
-    let diag_array: &mut [DiagStruct];
+    
+    
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
     let diag: &mut BLAST_DiagTable = ewp.diag_table.as_deref_mut().expect("there are diagonals");
 
-    diag_offset = diag.offset;
-    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
+    let diag_offset: i32 = diag.offset;
+    let diag_array: &mut [DiagStruct] = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
 
-    diag_mask = diag.diag_mask;
-    window = diag.window;
+    let diag_mask: i32 = diag.diag_mask;
+    let window: i32 = diag.window;
 
-    lookup = lookup_wrap.table();
-    wordsize = lookup.wordsize;
-    last_offset = subject.length - wordsize;
+    let lookup: &BlastRPSLookupTable = lookup_wrap.table();
+    let wordsize: i32 = lookup.wordsize;
+    let last_offset: i32 = subject.length - wordsize;
 
     while first_offset <= last_offset {
         /* scan the subject sequence for hits */
@@ -335,14 +335,14 @@ pub fn s_blast_aa_word_finder_two_hit(
     let mut hsp_q: i32 = 0;
     let mut hsp_s: i32 = 0;
     let mut hsp_len: i32 = 0;
-    let window: i32;
+    
     let mut last_hit: i32;
     let mut s_last_off: i32 = 0;
     let mut diff: i32;
-    let diag_offset: i32;
+    
     let mut diag_coord: i32;
-    let diag_mask: i32;
-    let diag_array: &mut [DiagStruct];
+    
+    
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
     let mut curr_context: i32;
@@ -351,11 +351,11 @@ pub fn s_blast_aa_word_finder_two_hit(
     let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
-    diag_offset = diag.offset;
-    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
+    let diag_offset: i32 = diag.offset;
+    let diag_array: &mut [DiagStruct] = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
 
-    diag_mask = diag.diag_mask;
-    window = diag.window;
+    let diag_mask: i32 = diag.diag_mask;
+    let window: i32 = diag.window;
 
     if lookup_wrap.lut_type() == eAaLookupTable {
         let lookup = lookup_wrap.table::<BlastAaLookupTable>();
@@ -519,33 +519,33 @@ pub fn s_blast_rps_word_finder_one_hit(
     ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
-    let lookup: &BlastRPSLookupTable;
-    let wordsize: i32;
+    
+    
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut first_offset: i32 = 0;
-    let last_offset: i32;
+    
     let mut hsp_q: i32 = 0;
     let mut hsp_s: i32 = 0;
     let mut hsp_len: i32 = 0;
     let mut s_last_off: i32 = 0;
     let mut i: i32;
     let mut score: i32;
-    let diag_offset: i32;
+    
     let mut diag_coord: i32;
-    let diag_mask: i32;
+    
     let mut diff: i32;
-    let diag_array: &mut [DiagStruct];
+    
     let mut hits_extended: i32 = 0;
     let diag: &mut BLAST_DiagTable = ewp.diag_table.as_deref_mut().expect("there are diagonals");
 
-    diag_offset = diag.offset;
-    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
-    diag_mask = diag.diag_mask;
+    let diag_offset: i32 = diag.offset;
+    let diag_array: &mut [DiagStruct] = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
+    let diag_mask: i32 = diag.diag_mask;
 
-    lookup = lookup_wrap.table();
-    wordsize = lookup.wordsize;
-    last_offset = subject.length - wordsize;
+    let lookup: &BlastRPSLookupTable = lookup_wrap.table();
+    let wordsize: i32 = lookup.wordsize;
+    let last_offset: i32 = subject.length - wordsize;
 
     while first_offset <= last_offset {
         /* scan the subject sequence for hits */
@@ -638,19 +638,19 @@ pub fn s_blast_aa_word_finder_one_hit(
     let mut hsp_len: i32 = 0;
     let mut s_last_off: i32 = 0;
     let mut score: i32;
-    let diag_offset: i32;
+    
     let mut diag_coord: i32;
-    let diag_mask: i32;
+    
     let mut diff: i32;
-    let diag_array: &mut [DiagStruct];
+    
     let mut hits_extended: i32 = 0;
     let diag: &mut BLAST_DiagTable = ewp.diag_table.as_deref_mut().expect("there are diagonals");
     let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
-    diag_offset = diag.offset;
-    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
-    diag_mask = diag.diag_mask;
+    let diag_offset: i32 = diag.offset;
+    let diag_array: &mut [DiagStruct] = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
+    let diag_mask: i32 = diag.diag_mask;
 
     if lookup_wrap.lut_type() == eAaLookupTable {
         let lookup = lookup_wrap.table::<BlastAaLookupTable>();
@@ -764,18 +764,18 @@ pub fn s_blast_aa_extend_right(
     s_last_off: &mut i32,
 ) -> i32 {
     let mut i: i32;
-    let n: i32;
+    
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
     /* the rows in one piece, so that one check is enough */
     let scores: &[i32] = matrix.as_flattened();
 
-    let s: &[u8];
-    let q: &[u8];
-    n = MIN(subject.length - s_off, query.length - q_off);
+    
+    
+    let n: i32 = MIN(subject.length - s_off, query.length - q_off);
 
-    s = part(&subject.sequence, s_off, n);
-    q = part(&query.sequence, q_off, n);
+    let s: &[u8] = part(&subject.sequence, s_off, n);
+    let q: &[u8] = part(&query.sequence, q_off, n);
 
     i = 0;
     for (&q, &s) in q.iter().zip(s) {
@@ -828,20 +828,20 @@ pub fn s_blast_aa_extend_left(
     mut maxscore: i32,
 ) -> i32 {
     let mut i: i32;
-    let n: i32;
+    
     let mut best_i: i32;
     let mut score: i32 = maxscore;
     /* the rows in one piece, so that one check is enough */
     let scores: &[i32] = matrix.as_flattened();
 
-    let s: &[u8];
-    let q: &[u8];
+    
+    
 
-    n = MIN(s_off, q_off);
+    let n: i32 = MIN(s_off, q_off);
     best_i = n + 1;
 
-    s = part(&subject.sequence, s_off - n, n + 1);
-    q = part(&query.sequence, q_off - n, n + 1);
+    let s: &[u8] = part(&subject.sequence, s_off - n, n + 1);
+    let q: &[u8] = part(&query.sequence, q_off - n, n + 1);
 
     i = n;
     for (&q, &s) in q.iter().zip(s).rev() {
@@ -891,13 +891,13 @@ pub fn s_blast_pssm_extend_right(
     s_last_off: &mut i32,
 ) -> i32 {
     let mut i: i32;
-    let n: i32;
+    
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
-    let s: &[u8];
+    
 
-    n = MIN(subject.length - s_off, query_size - q_off);
-    s = part(&subject.sequence, s_off, n);
+    let n: i32 = MIN(subject.length - s_off, query_size - q_off);
+    let s: &[u8] = part(&subject.sequence, s_off, n);
 
     i = 0;
     for (row, &s) in part(matrix, q_off, n).iter().zip(s) {
@@ -945,14 +945,14 @@ pub fn s_blast_pssm_extend_left(
     mut maxscore: i32,
 ) -> i32 {
     let mut i: i32;
-    let n: i32;
+    
     let mut best_i: i32;
     let mut score: i32 = maxscore;
-    let s: &[u8];
+    
 
-    n = MIN(s_off, q_off);
+    let n: i32 = MIN(s_off, q_off);
     best_i = n + 1;
-    s = part(&subject.sequence, s_off - n, n + 1);
+    let s: &[u8] = part(&subject.sequence, s_off - n, n + 1);
 
     i = n;
     for (row, &s) in part(matrix, q_off - n, n + 1).iter().zip(s).rev() {
@@ -993,15 +993,15 @@ pub fn s_blast_aa_extend_one_hit(
 ) -> i32 {
     let mut score: i32 = 0;
     let left_score: i32;
-    let total_score: i32;
+    
     let mut sum: i32 = 0;
     let mut left_disp: i32 = 0;
     let mut right_disp: i32 = 0;
     let mut q_left_off: i32 = q_off;
     let mut q_right_off: i32 = q_off + word_size;
     let mut q_best_left_off: i32 = q_off;
-    let s_left_off: i32;
-    let s_right_off: i32;
+    
+    
     let mut init_hit_width: i32 = 0;
     let mut i: i32; /* loop variable. */
     let q: &[u8] = &query.sequence;
@@ -1030,10 +1030,10 @@ pub fn s_blast_aa_extend_one_hit(
 
     q_left_off = q_best_left_off;
 
-    s_left_off = q_left_off + (s_off - q_off);
-    s_right_off = q_right_off + (s_off - q_off);
+    let s_left_off: i32 = q_left_off + (s_off - q_off);
+    let s_right_off: i32 = q_right_off + (s_off - q_off);
 
-    if use_pssm != 0 {
+    let total_score: i32 = if use_pssm != 0 {
         left_score = s_blast_pssm_extend_left(
             matrix,
             subject,
@@ -1044,7 +1044,7 @@ pub fn s_blast_aa_extend_one_hit(
             score,
         );
 
-        total_score = s_blast_pssm_extend_right(
+        s_blast_pssm_extend_right(
             matrix,
             subject,
             query.length,
@@ -1054,7 +1054,7 @@ pub fn s_blast_aa_extend_one_hit(
             &mut right_disp,
             left_score,
             s_last_off,
-        );
+        )
     } else {
         left_score = s_blast_aa_extend_left(
             matrix,
@@ -1067,7 +1067,7 @@ pub fn s_blast_aa_extend_one_hit(
             score,
         );
 
-        total_score = s_blast_aa_extend_right(
+        s_blast_aa_extend_right(
             matrix,
             subject,
             query,
@@ -1077,8 +1077,8 @@ pub fn s_blast_aa_extend_one_hit(
             &mut right_disp,
             left_score,
             s_last_off,
-        );
-    }
+        )
+    };
 
     *hsp_q = q_left_off - left_disp;
     *hsp_s = s_left_off - left_disp;

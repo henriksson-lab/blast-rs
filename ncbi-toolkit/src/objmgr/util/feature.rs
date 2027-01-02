@@ -699,7 +699,7 @@ impl CDisambiguator {
         }
         if f1.is_set_product()? != f2.is_set_product()? {
             // Features with product go first.
-            return Ok(f1.is_set_product()?);
+            return f1.is_set_product();
         }
         if f1.is_set_product()? {
             let cmp = f1.get_product()?.compare(f2.get_product()?, 0)?;

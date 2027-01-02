@@ -71,6 +71,12 @@ impl CArgAllowMaximumFileNameLength {
     }
 }
 
+impl Default for CArgAllowMaximumFileNameLength {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CArgAllow for CArgAllowMaximumFileNameLength {
     fn verify(&self, value: &[u8]) -> Result<bool, CException> {
         let name = value.rsplit(|&c| c == b'/').next().unwrap_or_default();
@@ -330,17 +336,14 @@ pub fn has_raw_sequence_data(bioseq: &CBioseq) -> bool {
     // CFastaReader returns empty Bioseqs as virtual, so handle this case by checking the length
     if CBlastBioseqMaker::is_empty_bioseq(bioseq) {
         return false;
-    } else if inst.repr == CSeq_inst::eRepr_virtual && inst.length == Some(0) {
+    } else if (inst.repr == CSeq_inst::eRepr_virtual && inst.length == Some(0)) || inst.seq_data.is_some() {
         return true;
-    } else if inst.seq_data.is_some() {
-        return true;
-    } else if let Some(ext) = &inst.ext {
-        if inst.repr == CSeq_inst::eRepr_delta
+    } else if let Some(ext) = &inst.ext
+        && inst.repr == CSeq_inst::eRepr_delta
             && let CSeq_ext::e_Delta(delta) = ext
         {
             return !delta.0.iter().any(|d| matches!(d, CDelta_seq::e_Loc(_)));
         }
-    }
     false
 }
 

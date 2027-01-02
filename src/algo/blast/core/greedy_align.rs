@@ -210,10 +210,10 @@ pub fn s_get_next_affine_tback_from_match(
         > last_seq2_off[(*d, diag)].delete_off
     {
         *seq2_index = last_seq2_off[(*d, diag)].insert_off;
-        return eGapAlignIns;
+        eGapAlignIns
     } else {
         *seq2_index = last_seq2_off[(*d, diag)].delete_off;
-        return eGapAlignDel;
+        eGapAlignDel
     }
 }
 
@@ -244,7 +244,7 @@ pub fn s_get_next_affine_tback_from_indel(
     gap_extend: i32,
     ior_d: EGapAlignOpType,
 ) -> EGapAlignOpType {
-    let new_diag: i32;
+    
     let new_seq2_index: i32;
     let gap_open_extend: i32 = gap_open + gap_extend;
     let mut last_d: i32;
@@ -257,11 +257,11 @@ pub fn s_get_next_affine_tback_from_indel(
     seq2 offset */
     /* if the previous traceback operation is a gap, then it
     starts one diagonal away from the current diagonal... */
-    if ior_d == eGapAlignIns {
-        new_diag = diag - 1;
+    let new_diag: i32 = if ior_d == eGapAlignIns {
+        diag - 1
     } else {
-        new_diag = diag + 1;
-    }
+        diag + 1
+    };
 
     /* ...and its seq2 offset is fixed */
     last_d = *d - gap_extend;
@@ -333,7 +333,7 @@ pub fn s_get_next_non_affine_tback(
         return diag; /* match */
     }
     *seq2_index = last_seq2_off[(d - 1, diag + 1)];
-    return diag + 1; /* gap in seq1 */
+    diag + 1/* gap in seq1 */
 }
 
 /// Bits that are set in letters of 4 and more (ambiguities), for eight letters.
@@ -708,7 +708,7 @@ pub fn blast_greedy_align(
             d = 1;
             while d <= max_dist {
                 let mut xdrop_score: i32;
-                let curr_score: i32;
+                
                 let mut curr_extent: i32 = 0;
                 let mut curr_seq2_index: i32 = 0;
                 let mut curr_diag: i32 = 0;
@@ -823,7 +823,7 @@ pub fn blast_greedy_align(
                 }
 
                 /* compute the maximum score possible for distance d */
-                curr_score = curr_extent * (match_cost / 2) - d * (match_cost + mismatch_cost);
+                let curr_score: i32 = curr_extent * (match_cost / 2) - d * (match_cost + mismatch_cost);
 
                 /* if this is the best score seen so far, update the
                 statistics of the best alignment */
@@ -887,13 +887,13 @@ pub fn blast_greedy_align(
             }
 
             while d > 0 {
-                let new_diag: i32;
+                
                 let mut new_seq2_index: i32 = 0;
 
                 /* retrieve the value of the diagonal after the next
                 traceback operation. best_diag starts off with the
                 value computed during the alignment process */
-                new_diag = s_get_next_non_affine_tback(last_seq2_off, d, best_diag, &mut new_seq2_index);
+                let new_diag: i32 = s_get_next_non_affine_tback(last_seq2_off, d, best_diag, &mut new_seq2_index);
 
                 if new_diag == best_diag {
                     /* same diagonal: issue a group of substitutions */
@@ -1008,25 +1008,25 @@ pub fn blast_affine_greedy_align(
         let mut index: i32;
         let mut d: i32;
         let mut k: i32;
-        let max_dist: i32;
-        let scaled_max_dist: i32;
-        let diag_origin: i32;
+        
+        
+        
         let mut best_dist: i32;
         let mut best_diag: i32;
         let mut longest_match_run: i32;
-        let last_seq2_off: &mut GreedyRows<SGreedyOffset>;
-        let max_score: &mut [i32];
-        let xdrop_offset: i32;
+        
+        
+        
         let mut end1_diag: i32;
         let mut end2_diag: i32;
 
         let mut op_cost: i32;
         let mut gap_open: i32;
         let mut gap_extend: i32;
-        let gap_open_extend: i32;
-        let max_penalty: i32;
-        let score_common_factor: i32;
-        let match_score_half: i32;
+        
+        
+        
+        
 
         /* both begin with max_penalty elements for negative distances */
         let diag_lower: &mut [i32];
@@ -1085,29 +1085,29 @@ pub fn blast_affine_greedy_align(
         best_diag = 0;
 
         /* fill in derived scores and penalties */
-        match_score_half = match_score / 2;
+        let match_score_half: i32 = match_score / 2;
         op_cost = match_score + mismatch_score;
         gap_open = in_gap_open;
         gap_extend = in_gap_extend + match_score_half;
-        score_common_factor = blast_gdb3(&mut op_cost, &mut gap_open, &mut gap_extend);
-        gap_open_extend = gap_open + gap_extend;
-        max_penalty = MAX(op_cost, gap_open_extend);
+        let score_common_factor: i32 = blast_gdb3(&mut op_cost, &mut gap_open, &mut gap_extend);
+        let gap_open_extend: i32 = gap_open + gap_extend;
+        let max_penalty: i32 = MAX(op_cost, gap_open_extend);
 
         /* set the number of distinct distances the algorithm will
         examine in the search for an optimal alignment */
-        max_dist = aux_data.max_dist;
-        scaled_max_dist = max_dist * gap_extend;
+        let max_dist: i32 = aux_data.max_dist;
+        let scaled_max_dist: i32 = max_dist * gap_extend;
 
         /* the main loop assumes that the index of all diagonals is
         biased to lie in the middle of allocated bookkeeping structures */
-        diag_origin = max_dist + 2;
+        let diag_origin: i32 = max_dist + 2;
 
         /* last_seq2_off[d][k] is the largest offset into seq2 that
         lies on diagonal k and has distance d. Unlike the non-affine
         case, the largest offset for paths ending in an insertion,
         deletion, and match must all be separately saved for
         each d and k */
-        last_seq2_off = &mut aux_data.last_seq2_off_affine;
+        let last_seq2_off: &mut GreedyRows<SGreedyOffset> = &mut aux_data.last_seq2_off_affine;
 
         /* Instead of tracking the best alignment score and using
         xdrop_theshold directly, track the best score for each
@@ -1116,7 +1116,7 @@ pub fn blast_affine_greedy_align(
 
         xdrop_offset gives the distance backwards in the score
         array to look */
-        xdrop_offset = (xdrop_threshold + match_score_half) / score_common_factor + 1;
+        let xdrop_offset: i32 = (xdrop_threshold + match_score_half) / score_common_factor + 1;
 
         /* find the offset of the first mismatch between seq1 and seq2 */
         assert!(has_lengths(seq1, len1, seq2, len2, rem), "the sequences have these lengths");
@@ -1154,7 +1154,7 @@ pub fn blast_affine_greedy_align(
         /* set up the array of per-distance maximum scores. There
         are scaled_max_dist + xdrop_offset distances to track,
         the first xdrop_offset of which are 0 */
-        max_score = &mut aux_data.max_score;
+        let max_score: &mut [i32] = &mut aux_data.max_score;
         index = 0;
         while index < xdrop_offset {
             max_score[index as usize] = 0;
@@ -1199,7 +1199,7 @@ pub fn blast_affine_greedy_align(
         /* for each distance */
         while d <= scaled_max_dist {
             let mut xdrop_score: i32;
-            let curr_score: i32;
+            
             let mut curr_extent: i32 = 0;
             let mut curr_seq2_index: i32 = 0;
             let mut curr_diag: i32 = 0;
@@ -1239,7 +1239,7 @@ pub fn blast_affine_greedy_align(
                     far back in the table. Do not use diagonal k+1 if
                     it was not valid back then */
                     seq2_index = kInvalidOffset;
-                    if k + 1 <= open_upper
+                    if k < open_upper
                         && k + 1 >= open_lower
                     {
                         seq2_index = last_seq2_off.get(open_row, k + 1).match_off;
@@ -1247,7 +1247,7 @@ pub fn blast_affine_greedy_align(
 
                     /* Replace with the offset derived from extending a gap
                     in seq1, if that is larger */
-                    if k + 1 <= extend_upper
+                    if k < extend_upper
                         && k + 1 >= extend_lower
                         && seq2_index
                             < last_seq2_off.get(extend_row, k + 1).delete_off
@@ -1268,12 +1268,12 @@ pub fn blast_affine_greedy_align(
                     extended in seq2. Gaps in seq2 do not change seq2_index */
                     seq2_index = kInvalidOffset;
                     if k - 1 <= open_upper
-                        && k - 1 >= open_lower
+                        && k > open_lower
                     {
                         seq2_index = last_seq2_off.get(open_row, k - 1).match_off;
                     }
                     if k - 1 <= extend_upper
-                        && k - 1 >= extend_lower
+                        && k > extend_lower
                         && seq2_index
                             < last_seq2_off.get(extend_row, k - 1).insert_off
                     {
@@ -1362,7 +1362,7 @@ pub fn blast_affine_greedy_align(
             }
 
             /* compute the maximum score possible for distance d */
-            curr_score = curr_extent * match_score_half - d * score_common_factor;
+            let curr_score: i32 = curr_extent * match_score_half - d * score_common_factor;
 
             /* if this is the best score seen so far, update the
             statistics of the best alignment */

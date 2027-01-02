@@ -113,11 +113,10 @@ impl<'a> CAlnVec<'a> {
                 coding => coding,
             }
         };
-        if let Some(seq_vec) = &self.m_SeqVectorCache.borrow()[row as usize] {
-            if seq_vec.get_coding() == wanted(seq_vec) {
+        if let Some(seq_vec) = &self.m_SeqVectorCache.borrow()[row as usize]
+            && seq_vec.get_coding() == wanted(seq_vec) {
                 return Ok(seq_vec.clone());
             }
-        }
         let h = self.get_bioseq_handle(row)?;
         let strand = if self.is_positive_strand(row) { eNa_strand_plus } else { eNa_strand_minus };
         let mut vec = h.get_seq_vector(EVectorCoding::eCoding_Iupac, strand)?;
@@ -306,7 +305,7 @@ impl<'a> CAlnVec<'a> {
             let pos_diff = aln_pos.wrapping_sub(scrn_pos);
             if pos_diff > 0 {
                 let mut nscrns = pos_diff / scrn_width;
-                if pos_diff % scrn_width != 0 {
+                if !pos_diff.is_multiple_of(scrn_width) {
                     nscrns += 1;
                 }
                 for i in 0..nscrns {
@@ -372,7 +371,9 @@ impl<'a> CAlnVec<'a> {
         let tbl = CGen_code_table::get_trans_table(gencode)?;
         let mut state = 0;
         Ok(na
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|codon| {
                 for c in codon {
                     state = CTrans_table::next_codon_state(state, *c);

@@ -970,7 +970,7 @@ fn x_push_range(dst: &mut CSeq_loc, idh: &CSeq_id_Handle_Wrapper, rg: &CRangeWit
     let id = idh.get_seq_id();
     let strand = (strand != eNa_strand_unknown).then_some(strand);
     let loc = if !idh.is_set() {
-        CSeq_loc::e_Null(Default::default())
+        CSeq_loc::e_Null(())
     } else if rg.rg.is_whole() {
         CSeq_loc::e_Whole(id.clone())
     } else if rg.rg.empty() {
@@ -1026,7 +1026,7 @@ fn x_single_range(dst: &mut CSeq_loc, src: &CSeq_loc, syn_mapper: &mut dyn ISyno
             CSeq_loc::e_Int(interval)
         }
         // Null seq-loc
-        None => CSeq_loc::e_Null(Default::default()),
+        None => CSeq_loc::e_Null(()),
     };
     Ok(())
 }
@@ -1085,7 +1085,7 @@ fn x_merge_no_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags, syn_mapp
         x_push_range(dst, last_id, last_rg, *last_strand);
     }
     if matches!(dst, CSeq_loc::e_not_set) {
-        *dst = CSeq_loc::e_Null(Default::default());
+        *dst = CSeq_loc::e_Null(());
     }
     Ok(())
 }
@@ -1118,7 +1118,7 @@ fn x_merge_and_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags, syn_map
         x_ranges_to_seq_loc(dst, id_map_minus, default_minus, flags);
     }
     if matches!(dst, CSeq_loc::e_not_set) {
-        *dst = CSeq_loc::e_Null(Default::default());
+        *dst = CSeq_loc::e_Null(());
     }
     Ok(())
 }

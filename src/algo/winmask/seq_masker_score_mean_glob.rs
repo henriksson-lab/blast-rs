@@ -36,7 +36,7 @@ impl CSeqMaskerScore for CSeqMaskerScoreMeanGlob {
     }
 
     fn post_advance(&mut self, mut step: u32, window: &CSeqMaskerWindow) -> Result<(), CException> {
-        if step % window.unit_step() as u32 != 0 {
+        if !step.is_multiple_of(window.unit_step() as u32) {
             ncbi_toolkit::corelib::ncbiexpt::exit(1);
         }
 

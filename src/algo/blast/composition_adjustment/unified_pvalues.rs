@@ -186,40 +186,40 @@ pub fn blast_composition_pvalue(lambda: f64) -> f64 {
          *     LOW_LAMBDA_BIN_CUT * LAMBDA_BIN_SIZE + COMPO_MIN_LAMBDA
          * all receive the same p-value.
          */
-        return P_lambda_table[LOW_LAMBDA_BIN_CUT as usize];
+        P_lambda_table[LOW_LAMBDA_BIN_CUT as usize]
     } else if initial_u_score > (LAMBDA_BIN_TOTAL - 1) as f64 {
         /* Values of initialUScore strictly larger than the largest
          * value in the table all receive p-value 1.0 */
-        return 1.0;
+        1.0
     } else {
         /* floor of initialUScore is the bin in the table */
         let bin: i32 = initial_u_score as i32;
         if bin == LAMBDA_BIN_TOTAL - 1 {
             /* In the unlikely event that bin is exactly the
              * largest item in the table, just return that value. */
-            return P_lambda_table[(LAMBDA_BIN_TOTAL - 1) as usize];
+            P_lambda_table[(LAMBDA_BIN_TOTAL - 1) as usize]
         } else {
             /* Return a value using linear interpolation; delta is the
              * difference between the discrete table bin and the
              * actual desired value */
             let delta: f64 = initial_u_score - bin as f64;
-            return (1.0 - delta) * P_lambda_table[bin as usize] + delta * P_lambda_table[(bin + 1) as usize];
+            (1.0 - delta) * P_lambda_table[bin as usize] + delta * P_lambda_table[(bin + 1) as usize]
         }
     }
 }
 
 /// Documented in unified_pvalues.h
 pub fn blast_overall_p_value(p_comp: f64, p_alignment: f64) -> f64 {
-    let product: f64; /* the product of the two input p-values */
+     /* the product of the two input p-values */
 
-    product = p_comp * p_alignment;
+    let product: f64 = p_comp * p_alignment;
     if product > 0.0 {
-        return product * (1.0 - log(product));
+        product * (1.0 - log(product))
     } else {
         /* product is either correctly 0, in which case the overall P
          * is also corectly zero; or incorrectly nonpositive (possibly
          * NaN), in which case we return the nonsense value so as not
          * to hide the error */
-        return product;
+        product
     }
 }

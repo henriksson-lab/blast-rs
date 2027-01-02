@@ -597,7 +597,7 @@ fn s_seq_loc2_masked_subj_ranges(
     };
 
     let mut add = |from: TSeqPos, to: TSeqPos| {
-        let p = TOffsetPair { first: if from > offset { from - offset } else { 0 }, second: to.wrapping_sub(offset).min(length.wrapping_sub(1)) };
+        let p = TOffsetPair { first: from.saturating_sub(offset), second: to.wrapping_sub(offset).min(length.wrapping_sub(1)) };
         if to >= offset && p.first < length {
             output.push_back(p);
         }
@@ -625,7 +625,7 @@ fn s_seq_loc2_masked_subj_ranges(
 pub fn setup_subjects_omf(
     subjects: &dyn IBlastQuerySource,
     prog: EBlastProgramType,
-    seqblk_vec: &mut Vec<Box<BLAST_SequenceBlk>>,
+    seqblk_vec: &mut Vec<BLAST_SequenceBlk>,
     max_subjlen: &mut u32,
 ) -> Result<(), CException> {
     debug_assert!(!subjects.empty());
@@ -651,7 +651,7 @@ pub fn setup_subjects_omf(
         let sequence = match subjects.get_blast_sequence(i, encoding, eNa_strand_plus, sentinels, None) {
             Ok(sequence) => sequence,
             Err(e) if e.is("CBlastException", CBlastException::eInvalidArgument) => {
-                seqblk_vec.push(subj);
+                seqblk_vec.push(*subj);
                 let mut warning = string::new();
                 if let Some(id) = subjects.get_seq_id(i)? {
                     warning = id.get_seq_id_string(false);
@@ -688,7 +688,7 @@ pub fn setup_subjects_omf(
             let mut masked_ranges = TSequenceRanges::new();
             s_seq_loc2_masked_subj_ranges(Some(&masks), &range, length, &mut masked_ranges)?;
             if !masked_ranges.empty() {
-                subj.set_seq_ranges(length, &mut masked_ranges, eSoftSubjMasking);
+                subj.set_seq_ranges(length, &masked_ranges, eSoftSubjMasking);
             }
         }
         subj.set_no_lcase_mask();
@@ -705,7 +705,7 @@ pub fn setup_subjects_omf(
             subj.set_sequence(sequence.data, sequence.length.wrapping_sub(2) as i32);
         }
 
-        seqblk_vec.push(subj);
+        seqblk_vec.push(*subj);
         *max_subjlen = (*max_subjlen).max(subjects.get_length(i)?);
     }
     Ok(())
@@ -984,9 +984,7 @@ fn x_find_matrix_path(matrix_name: &[u8], is_prot: Boolean) -> Option<CText> {
     }
 
     // Obtain the matrix path from the ncbi configuration file
-    if CNcbiApplicationAPI::instance().is_none() {
-        return None;
-    }
+    CNcbiApplicationAPI::instance()?;
 
     let blastmat_env = get_env(b"BLASTMAT");
     if CDir::exists(&blastmat_env) {

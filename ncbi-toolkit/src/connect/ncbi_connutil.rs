@@ -494,7 +494,7 @@ pub fn conn_net_info_create_internal(service: &[u8]) -> Option<SConnNetInfo> {
         http_referer: string::new(),
         svc: service.to_vec(),
     };
-    const STR_SIZE: usize = (CONN_PATH_LEN + 1) / 2;
+    const STR_SIZE: usize = CONN_PATH_LEN.div_ceil(2);
     let mut generic = false;
     /* none if there was a truncation error */
     let mut REG_VALUE = |name: &str, value_size: usize, def_value: &str| {

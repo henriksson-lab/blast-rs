@@ -168,9 +168,9 @@ impl CFastaOstream {
                 && self.m_Flags & Self::fEnableGI != 0
                 && !matches!(best_id, CSeq_id::e_Gi(_))
             {
-                self.m_Out.write(&STR!(gi_id.as_fasta_string(), "|"));
+                self.m_Out.write(STR!(gi_id.as_fasta_string(), "|"));
             }
-            self.m_Out.write(&best_id.as_fasta_string());
+            self.m_Out.write(best_id.as_fasta_string());
         }
     }
 

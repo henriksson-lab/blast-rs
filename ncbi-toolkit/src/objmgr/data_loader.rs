@@ -165,8 +165,8 @@ pub trait CDataLoader: Send + Sync {
     fn get_sequence_type_found(&self, idh: &CSeq_id) -> Result<STypeFound, CException> {
         match self.get_sequence_type(idh) {
             Ok(type_) => Ok(STypeFound { sequence_found: type_ != CSeq_inst::eMol_not_set, type_ }),
-            Err(exc) if exc.is("CLoaderException", CLoaderException::eNotFound as i32) => Ok(STypeFound::default()),
-            Err(exc) if exc.is("CLoaderException", CLoaderException::eNoData as i32) => Ok(STypeFound { sequence_found: true, ..Default::default() }),
+            Err(exc) if exc.is("CLoaderException", CLoaderException::eNotFound) => Ok(STypeFound::default()),
+            Err(exc) if exc.is("CLoaderException", CLoaderException::eNoData) => Ok(STypeFound { sequence_found: true, ..Default::default() }),
             Err(exc) => Err(exc),
         }
     }

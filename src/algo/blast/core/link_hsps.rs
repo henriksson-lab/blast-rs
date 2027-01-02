@@ -430,20 +430,20 @@ pub fn s_blast_even_gap_link_hs_ps(
     let mut maxscore: i32;
     let mut cutoff: [i32; 2] = [0; 2];
     let mut linked_set: Boolean;
-    let ignore_small_gaps: Boolean;
-    let gap_decay_rate: f64;
-    let gap_prob: f64;
+    
+    
+    
     let mut prob: [f64; 2] = [0.0; 2];
     let mut index: i32;
     let mut num_links: i32;
     let mut frame_index: i32;
     let mut ordering_method: ELinkOrderingMethod;
     let mut num_query_frames: i32;
-    let num_subject_frames: i32;
-    let window_size: i32;
-    let trim_size: i32;
+    
+    
+    
     let mut number_of_hsps: i32;
-    let total_number_of_hsps: i32;
+    
     let mut query_length: i32;
     let mut length_adjustment: i32;
     let subject_length_orig: i32 = subject_length;
@@ -454,7 +454,7 @@ pub fn s_blast_even_gap_link_hs_ps(
     let mut path_changed: i32; /* will be set if an element is removed that may change an existing path */
     let mut first_pass: i32;
     let mut use_current_max: i32;
-    let lh_helper_size: i32;
+    
     let mut query_context: i32; /* AM: to support query concatenation. */
     let k_translated_query: Boolean = blast_query_is_translated(program_number);
 
@@ -462,7 +462,7 @@ pub fn s_blast_even_gap_link_hs_ps(
         return -1;
     };
 
-    lh_helper_size = MAX(1024, hsp_list.hspcnt + 5);
+    let lh_helper_size: i32 = MAX(1024, hsp_list.hspcnt + 5);
     let mut lh_helper = vec![LinkHelpStruct::default(); lh_helper_size as usize];
     /* q_off_trim, s_off_trim and sum[0] of lh_helper once more, each in one piece, for the loop over H2 (not in the original) */
     let mut q_offs = vec![0i32; lh_helper_size as usize];
@@ -471,7 +471,7 @@ pub fn s_blast_even_gap_link_hs_ps(
 
     let blocks = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
-    total_number_of_hsps = hsp_list.hspcnt;
+    let total_number_of_hsps: i32 = hsp_list.hspcnt;
 
     /* For RPS BLAST the contexts are those of the profiles, but the blocks those of the queries. C reads past their end. All valid ones
     are equal, so the first is used, as in Blast_HSPListGetEvalues. */
@@ -487,16 +487,16 @@ pub fn s_blast_even_gap_link_hs_ps(
     number_of_hsps = total_number_of_hsps;
 
     /* For convenience, include overlap size into the gap size */
-    window_size = link_hsp_params.gap_size + link_hsp_params.overlap_size + 1;
-    trim_size = (link_hsp_params.overlap_size + 1) / 2;
-    gap_prob = link_hsp_params.gap_prob;
-    gap_decay_rate = link_hsp_params.gap_decay_rate;
+    let window_size: i32 = link_hsp_params.gap_size + link_hsp_params.overlap_size + 1;
+    let trim_size: i32 = (link_hsp_params.overlap_size + 1) / 2;
+    let gap_prob: f64 = link_hsp_params.gap_prob;
+    let gap_decay_rate: f64 = link_hsp_params.gap_decay_rate;
 
-    if blast_subject_is_translated(program_number) != 0 {
-        num_subject_frames = NUM_STRANDS;
+    let num_subject_frames: i32 = if blast_subject_is_translated(program_number) != 0 {
+        NUM_STRANDS
     } else {
-        num_subject_frames = 1;
-    }
+        1
+    };
 
     /* the last one is that before the first one of each frame */
     let hsps = hsp_list.hsps_mut().iter_mut().map(|hsp| LinkHSPStruct::new(hsp.as_mut().expect("the list has no gaps")));
@@ -514,7 +514,7 @@ pub fn s_blast_even_gap_link_hs_ps(
     cutoff[0] = link_hsp_params.cutoff_small_gap;
     cutoff[1] = link_hsp_params.cutoff_big_gap;
 
-    ignore_small_gaps = (cutoff[0] == 0) as Boolean;
+    let ignore_small_gaps: Boolean = (cutoff[0] == 0) as Boolean;
 
     /* If query is nucleotide, it has 2 strands that should be separated. */
     if blast_query_is_nucleotide(program_number) != 0 {
@@ -563,12 +563,12 @@ pub fn s_blast_even_gap_link_hs_ps(
     /* This is used to break out of H2 loop early */
     index = 0;
     while index < number_of_hsps {
-        let q_length: i32;
-        let s_length: i32;
+        
+        
         let h = &mut links[link_hsp_array[index as usize]];
         let hsp = &*h.hsp;
-        q_length = (hsp.query.end - hsp.query.offset) / 4;
-        s_length = (hsp.subject.end - hsp.subject.offset) / 4;
+        let q_length: i32 = (hsp.query.end - hsp.query.offset) / 4;
+        let s_length: i32 = (hsp.subject.end - hsp.subject.offset) / 4;
         h.q_offset_trim = hsp.query.offset + MIN(q_length, trim_size);
         h.q_end_trim = hsp.query.end - MIN(q_length, trim_size);
         h.s_offset_trim = hsp.subject.offset + MIN(s_length, trim_size);
@@ -781,25 +781,25 @@ pub fn s_blast_even_gap_link_hs_ps(
                                         continue;
                                     }
                                 }
-                                let b1: i32;
-                                let b2: i32;
-                                let b4: i32;
-                                let b5: i32;
-                                let q_off_t: i32;
-                                let s_off_t: i32;
-                                let sum: i32;
+                                
+                                
+                                
+                                
+                                
+                                
+                                
 
                                 /* s_frame = lh_helper[H2_index].s_frame; */
-                                q_off_t = lh_helper[h2_index as usize].q_off_trim;
-                                s_off_t = lh_helper[h2_index as usize].s_off_trim;
+                                let q_off_t: i32 = lh_helper[h2_index as usize].q_off_trim;
+                                let s_off_t: i32 = lh_helper[h2_index as usize].s_off_trim;
 
                                 /* combine tests to reduce mispredicts -cfj */
-                                b1 = (q_off_t <= h_query_etrim) as i32;
-                                b2 = (s_off_t <= h_sub_etrim) as i32;
-                                sum = lh_helper[h2_index as usize].sum[index as usize];
+                                let b1: i32 = (q_off_t <= h_query_etrim) as i32;
+                                let b2: i32 = (s_off_t <= h_sub_etrim) as i32;
+                                let sum: i32 = lh_helper[h2_index as usize].sum[index as usize];
 
-                                b4 = (q_off_t > h_q_et_gap) as i32;
-                                b5 = (s_off_t > h_s_et_gap) as i32;
+                                let b4: i32 = (q_off_t > h_q_et_gap) as i32;
+                                let b5: i32 = (s_off_t > h_s_et_gap) as i32;
 
                                 /* list is sorted by q_off, so q_off should only increase.
                                  * q_off_t can only differ from q_off by trim_size
@@ -811,7 +811,7 @@ pub fn s_blast_even_gap_link_hs_ps(
                                 }
 
                                 if b1 | b2 | b5 | b4 != 0 {
-                                    h2_index = h2_index - 1;
+                                    h2_index -= 1;
                                     continue;
                                 }
 
@@ -822,7 +822,7 @@ pub fn s_blast_even_gap_link_hs_ps(
                                     h_hsp_sum = h2.sum[index as usize];
                                     h_hsp_xsum = h2.xsum[index as usize];
                                 }
-                                h2_index = h2_index - 1;
+                                h2_index -= 1;
                             } /* end for H2... */
                         }
                         {
@@ -908,21 +908,21 @@ pub fn s_blast_even_gap_link_hs_ps(
                         /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                         h2_index = h_index - 1;
                         while h2_index > 1 {
-                            let b0: i32;
-                            let b1: i32;
-                            let b2: i32;
-                            let q_off_t: i32;
-                            let s_off_t: i32;
-                            let sum: i32;
-                            let next_larger: i32;
+                            
+                            
+                            
+                            
+                            
+                            
+                            
                             let h2_helper = &lh_helper[h2_index as usize];
-                            sum = h2_helper.sum[index as usize];
-                            next_larger = h2_helper.next_larger;
+                            let sum: i32 = h2_helper.sum[index as usize];
+                            let next_larger: i32 = h2_helper.next_larger;
 
-                            s_off_t = h2_helper.s_off_trim;
-                            q_off_t = h2_helper.q_off_trim;
+                            let s_off_t: i32 = h2_helper.s_off_trim;
+                            let q_off_t: i32 = h2_helper.q_off_trim;
 
-                            b0 = (sum <= h_hsp_sum) as i32;
+                            let b0: i32 = (sum <= h_hsp_sum) as i32;
 
                             /* Compute the next H2_index */
                             h2_index -= 1;
@@ -932,14 +932,13 @@ pub fn s_blast_even_gap_link_hs_ps(
                             }
 
                             /* combine tests to reduce mispredicts -cfj */
-                            b1 = (q_off_t <= h_query_etrim) as i32;
-                            b2 = (s_off_t <= h_sub_etrim) as i32;
+                            let b1: i32 = (q_off_t <= h_query_etrim) as i32;
+                            let b2: i32 = (s_off_t <= h_sub_etrim) as i32;
 
-                            if false {
-                                if h2_helper.maxsum1 <= h_hsp_sum {
+                            if false
+                                && h2_helper.maxsum1 <= h_hsp_sum {
                                     break;
                                 }
-                            }
 
                             if b0 | b1 | b2 == 0 {
                                 h_hsp_link = h2_helper.ptr;
@@ -1012,16 +1011,15 @@ pub fn s_blast_even_gap_link_hs_ps(
                 );
 
                 /* Adjust the e-value because we are performing multiple tests */
-                if links[best0].hsp_link.num[0] > 1 {
-                    if gap_prob == 0.0
+                if links[best0].hsp_link.num[0] > 1
+                    && (gap_prob == 0.0
                         || ({
                             prob[0] /= gap_prob;
                             prob[0]
-                        }) > INT4_MAX as f64
+                        }) > INT4_MAX as f64)
                     {
                         prob[0] = INT4_MAX as f64;
                     }
-                }
 
                 prob[1] = blast_large_gap_sum_e(
                     links[best1].hsp_link.num[1],
@@ -1032,16 +1030,15 @@ pub fn s_blast_even_gap_link_hs_ps(
                     blast_gap_decay_divisor(gap_decay_rate, links[best1].hsp_link.num[1] as u32),
                 );
 
-                if links[best1].hsp_link.num[1] > 1 {
-                    if 1.0 - gap_prob == 0.0
+                if links[best1].hsp_link.num[1] > 1
+                    && (1.0 - gap_prob == 0.0
                         || ({
                             prob[1] /= 1.0 - gap_prob;
                             prob[1]
-                        }) > INT4_MAX as f64
+                        }) > INT4_MAX as f64)
                     {
                         prob[1] = INT4_MAX as f64;
                     }
-                }
                 ordering_method =
                     (if prob[0] <= prob[1] { eLinkSmallGaps as i32 } else { eLinkLargeGaps as i32 })
                         as ELinkOrderingMethod;
@@ -1212,37 +1209,37 @@ pub fn s_sum_hsp_evalue(
     new_hsp: &BlastLinkedHSPSet,
     sum_score: &mut f64,
 ) -> f64 {
-    let gap_decay_rate: f64;
-    let sum_evalue: f64;
-    let num: i16;
+    
+    
+    
     let mut subject_eff_length: i32;
-    let query_eff_length: i32;
-    let len_adj: i32;
+    
+    
     let context: i32 = head_hsp.hsp.context;
-    let query_window_size: i32;
-    let subject_window_size: i32;
+    
+    
 
     debug_assert!(program_number != eBlastTypeTblastx);
 
     subject_eff_length =
         if blast_subject_is_translated(program_number) != 0 { subject_length / 3 } else { subject_length };
 
-    gap_decay_rate = link_hsp_params.gap_decay_rate;
+    let gap_decay_rate: f64 = link_hsp_params.gap_decay_rate;
 
-    num = (head_hsp.hsp.num + new_hsp.hsp.num) as i16;
+    let num: i16 = (head_hsp.hsp.num + new_hsp.hsp.num) as i16;
 
-    len_adj = query_info.contexts()[context as usize].length_adjustment;
+    let len_adj: i32 = query_info.contexts()[context as usize].length_adjustment;
 
-    query_eff_length = MAX(query_info.contexts()[context as usize].query_length - len_adj, 1);
+    let query_eff_length: i32 = MAX(query_info.contexts()[context as usize].query_length - len_adj, 1);
 
     subject_eff_length = MAX(subject_eff_length - len_adj, 1);
 
     *sum_score = new_hsp.sum_score + head_hsp.sum_score;
 
-    query_window_size = link_hsp_params.overlap_size + link_hsp_params.gap_size + 1;
-    subject_window_size = link_hsp_params.overlap_size + link_hsp_params.longest_intron + 1;
+    let query_window_size: i32 = link_hsp_params.overlap_size + link_hsp_params.gap_size + 1;
+    let subject_window_size: i32 = link_hsp_params.overlap_size + link_hsp_params.longest_intron + 1;
 
-    sum_evalue = blast_uneven_gap_sum_e(
+    let sum_evalue: f64 = blast_uneven_gap_sum_e(
         query_window_size,
         subject_window_size,
         num,
@@ -1454,7 +1451,7 @@ pub fn s_combine_linked_hsp_sets(
     sum_score: f64,
     evalue: f64,
 ) -> Option<LinkId> {
-    let head_hsp: LinkId;
+    
 
     let (hsp_set1, hsp_set2) = match (hsp_set1, hsp_set2) {
         (Some(hsp_set1), Some(hsp_set2)) => (hsp_set1, hsp_set2),
@@ -1464,7 +1461,7 @@ pub fn s_combine_linked_hsp_sets(
     let merged_hsps = s_merge_linked_hsp_sets(links, hsp_set1, hsp_set2);
     let new_num = merged_hsps.len() as i32;
 
-    head_hsp = merged_hsps[0];
+    let head_hsp: LinkId = merged_hsps[0];
     links[head_hsp].prev = None;
     for (index, &link) in merged_hsps.iter().enumerate() {
         let next_link = merged_hsps.get(index + 1).copied();
@@ -1501,7 +1498,7 @@ pub fn s_linked_hsp_sets_admissible(
 ) -> Boolean {
     let mut gap_s: i32;
     let mut gap_q: i32;
-    let overlap: i32;
+    
 
     let Some(link_hsp_params) = link_hsp_params else {
         return FALSE;
@@ -1548,7 +1545,7 @@ pub fn s_linked_hsp_sets_admissible(
 
     /* Maximal overlap size in
     query or subject */
-    overlap = link_hsp_params.overlap_size;
+    let overlap: i32 = link_hsp_params.overlap_size;
 
     /* swap gap_s and gap_q if blastx */
     if program == eBlastTypeBlastx {
@@ -1683,10 +1680,10 @@ pub fn s_blast_uneven_gap_link_hs_ps(
     query offset */
     let mut offset_hsp_array: Vec<LinkId>;
     let mut head_hsp: Option<LinkId>;
-    let hspcnt: i32;
+    
     let mut index: i32;
     let mut index1: i32;
-    let gap_size: i32;
+    
 
     /* Check input arguments. */
     let (Some(query_info), Some(sbp), Some(link_hsp_params)) = (query_info, sbp, link_hsp_params) else {
@@ -1701,13 +1698,13 @@ pub fn s_blast_uneven_gap_link_hs_ps(
     let kbp_array = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
     /* max gap size in query */
-    gap_size = if program == eBlastTypeBlastx {
+    let gap_size: i32 = if program == eBlastTypeBlastx {
         link_hsp_params.longest_intron
     } else {
         link_hsp_params.gap_size
     };
 
-    hspcnt = hsp_list.hspcnt;
+    let hspcnt: i32 = hsp_list.hspcnt;
 
     /* Set up an array of HSP structure wrappers. */
     let mut links = s_linked_hsp_set_array_set_up(hsp_list.hsps_mut(), kbp_array, program);
@@ -1729,9 +1726,9 @@ pub fn s_blast_uneven_gap_link_hs_ps(
         let mut best_sum_score: f64 = 0.0;
         let mut best_hsp: Option<LinkId> = None;
         let mut tail_hsp: LinkId;
-        let hsp_index_left: i32;
-        let hsp_index_right: i32;
-        let left_offset: i32;
+        
+        
+        
 
         let head = match head_hsp {
             Some(head) => head,
@@ -1761,11 +1758,11 @@ pub fn s_blast_uneven_gap_link_hs_ps(
         best_sum_score = links[head].sum_score;
         /* left_offset is the leftmost point where an HSP can end to be
         admissible for linking with head_hsp. */
-        left_offset = links[head].hsp.query.offset - gap_size;
+        let left_offset: i32 = links[head].hsp.query.offset - gap_size;
 
         /* Find the smallest index in the offset array, for which an HSP can
         possibly be added to the set currently being explored. */
-        hsp_index_left = s_hsp_offset_end_binary_search(
+        let hsp_index_left: i32 = s_hsp_offset_end_binary_search(
             &links,
             &offset_hsp_array,
             &qend_index_array,
@@ -1775,7 +1772,7 @@ pub fn s_blast_uneven_gap_link_hs_ps(
 
         /* Find the largest index in the offset array, for which an HSP can be
         possibly added to the currently explored set. */
-        hsp_index_right = s_hsp_offset_binary_search(
+        let hsp_index_right: i32 = s_hsp_offset_binary_search(
             &links,
             &offset_hsp_array,
             links[tail_hsp].query_id,
@@ -1795,11 +1792,11 @@ pub fn s_blast_uneven_gap_link_hs_ps(
             }
 
             if s_linked_hsp_sets_admissible(&links, Some(head), Some(lhsp), Some(link_hsp_params), program) != 0 {
-                let evalue: f64;
+                
                 let mut sum_score: f64 = 0.0;
                 /* Check if the e-value for the new combined HSP set is better
                 than for the previously obtained set. */
-                evalue = s_sum_hsp_evalue(
+                let evalue: f64 = s_sum_hsp_evalue(
                     program,
                     query_info,
                     subject_length,

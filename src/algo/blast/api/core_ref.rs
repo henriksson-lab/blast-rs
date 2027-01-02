@@ -184,6 +184,7 @@ impl CCoreMut<'_, BlastScoreBlk> {
 
     /// `SPsiBlastScoreMatrixNew()`: a matrix for a query of `ncols` residues, which `score_blk` owns. Returns the scores and the frequency
     /// ratios of each position.
+    #[allow(clippy::type_complexity)]
     pub fn make_psi_matrix(&mut self, ncols: usize) -> Option<(Vec<&mut [i32]>, Vec<&mut [f64]>)> {
         let psi_matrix = self.0.psi_matrix.insert(s_psi_blast_score_matrix_new(ncols));
         let scores = psi_matrix.pssm.as_mut()?.data.own_mut().iter_mut().map(|row| &mut row[..]).collect();

@@ -138,7 +138,7 @@ fn s_map_db_to_thread(db: &mut Vec<string>, num_of_threads: usize) -> Result<(),
         // Scale down, just in case
         p.push((name.clone(), length / 1000));
     }
-    p.sort_by(|a, b| b.1.cmp(&a.1));
+    p.sort_by_key(|p| std::cmp::Reverse(p.1));
 
     db.clear();
     let mut acc_size = vec![];

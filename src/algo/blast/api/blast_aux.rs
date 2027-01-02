@@ -307,7 +307,7 @@ pub fn blast_get_seq_loc_info_vector(
             for loc in ranges(mask.locs()[qindex * num_contexts as usize + index as usize].as_deref()) {
                 if let Some(seqint) = s_masked_region(query_interval, &target, loc)? {
                     let frame = blast_context_to_frame(program, index) as i32;
-                    if frame == INT1_MAX as i32 {
+                    if frame == INT1_MAX {
                         let msg = STR!("Conversion from context to frame failed ", "for '", blast_program_name_from_type(program), "'");
                         NCBI_THROW!(CBlastException, eCoreBlastError, msg);
                     }
@@ -482,7 +482,7 @@ impl CDiagHandler for CBlastAppDiagHandler {
     fn post(&self, mess: &SDiagMessage) {
         self.m_handler.post(mess);
         if self.m_save.load(Relaxed) {
-            let d = CBlast4_error { message: Some(NStr::sanitize(&mess.write())), code: mess.m_Severity, ..Default::default() };
+            let d = CBlast4_error { message: Some(NStr::sanitize(&mess.write())), code: mess.m_Severity };
             self.m_messages.lock().unwrap_or_else(|e| e.into_inner()).push(d);
         }
     }

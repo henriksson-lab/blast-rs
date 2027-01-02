@@ -1049,8 +1049,8 @@ pub fn s_blast_filter_options_validate(
         }
     }
 
-    if filter_options.dust_options.is_some() {
-        if program_number != eBlastTypeBlastn && program_number != eBlastTypeMapping {
+    if filter_options.dust_options.is_some()
+        && program_number != eBlastTypeBlastn && program_number != eBlastTypeMapping {
             if blast_message.is_some() {
                 blast_message_write(
                     blast_message,
@@ -1061,10 +1061,9 @@ pub fn s_blast_filter_options_validate(
             }
             return BLASTERR_OPTION_PROGRAM_INVALID as i16;
         }
-    }
 
-    if filter_options.seg_options.is_some() {
-        if program_number == eBlastTypeBlastn && program_number != eBlastTypeMapping {
+    if filter_options.seg_options.is_some()
+        && program_number == eBlastTypeBlastn && program_number != eBlastTypeMapping {
             if blast_message.is_some() {
                 blast_message_write(
                     blast_message,
@@ -1075,7 +1074,6 @@ pub fn s_blast_filter_options_validate(
             }
             return BLASTERR_OPTION_PROGRAM_INVALID as i16;
         }
-    }
 
     status
 }
@@ -2203,8 +2201,8 @@ pub fn blast_hit_saving_options_validate(
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
 
-    if let Some(hsp_filt_opt) = &options.hsp_filt_opt {
-        if blast_hsp_filtering_options_validate(hsp_filt_opt) != 0 {
+    if let Some(hsp_filt_opt) = &options.hsp_filt_opt
+        && blast_hsp_filtering_options_validate(hsp_filt_opt) != 0 {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2213,7 +2211,6 @@ pub fn blast_hit_saving_options_validate(
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
-    }
 
     0
 }
@@ -2371,9 +2368,9 @@ pub fn s_blast_extension_scoring_options_validate(
     score_options: &BlastScoringOptions,
     blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    if program_number == eBlastTypeBlastn {
-        if score_options.gap_open == 0 && score_options.gap_extend == 0 {
-            if ext_options.e_prelim_gap_ext != eGreedyScoreOnly
+    if program_number == eBlastTypeBlastn
+        && score_options.gap_open == 0 && score_options.gap_extend == 0
+            && ext_options.e_prelim_gap_ext != eGreedyScoreOnly
                 && ext_options.e_tback_ext != eGreedyTbck
             {
                 blast_message_write(
@@ -2384,11 +2381,9 @@ pub fn s_blast_extension_scoring_options_validate(
                 );
                 return BLASTERR_OPTION_VALUE_INVALID as i16;
             }
-        }
-    }
 
-    if program_number == eBlastTypeMapping {
-        if ext_options.e_prelim_gap_ext != eJumperWithTraceback {
+    if program_number == eBlastTypeMapping
+        && ext_options.e_prelim_gap_ext != eJumperWithTraceback {
             blast_message_write(
                 blast_msg,
                 eBlastSevWarning,
@@ -2398,7 +2393,6 @@ pub fn s_blast_extension_scoring_options_validate(
 
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
-    }
 
     if ext_options.composition_based_stats != eNoCompositionBasedStats as i32 {
         if blast_query_is_pssm(program_number) == 0
@@ -2487,8 +2481,8 @@ pub fn blast_validate_options(
         }
     }
 
-    if program_number == eBlastTypeRpsBlast || program_number == eBlastTypeRpsTblastn {
-        if hit_options.culling_limit != 0 || hit_options.hsp_filt_opt.is_some() {
+    if (program_number == eBlastTypeRpsBlast || program_number == eBlastTypeRpsTblastn)
+        && (hit_options.culling_limit != 0 || hit_options.hsp_filt_opt.is_some()) {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2497,7 +2491,6 @@ pub fn blast_validate_options(
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
-    }
 
     status
 }

@@ -47,6 +47,12 @@ impl HitArray {
     }
 }
 
+impl Default for HitArray {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for HitArray {
     fn drop(&mut self) {
         let hits = core::mem::take(&mut self.0);
@@ -359,7 +365,7 @@ pub fn s_find_hits_short_dna(hit_array: &mut [i32], mut seq: &[u8], mut pos: i32
 
     if pos != 0 {
         pos = 4 - pos;
-        prefix_matched_bit_pattern = (k_match_mask.wrapping_mul((1i32 << pos + 1) - 1).wrapping_mul(2)).wrapping_add((1i32 << pos + 1) - 1) as u32
+        prefix_matched_bit_pattern = (k_match_mask.wrapping_mul((1i32 << (pos + 1)) - 1).wrapping_mul(2)).wrapping_add((1i32 << (pos + 1)) - 1) as u32
             & suffixes[seq[0] as usize];
         seq = &seq[1..];
         end = (len - pos) / 4;
@@ -379,7 +385,7 @@ pub fn s_find_hits_short_dna(hit_array: &mut [i32], mut seq: &[u8], mut pos: i32
                     let to = i * 4 + j + pos;
                     save_hit(hit_array, &mut twice_num_hits, to, to - s_len_of((tmp & k_match_mask as u32) as i32, k_match_mask) + 1);
                 }
-                tmp = tmp << 1;
+                tmp <<= 1;
             }
         }
         prefix_matched_bit_pattern = (prefix_matched_bit_pattern << 4 | k_mask2) & suffixes[letters];
@@ -529,11 +535,11 @@ pub fn s_find_hits_very_long(hit_array: &mut [i32], seq: &[u8], len: i32, is_dna
     for word_index in most_specific_word + 1..multiword_items.num_words {
         let word = multiword_items.long_word(word_index);
         next_pos_in_hit_array = 0;
-        for hit in hit_array[..twice_num_hits as usize].chunks_exact(2) {
+        for hit in hit_array[..twice_num_hits as usize].as_chunks::<2>().0 {
             let new_hits = &mut hit_array1[next_pos_in_hit_array as usize..];
             let reach = extra_items.spacing[(word_index - 1) as usize] + extra_items.num_places_in_word[word_index as usize];
             twice_hits_one_call = s_find_hits_short_head(new_hits, seq, hit[0] + 1, MIN(len - hit[0] - 1, reach), is_dna, word);
-            for new_hit in new_hits[..twice_hits_one_call as usize].chunks_exact_mut(2) {
+            for new_hit in new_hits[..twice_hits_one_call as usize].as_chunks_mut::<2>().0 {
                 new_hit[0] = hit[0] + new_hit[0] + 1;
                 new_hit[1] = hit[1];
             }
@@ -550,15 +556,15 @@ pub fn s_find_hits_very_long(hit_array: &mut [i32], seq: &[u8], len: i32, is_dna
     for word_index in (0..most_specific_word).rev() {
         let word = multiword_items.long_word(word_index);
         next_pos_in_hit_array = 0;
-        for hit in hit_array[..twice_num_hits as usize].chunks_exact(2) {
+        for hit in hit_array[..twice_num_hits as usize].as_chunks::<2>().0 {
             let new_hits = &mut hit_array1[next_pos_in_hit_array as usize..];
             let reach = extra_items.spacing[word_index as usize] + extra_items.num_places_in_word[word_index as usize];
             /*start position in sequence for calls to _PHIBlastFindHitsShort */
             let start = (hit[1] - reach).max(0);
             twice_hits_one_call = s_find_hits_short_head(new_hits, seq, start, hit[1] - start, is_dna, word);
-            for new_hit in new_hits[..twice_hits_one_call as usize].chunks_exact_mut(2) {
+            for new_hit in new_hits[..twice_hits_one_call as usize].as_chunks_mut::<2>().0 {
                 new_hit[0] = hit[0];
-                new_hit[1] = start + new_hit[1];
+                new_hit[1] += start;
             }
             next_pos_in_hit_array += twice_hits_one_call;
         }
@@ -664,15 +670,15 @@ pub fn phi_get_pattern_occurrences(
 
         let twice_num_hits = find_pattern_hits(&mut hit_array, sequence, loc_length, is_dna, pattern_blk);
 
-        for hit in hit_array[..twice_num_hits as usize].chunks_exact(2) {
+        for hit in hit_array[..twice_num_hits as usize].as_chunks::<2>().0 {
             let length = hit[0] - hit[1] + 1;
             if hit[1] + from == 0 && length == blast_query_info_get_query_length(&*query_info, program, 0) {
                 return INT4_MAX;
             }
-            s_phi_blast_add_pattern_hit((&mut query_info.pattern_info).as_mut().unwrap(), hit[1] + from, length);
+            s_phi_blast_add_pattern_hit(query_info.pattern_info.as_mut().unwrap(), hit[1] + from, length);
         }
         loc = here.next.as_deref();
     }
 
-    (&query_info.pattern_info).as_ref().unwrap().num_patterns
+    query_info.pattern_info.as_ref().unwrap().num_patterns
 }

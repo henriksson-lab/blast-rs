@@ -32,7 +32,19 @@
 //! - `vdb`: searches of SRA runs and WGS projects with the programs; needs NCBI's VDB library
 //! - `internals`: makes the translated modules public. They are not part of the interface, and change without notice.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-#![allow(clippy::all)]
+// Functions have the arguments, modules and types the names, and constants the digits of the original.
+#![allow(
+    clippy::too_many_arguments,
+    clippy::module_inception,
+    clippy::enum_variant_names,
+    clippy::should_implement_trait,
+    clippy::excessive_precision,
+    clippy::approx_constant
+)]
+// `!(a > b)` is as in the original also true for NaN.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+// `Arc` stands for `CRef` and `shared_ptr`, also where the data stays in one thread.
+#![allow(clippy::arc_with_non_send_sync)]
 // First pass: C function bodies are carried over as they are.
 #![allow(unsafe_op_in_unsafe_fn, static_mut_refs, unused_assignments, unused_labels, unreachable_code)]
 // What only the programs and the tests use is still there without them.

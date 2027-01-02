@@ -137,8 +137,8 @@ impl<'a> CBlastDbBlob<'a> {
         let all = self.str();
         let mut rv: i64 = 0;
 
-        for i in *offsetp as usize..all.len() {
-            let ch = all[i] as i64;
+        for (i, &ch) in all.iter().enumerate().skip(*offsetp as usize) {
+            let ch = ch as i64;
 
             if ch & 0x80 != 0 {
                 // Middle

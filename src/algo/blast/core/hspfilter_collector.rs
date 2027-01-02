@@ -210,9 +210,7 @@ pub extern "C-unwind" fn blast_hsp_collector_params_new(
     composition_based_stats: i32,
     gapped_calculation: Boolean,
 ) -> Option<Box<BlastHSPCollectorParams>> {
-    let Some(hit_options) = hit_options else {
-        return None;
-    };
+    let hit_options = hit_options?;
 
     Some(Box::new(BlastHSPCollectorParams {
         prelim_hitlist_size: get_prelim_hitlist_size(hit_options.hitlist_size, composition_based_stats, gapped_calculation),

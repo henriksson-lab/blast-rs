@@ -269,11 +269,10 @@ impl CFastaBioseqSource {
 
         if let Some(app) = CNcbiApplicationAPI::instance() {
             let value = app.get_config().get(b"BLAST", b"MAX_SEQID_LENGTH");
-            if !value.is_empty() {
-                if let Ok(n) = NStr::string_to_uint(&value, 0, 10) {
+            if !value.is_empty()
+                && let Ok(n) = NStr::string_to_uint(&value, 0, 10) {
                     fasta_reader.set_max_id_length(n);
                 }
-            }
         }
 
         Ok(CFastaBioseqSource { m_FastaReader: Some(CReader(fasta_reader)) })

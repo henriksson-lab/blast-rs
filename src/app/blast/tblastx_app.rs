@@ -152,8 +152,8 @@ impl CTblastxApp {
                 } else {
                     let mut lcl_blast = CLocalBlast::from_adapter(queries.clone(), &opts_hndl, db_adapter.clone())?;
                     lcl_blast.set_number_of_threads(cmd_line_args.get_num_threads());
-                    let results = lcl_blast.run()?;
-                    results
+                    
+                    lcl_blast.run()?
                 };
 
                 if fmt_args.archive_format_requested(args)? {

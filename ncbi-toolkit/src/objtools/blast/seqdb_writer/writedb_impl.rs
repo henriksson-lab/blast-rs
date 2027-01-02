@@ -951,9 +951,9 @@ impl CWriteDB_Impl {
 
         let key = algorithm_id.to_string().into_bytes();
         let value = if program == eBlast_filter_program_other {
-            STR!((program as i32).to_string(), ":", s_escape_colon(options), ":", s_escape_colon(name), ":")
+            STR!(program.to_string(), ":", s_escape_colon(options), ":", s_escape_colon(name), ":")
         } else {
-            STR!((program as i32).to_string(), ":", s_escape_colon(options))
+            STR!(program.to_string(), ":", s_escape_colon(options))
         };
 
         if self.m_UseGiMask {

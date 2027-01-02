@@ -377,7 +377,7 @@ impl deserializer {
     fn read_digest0_block(dec: &mut decoder, block: &mut bit_block) {
         const set_block_digest_wave_size: usize = 32;
         let d0 = dec.get_64();
-        for (wave, words) in block.chunks_exact_mut(set_block_digest_wave_size).enumerate() {
+        for (wave, words) in block.as_chunks_mut::<set_block_digest_wave_size>().0.iter_mut().enumerate() {
             if d0 & (1 << wave) != 0 {
                 for word in words {
                     *word |= dec.get_32();

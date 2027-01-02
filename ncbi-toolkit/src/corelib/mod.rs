@@ -1,5 +1,4 @@
 //! The parts of the NCBI C++ toolkit's `corelib` that BLAST calls.
-pub mod ncbi_bswap;
 pub mod ncbi_config;
 pub mod ncbi_param;
 pub mod ncbi_system;

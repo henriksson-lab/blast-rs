@@ -175,7 +175,7 @@ impl CId1Reader {
         }
 
         let blob = CID1server_maxcomplex { maxplex: eEntry_complexities_entry, gi, ..Default::default() };
-        let (reply, mut state) = self.x_resolve_id(result, CID1server_request::e_Getblobinfo(blob.into()))?;
+        let (reply, mut state) = self.x_resolve_id(result, CID1server_request::e_Getblobinfo(blob))?;
 
         let CID1server_back::e_Gotblobinfo(info) = reply else {
             if state == 0 {
@@ -246,7 +246,7 @@ impl CId1Reader {
     }
 
     fn x_set_blob_request(blob_id: &CBlob_id) -> CID1server_request {
-        CID1server_request::e_Getsewithinfo(Self::x_set_params(blob_id).into())
+        CID1server_request::e_Getsewithinfo(Self::x_set_params(blob_id))
     }
 
     fn x_set_params(blob_id: &CBlob_id) -> CID1server_maxcomplex {
@@ -299,7 +299,7 @@ impl CId1ReaderBase for CId1Reader {
     }
 
     fn get_blob_version(&self, result: &CReaderRequestResult, blob_id: &CBlob_id) -> R<()> {
-        let (reply, mut state) = self.x_resolve_id(result, CID1server_request::e_Getblobinfo(Self::x_set_params(blob_id).into()))?;
+        let (reply, mut state) = self.x_resolve_id(result, CID1server_request::e_Getblobinfo(Self::x_set_params(blob_id)))?;
         let version = match &reply {
             CID1server_back::e_Gotblobinfo(info) => {
                 if info.blob_state < 0 {
@@ -394,7 +394,7 @@ impl CReader for CId1Reader {
             return Ok(true);
         }
 
-        let (reply, _) = self.x_resolve_id(result, CID1server_request::e_Getgi(seq_id.get_seq_id().clone().into()))?;
+        let (reply, _) = self.x_resolve_id(result, CID1server_request::e_Getgi(seq_id.get_seq_id().clone()))?;
 
         let mut gi = SGiFound::default();
         if let CID1server_back::e_Gotgi(x) = reply {
@@ -413,13 +413,12 @@ impl CReader for CId1Reader {
 
         match seq_id.get_seq_id() {
             CSeq_id::e_Gi(_) => return self.load_gi_seq_ids(result, seq_id),
-            CSeq_id::e_General(dbtag) => {
-                if s_id8(dbtag).is_some_and(|id| id > 0) && s_sat_map_find(&dbtag.db).is_some() {
+            CSeq_id::e_General(dbtag)
+                if s_id8(dbtag).is_some_and(|id| id > 0) && s_sat_map_find(&dbtag.db).is_some() => {
                     // only one source Seq-id
                     ids_lock.set_loaded_data(CFixedSeq_ids::new(vec![seq_id.clone()], 0));
                     return Ok(true);
                 }
-            }
             _ => {}
         }
 

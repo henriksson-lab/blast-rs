@@ -183,7 +183,7 @@ pub fn s_nucl_ungapped_extend_exact(
     /* C takes each base out of the sequence. Here the next one is always in the same bits of `ch`, which is read for every fourth. */
     let mut s: usize = (s_off / COMPRESSION_RATIO) as usize;
     let mut left_in_ch: i32 = s_off % COMPRESSION_RATIO;
-    let mut ch: u8 = if left_in_ch > 0 { subject0[s] >> 2 * (COMPRESSION_RATIO - left_in_ch) } else { 0 };
+    let mut ch: u8 = if left_in_ch > 0 { subject0[s] >> (2 * (COMPRESSION_RATIO - left_in_ch)) } else { 0 };
 
     /*
     There is a trick in the loop below that you can't see from the code.
@@ -222,7 +222,7 @@ pub fn s_nucl_ungapped_extend_exact(
     left_in_ch = 0;
     if s_off % COMPRESSION_RATIO > 0 && !right.is_empty() {
         left_in_ch = COMPRESSION_RATIO - s_off % COMPRESSION_RATIO;
-        ch = subject0[s] << 2 * (s_off % COMPRESSION_RATIO);
+        ch = subject0[s] << (2 * (s_off % COMPRESSION_RATIO));
         s += 1;
     }
 
@@ -283,14 +283,14 @@ pub fn s_nucl_ungapped_extend(
     let mut len: i32;
     /* an offset in the query */
     let mut new_q: i32;
-    let q_ext: i32;
-    let s_ext: i32;
+    
+    
 
     /* The left extension begins behind (q_ext,s_ext); this is the first
     4-base boundary after s_off. */
     len = (COMPRESSION_RATIO - s_off % COMPRESSION_RATIO) % COMPRESSION_RATIO;
-    q_ext = q_off + len;
-    s_ext = s_off + len;
+    let q_ext: i32 = q_off + len;
+    let s_ext: i32 = s_off + len;
     let (q_before, q_after) = query.sequence.split_at(q_ext as usize);
     /* A database index has hits in all of a sequence, also if this is only the part of it between two masks. Behind the end of the
     sequence, where the original reads on, there is nothing to extend (BLAST-B079) */
@@ -463,25 +463,25 @@ pub fn s_is_seed_masked(
     No word of the query begins at the offset that goes with it, so that what it reads makes no difference. */
     let s = |byte: i32| subject.sequence.get((s_off / COMPRESSION_RATIO + byte) as usize).copied().unwrap_or(0) as i32;
     let shift: i32 = 2 * (16 - s_off % COMPRESSION_RATIO - lut_word_length);
-    let index: i32;
-    match shift {
+    
+    let index: i32 = match shift {
         8 | 10 | 12 | 14 => {
-            index = (s(0) << 24 | s(1) << 16 | s(2) << 8) >> shift;
+            (s(0) << 24 | s(1) << 16 | s(2) << 8) >> shift
         }
         16 | 18 | 20 | 22 => {
-            index = (s(0) << 24 | s(1) << 16) >> shift;
+            (s(0) << 24 | s(1) << 16) >> shift
         }
         24 => {
-            index = s(0);
+            s(0)
         }
         _ => {
-            index = (s(0) << 24
+            (s(0) << 24
                 | s(1) << 16
                 | s(2) << 8
                 | s(3))
-                >> shift;
+                >> shift
         }
-    }
+    };
     (lookup_wrap.lookup_callback.expect("the table has a lookup function")(lookup_wrap, index, q_pos) == 0) as Boolean
 }
 
@@ -513,8 +513,8 @@ pub fn s_type_of_word(
     check_double: Boolean,
     extended: &mut i32,
 ) -> i32 {
-    let context: i32;
-    let q_range: i32;
+    
+    
     let mut ext_to: i32;
     let mut ext_max: i32;
     let mut q_end: i32 = (*q_off as u32 + word_length) as i32;
@@ -532,8 +532,8 @@ pub fn s_type_of_word(
     }
 
     /* Find the query context boundary */
-    context = b_search_context_info(q_end, query_info);
-    q_range = query_info.contexts()[context as usize].query_offset
+    let context: i32 = b_search_context_info(q_end, query_info);
+    let q_range: i32 = query_info.contexts()[context as usize].query_offset
         + query_info.contexts()[context as usize].query_length;
 
     /* check query mask at two ends */
@@ -660,33 +660,33 @@ pub fn s_blastn_diag_table_extend_initial_hit(
     init_hitlist: &mut BlastInitHitList,
     check_masks: Boolean,
 ) -> i32 {
-    let diag: i32;
-    let real_diag: i32;
+    
+    
     let mut s_end: i32;
-    let s_off_pos: i32;
+    
     let mut s_end_pos: i32;
     let mut word_type: i32 = 0;
     let mut extended: i32 = 0;
     let mut ungapped_data = BlastUngappedData::default();
-    let window_size: i32 = (*word_params.options).window_size;
+    let window_size: i32 = word_params.options.window_size;
     let mut hit_ready: i32 = 1;
-    let last_hit: i32;
-    let hit_saved: i32;
-    let hit_level_array: &mut [DiagStruct];
+    
+    
+    
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
-    let mut delta: i32 = MIN((*word_params.options).scan_range, window_size - word_length);
+    let mut delta: i32 = MIN(word_params.options.scan_range, window_size - word_length);
 
-    hit_level_array = diag_table.hit_level_array.as_deref_mut().expect("the table has been made");
+    let hit_level_array: &mut [DiagStruct] = diag_table.hit_level_array.as_deref_mut().expect("the table has been made");
     /* there are none without a window */
     let hit_len_array: &mut [u8] = diag_table.hit_len_array.as_deref_mut().unwrap_or_default();
 
-    diag = s_off + diag_table.diag_array_length - q_off;
-    real_diag = diag & diag_table.diag_mask;
-    last_hit = hit_level_array[real_diag as usize].last_hit();
-    hit_saved = hit_level_array[real_diag as usize].flag() as i32;
+    let diag: i32 = s_off + diag_table.diag_array_length - q_off;
+    let real_diag: i32 = diag & diag_table.diag_mask;
+    let last_hit: i32 = hit_level_array[real_diag as usize].last_hit();
+    let hit_saved: i32 = hit_level_array[real_diag as usize].flag() as i32;
     s_end = s_off + word_length;
-    s_off_pos = s_off + diag_table.offset;
+    let s_off_pos: i32 = s_off + diag_table.offset;
     s_end_pos = s_end + diag_table.offset;
 
     /* hit within the explored area should be rejected*/
@@ -730,14 +730,14 @@ pub fn s_blastn_diag_table_extend_initial_hit(
             }
             delta_ = 1;
             while delta_ <= delta {
-                let mut off_diag: i32 = orig_diag + delta_ & diag_table.diag_mask;
+                let mut off_diag: i32 = (orig_diag + delta_) & diag_table.diag_mask;
                 let mut off_s_end: i32 = hit_level_array[off_diag as usize].last_hit();
                 let mut off_s_l: i32 = hit_len_array[off_diag as usize] as i32;
                 if off_s_l != 0 && off_s_end - delta_ >= s_a && off_s_end - off_s_l <= s_b {
                     off_found = TRUE;
                     break;
                 }
-                off_diag = orig_diag - delta_ & diag_table.diag_mask;
+                off_diag = (orig_diag - delta_) & diag_table.diag_mask;
                 off_s_end = hit_level_array[off_diag as usize].last_hit();
                 off_s_l = hit_len_array[off_diag as usize] as i32;
                 if off_s_l != 0 && off_s_end >= s_a && off_s_end - off_s_l + delta_ <= s_b {
@@ -786,7 +786,7 @@ pub fn s_blastn_diag_table_extend_initial_hit(
              * app rmblastn.
              * -RMH-
              */
-            if (*word_params.options).program_number == eBlastTypeBlastn
+            if word_params.options.program_number == eBlastTypeBlastn
                 && (word_params.matrix_only_scoring != 0 || word_length < 11)
             {
                 s_nucl_ungapped_extend_exact(
@@ -871,29 +871,29 @@ pub fn s_blastn_diag_hash_extend_initial_hit(
     init_hitlist: &mut BlastInitHitList,
     check_masks: Boolean,
 ) -> i32 {
-    let diag: i32;
+    
     let mut s_end: i32;
-    let s_off_pos: i32;
+    
     let mut s_end_pos: i32;
     let mut s_l: i32 = 0;
     let mut word_type: i32 = 0;
     let mut extended: i32 = 0;
     let mut ungapped_data = BlastUngappedData::default();
-    let window_size: i32 = (*word_params.options).window_size;
+    let window_size: i32 = word_params.options.window_size;
     let mut hit_ready: i32 = 1;
     let mut last_hit: i32 = 0;
     let mut hit_saved: i32 = 0;
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
-    let mut delta: i32 = MIN((*word_params.options).scan_range, window_size - word_length);
-    let rc: i32;
+    let mut delta: i32 = MIN(word_params.options.scan_range, window_size - word_length);
+    
 
-    diag = s_off - q_off;
+    let diag: i32 = s_off - q_off;
     s_end = s_off + word_length;
-    s_off_pos = s_off + hash_table.offset;
+    let s_off_pos: i32 = s_off + hash_table.offset;
     s_end_pos = s_end + hash_table.offset;
 
-    rc = s_blast_diag_hash_retrieve(&*hash_table, diag, &mut last_hit, &mut s_l, &mut hit_saved);
+    let rc: i32 = s_blast_diag_hash_retrieve(&*hash_table, diag, &mut last_hit, &mut s_l, &mut hit_saved);
 
     /* if there is no record in hashtable, we set last_hit to be a very negative number */
     if rc == 0 {
@@ -1008,7 +1008,7 @@ pub fn s_blastn_diag_hash_extend_initial_hit(
              * app rmblastn.
              * -RMH-
              */
-            if (*word_params.options).program_number == eBlastTypeBlastn
+            if word_params.options.program_number == eBlastTypeBlastn
                 && (word_params.matrix_only_scoring != 0 || word_length < 11)
             {
                 s_nucl_ungapped_extend_exact(
@@ -1096,15 +1096,15 @@ pub fn s_blast_na_extend_direct(
 
     if lookup_wrap.lut_type() == eMBLookupTable {
         let lut = lookup_wrap.table::<BlastMBLookupTable>();
-        word_length = if (*lut).discontiguous != 0 { (*lut).template_length } else { (*lut).word_length };
-        debug_assert!(word_length == (*lut).lut_word_length || (*lut).discontiguous != 0);
-        check_masks = ((*lut).stride == 0) as Boolean;
+        word_length = if lut.discontiguous != 0 { lut.template_length } else { lut.word_length };
+        debug_assert!(word_length == lut.lut_word_length || lut.discontiguous != 0);
+        check_masks = (lut.stride == 0) as Boolean;
     } else if lookup_wrap.lut_type() == eSmallNaLookupTable {
         let lut = lookup_wrap.table::<BlastSmallNaLookupTable>();
-        word_length = (*lut).word_length;
+        word_length = lut.word_length;
     } else {
         let lut = lookup_wrap.table::<BlastNaLookupTable>();
-        word_length = (*lut).word_length;
+        word_length = lut.word_length;
     }
 
     if word_params.container_type == eDiagHash {
@@ -1168,7 +1168,7 @@ pub fn s_query_base(query: &[u8], at: i32) -> u8 {
 /// A base of the compressed subject
 #[inline(always)]
 fn s_subject_base(subject: &[u8], at: i32) -> u8 {
-    subject[at as usize / COMPRESSION_RATIO as usize] << 2 * (at % COMPRESSION_RATIO) >> 6
+    subject[at as usize / COMPRESSION_RATIO as usize] << (2 * (at % COMPRESSION_RATIO)) >> 6
 }
 
 /// Perform exact match extensions on the hits retrieved from
@@ -1207,23 +1207,23 @@ pub fn s_blast_na_extend(
     let mut hits_extended: i32 = 0;
     let word_length: i32;
     let lut_word_length: i32;
-    let ext_to: i32;
+    
     let mut masked_locations: Option<&BlastSeqLoc> = None;
     let mut check_masks: Boolean = TRUE;
 
     if lookup_wrap.lut_type() == eMBLookupTable {
         let lut = lookup_wrap.table::<BlastMBLookupTable>();
-        word_length = (*lut).word_length;
-        lut_word_length = (*lut).lut_word_length;
-        masked_locations = (&(*lut).masked_locations).as_deref();
-        check_masks = ((*lut).stride == 0) as Boolean;
+        word_length = lut.word_length;
+        lut_word_length = lut.lut_word_length;
+        masked_locations = lut.masked_locations.as_deref();
+        check_masks = (lut.stride == 0) as Boolean;
     } else {
         let lut = lookup_wrap.table::<BlastNaLookupTable>();
-        word_length = (*lut).word_length;
-        lut_word_length = (*lut).lut_word_length;
-        masked_locations = (&(*lut).masked_locations).as_deref();
+        word_length = lut.word_length;
+        lut_word_length = lut.lut_word_length;
+        masked_locations = lut.masked_locations.as_deref();
     }
-    ext_to = word_length - lut_word_length;
+    let ext_to: i32 = word_length - lut_word_length;
 
     /* We trust that the bases of the hit itself are exact matches,
     and look only for exact matches before and after the hit.
@@ -1365,23 +1365,23 @@ pub fn s_blast_na_extend_aligned(
     let mut hits_extended: i32 = 0;
     let word_length: i32;
     let lut_word_length: i32;
-    let ext_to: i32;
+    
     let mut masked_locations: Option<&BlastSeqLoc> = None;
     let mut check_masks: Boolean = TRUE;
 
     if lookup_wrap.lut_type() == eMBLookupTable {
         let lut = lookup_wrap.table::<BlastMBLookupTable>();
-        word_length = (*lut).word_length;
-        lut_word_length = (*lut).lut_word_length;
-        masked_locations = (&(*lut).masked_locations).as_deref();
-        check_masks = ((*lut).stride == 0) as Boolean;
+        word_length = lut.word_length;
+        lut_word_length = lut.lut_word_length;
+        masked_locations = lut.masked_locations.as_deref();
+        check_masks = (lut.stride == 0) as Boolean;
     } else {
         let lut = lookup_wrap.table::<BlastNaLookupTable>();
-        word_length = (*lut).word_length;
-        lut_word_length = (*lut).lut_word_length;
-        masked_locations = (&(*lut).masked_locations).as_deref();
+        word_length = lut.word_length;
+        lut_word_length = lut.lut_word_length;
+        masked_locations = lut.masked_locations.as_deref();
     }
-    ext_to = word_length - lut_word_length;
+    let ext_to: i32 = word_length - lut_word_length;
 
     /* We trust that the bases of the hit itself are exact matches,
     and look only for exact matches before and after the hit.
@@ -1586,8 +1586,8 @@ pub fn s_blast_small_na_extend_aligned_one_byte(
     let mut index: i32 = 0;
     let mut hits_extended: i32 = 0;
     let lut = lookup_wrap.table::<BlastSmallNaLookupTable>();
-    let word_length: i32 = (*lut).word_length;
-    let lut_word_length: i32 = (*lut).lut_word_length;
+    let word_length: i32 = lut.word_length;
+    let lut_word_length: i32 = lut.lut_word_length;
     let ext_to: i32 = word_length - lut_word_length;
     /* begins with the 3 bytes before the sequence */
     let q: &[u8] = &query.compressed_nuc_seq_start;
@@ -1639,7 +1639,7 @@ pub fn s_blast_small_na_extend_aligned_one_byte(
                 subject,
                 q_offset,
                 s_offset,
-                (&(*lut).masked_locations).as_deref(),
+                lut.masked_locations.as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1657,7 +1657,7 @@ pub fn s_blast_small_na_extend_aligned_one_byte(
                 subject,
                 q_offset,
                 s_offset,
-                (&(*lut).masked_locations).as_deref(),
+                lut.masked_locations.as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1710,8 +1710,8 @@ pub fn s_blast_small_na_extend(
     let mut index: i32 = 0;
     let mut hits_extended: i32 = 0;
     let lut = lookup_wrap.table::<BlastSmallNaLookupTable>();
-    let word_length: i32 = (*lut).word_length;
-    let lut_word_length: i32 = (*lut).lut_word_length;
+    let word_length: i32 = lut.word_length;
+    let lut_word_length: i32 = lut.lut_word_length;
     /* begins with the 3 bytes before the sequence */
     let q: &[u8] = &query.compressed_nuc_seq_start;
     let s: &[u8] = &subject.sequence;
@@ -1789,7 +1789,7 @@ pub fn s_blast_small_na_extend(
                 subject,
                 q_offset,
                 s_offset,
-                (&(*lut).masked_locations).as_deref(),
+                lut.masked_locations.as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1807,7 +1807,7 @@ pub fn s_blast_small_na_extend(
                 subject,
                 q_offset,
                 s_offset,
-                (&(*lut).masked_locations).as_deref(),
+                lut.masked_locations.as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1850,35 +1850,35 @@ pub fn blast_na_word_finder(
 
     if lookup_wrap.lut_type() == eSmallNaLookupTable {
         let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
-        word_length = (*lookup).word_length;
-        lut_word_length = (*lookup).lut_word_length;
-        scansub = (*lookup).scansub_callback;
-        extend = (*lookup).extend_callback;
+        word_length = lookup.word_length;
+        lut_word_length = lookup.lut_word_length;
+        scansub = lookup.scansub_callback;
+        extend = lookup.extend_callback;
     } else if lookup_wrap.lut_type() == eMBLookupTable {
         let lookup = lookup_wrap.table::<BlastMBLookupTable>();
-        if (*lookup).discontiguous != 0 {
-            word_length = (*lookup).template_length;
-            lut_word_length = (*lookup).template_length;
+        if lookup.discontiguous != 0 {
+            word_length = lookup.template_length;
+            lut_word_length = lookup.template_length;
         } else {
-            word_length = (*lookup).word_length;
-            lut_word_length = (*lookup).lut_word_length;
+            word_length = lookup.word_length;
+            lut_word_length = lookup.lut_word_length;
         }
-        scansub = (*lookup).scansub_callback;
-        extend = (*lookup).extend_callback;
+        scansub = lookup.scansub_callback;
+        extend = lookup.extend_callback;
     } else {
         let lookup = lookup_wrap.table::<BlastNaLookupTable>();
-        word_length = (*lookup).word_length;
-        lut_word_length = (*lookup).lut_word_length;
-        scansub = (*lookup).scansub_callback;
-        extend = (*lookup).extend_callback;
+        word_length = lookup.word_length;
+        lut_word_length = lookup.lut_word_length;
+        scansub = lookup.scansub_callback;
+        extend = lookup.extend_callback;
     }
 
     scan_range[0] = 0; /* subject seq mask index */
     scan_range[1] = 0; /* start pos of scan */
-    scan_range[2] = (*subject).length - lut_word_length; /*end pos (inclusive) of scan*/
+    scan_range[2] = subject.length - lut_word_length; /*end pos (inclusive) of scan*/
 
     /* if sequence is masked, fall back to generic scanner and extender */
-    if (*subject).mask_type != eNoSubjMasking {
+    if subject.mask_type != eNoSubjMasking {
         if lookup_wrap.lut_type() == eMBLookupTable
             && lookup_wrap.table::<BlastMBLookupTable>().discontiguous != 0
         {
@@ -1933,7 +1933,7 @@ pub fn blast_na_word_finder(
         );
     }
 
-    blast_extend_word_exit(Some(ewp), (*subject).length);
+    blast_extend_word_exit(Some(ewp), subject.length);
 
     blast_ungapped_stats_update(ungapped_stats, total_hits, hits_extended, init_hitlist.total());
 
@@ -1960,7 +1960,7 @@ pub fn mb_indexed_word_finder(
     /* index of the next hit to keep */
     let mut new_hsp: usize = 0;
     let mut dummy_ungapped_data = BlastUngappedData::default();
-    let word_size: u32;
+    
     let mut q_off: u32;
     let mut s_off: u32;
     let mut diag: u32;
@@ -1995,7 +1995,7 @@ pub fn mb_indexed_word_finder(
 
     debug_assert!(get_results.is_some());
     /*lookup_wrap->lut, */
-    word_size = (get_results.expect("there is an index"))(oid, chunk, init_hitlist) as u32;
+    let word_size: u32 = (get_results.expect("there is an index"))(oid, chunk, init_hitlist) as u32;
 
     if word_size > 0 && word_params.ungapped_extension != 0 {
         let mut hash = ir_hash_create();
@@ -2056,27 +2056,27 @@ pub extern "C-unwind" fn blast_choose_na_extend(lookup_wrap: &mut LookupTableWra
         lookup_wrap.lookup_callback = Some(s_mb_lookup);
         let lut = lookup_wrap.table_mut::<BlastMBLookupTable>();
 
-        if (*lut).lut_word_length == (*lut).word_length || (*lut).discontiguous != 0 {
-            (*lut).extend_callback = Some(s_blast_na_extend_direct);
-        } else if (*lut).lut_word_length % COMPRESSION_RATIO == 0 && (*lut).scan_step % COMPRESSION_RATIO == 0
+        if lut.lut_word_length == lut.word_length || lut.discontiguous != 0 {
+            lut.extend_callback = Some(s_blast_na_extend_direct);
+        } else if lut.lut_word_length % COMPRESSION_RATIO == 0 && lut.scan_step % COMPRESSION_RATIO == 0
         {
-            (*lut).extend_callback = Some(s_blast_na_extend_aligned);
+            lut.extend_callback = Some(s_blast_na_extend_aligned);
         } else {
-            (*lut).extend_callback = Some(s_blast_na_extend);
+            lut.extend_callback = Some(s_blast_na_extend);
         }
     } else if lookup_wrap.lut_type() == eSmallNaLookupTable {
         lookup_wrap.lookup_callback = Some(s_small_na_lookup);
         let lut = lookup_wrap.table_mut::<BlastSmallNaLookupTable>();
 
-        if (*lut).lut_word_length == (*lut).word_length {
-            (*lut).extend_callback = Some(s_blast_na_extend_direct);
-        } else if (*lut).lut_word_length % COMPRESSION_RATIO == 0
-            && (*lut).scan_step % COMPRESSION_RATIO == 0
-            && (*lut).word_length - (*lut).lut_word_length <= 4
+        if lut.lut_word_length == lut.word_length {
+            lut.extend_callback = Some(s_blast_na_extend_direct);
+        } else if lut.lut_word_length % COMPRESSION_RATIO == 0
+            && lut.scan_step % COMPRESSION_RATIO == 0
+            && lut.word_length - lut.lut_word_length <= 4
         {
-            (*lut).extend_callback = Some(s_blast_small_na_extend_aligned_one_byte);
+            lut.extend_callback = Some(s_blast_small_na_extend_aligned_one_byte);
         } else {
-            (*lut).extend_callback = Some(s_blast_small_na_extend);
+            lut.extend_callback = Some(s_blast_small_na_extend);
         }
     } else if lookup_wrap.lut_type() == eNaHashLookupTable {
         lookup_wrap.lookup_callback = None;
@@ -2084,24 +2084,24 @@ pub extern "C-unwind" fn blast_choose_na_extend(lookup_wrap: &mut LookupTableWra
         lookup_wrap.lookup_callback = Some(s_na_lookup);
         let lut = lookup_wrap.table_mut::<BlastNaLookupTable>();
 
-        if (*lut).lut_word_length == (*lut).word_length {
-            (*lut).extend_callback = Some(s_blast_na_extend_direct);
-        } else if (*lut).lut_word_length % COMPRESSION_RATIO == 0 && (*lut).scan_step % COMPRESSION_RATIO == 0
+        if lut.lut_word_length == lut.word_length {
+            lut.extend_callback = Some(s_blast_na_extend_direct);
+        } else if lut.lut_word_length % COMPRESSION_RATIO == 0 && lut.scan_step % COMPRESSION_RATIO == 0
         {
-            (*lut).extend_callback = Some(s_blast_na_extend_aligned);
+            lut.extend_callback = Some(s_blast_na_extend_aligned);
         } else {
-            (*lut).extend_callback = Some(s_blast_na_extend);
+            lut.extend_callback = Some(s_blast_na_extend);
         }
     }
 }
 
 pub fn mapper_word_hits_new(query: &BLAST_SequenceBlk, query_info: &BlastQueryInfo) -> Box<MapperWordHits> {
-    let num_arrays: i32;
-    let array_size: i32;
+    
+    
     let num_contexts: usize = (query_info.last_context() + 1) as usize;
 
-    num_arrays = MAX(query_info.num_queries / 100, 1);
-    array_size = 1000;
+    let num_arrays: i32 = MAX(query_info.num_queries / 100, 1);
+    let array_size: i32 = 1000;
 
     let pair_array = CArray::new(BlastOffsetPair::default(), array_size as usize);
     let mut last_pos = CArray::with_defaults(num_contexts);
@@ -2154,30 +2154,30 @@ pub fn jumper_na_word_finder(
 
     if lookup_wrap.lut_type() == eSmallNaLookupTable {
         let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
-        word_length = (*lookup).word_length;
-        lut_word_length = (*lookup).lut_word_length;
-        scansub = (*lookup).scansub_callback;
+        word_length = lookup.word_length;
+        lut_word_length = lookup.lut_word_length;
+        scansub = lookup.scansub_callback;
     } else if lookup_wrap.lut_type() == eMBLookupTable {
         let lookup = lookup_wrap.table::<BlastMBLookupTable>();
-        if (*lookup).discontiguous != 0 {
-            word_length = (*lookup).template_length;
-            lut_word_length = (*lookup).template_length;
+        if lookup.discontiguous != 0 {
+            word_length = lookup.template_length;
+            lut_word_length = lookup.template_length;
         } else {
-            word_length = (*lookup).word_length;
-            lut_word_length = (*lookup).lut_word_length;
+            word_length = lookup.word_length;
+            lut_word_length = lookup.lut_word_length;
         }
-        scansub = (*lookup).scansub_callback;
+        scansub = lookup.scansub_callback;
     } else if lookup_wrap.lut_type() == eNaHashLookupTable {
         let lookup = lookup_wrap.table::<BlastNaHashLookupTable>();
 
-        word_length = (*lookup).word_length;
-        lut_word_length = (*lookup).lut_word_length;
-        scansub = (*lookup).scansub_callback;
+        word_length = lookup.word_length;
+        lut_word_length = lookup.lut_word_length;
+        scansub = lookup.scansub_callback;
     } else {
         let lookup = lookup_wrap.table::<BlastNaLookupTable>();
-        word_length = (*lookup).word_length;
-        lut_word_length = (*lookup).lut_word_length;
-        scansub = (*lookup).scansub_callback;
+        word_length = lookup.word_length;
+        lut_word_length = lookup.lut_word_length;
+        scansub = lookup.scansub_callback;
     }
 
     scan_range[0] = 0; /* subject seq mask index */
@@ -2361,7 +2361,7 @@ pub fn short_read_indexed_word_finder(
     mut gapped_stats: Option<&mut BlastGappedStats>,
 ) -> i16 {
     /* *new_hsp,*/
-    let word_size: u32;
+    
     let mut q_off: u32;
     let mut s_off: u32;
     let mut diag: u32;
@@ -2398,7 +2398,7 @@ pub fn short_read_indexed_word_finder(
     }
 
     debug_assert!(get_results.is_some());
-    word_size = (get_results.expect("there is an index"))(oid, chunk, init_hitlist) as u32;
+    let word_size: u32 = (get_results.expect("there is an index"))(oid, chunk, init_hitlist) as u32;
 
     let hsp_list = hsp_list.get_or_insert_with(|| blast_hsp_list_new(blast_hsp_num_max(TRUE, &*hit_params.options)));
 
@@ -2474,7 +2474,7 @@ pub fn short_read_indexed_word_finder(
                         new_hsp.mapping_mut().edits =
                             jumper_find_edits(query_seq, &subject.sequence, &*gap_align);
 
-                        if (*hit_params.options).splice != 0 {
+                        if hit_params.options.splice != 0 {
                             jumper_find_splice_signals(
                                 Some(&mut new_hsp),
                                 query_len,

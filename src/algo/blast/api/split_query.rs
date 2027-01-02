@@ -407,7 +407,7 @@ impl CQuerySplitter {
                 }
 
                 let plus = s_is_plus_strand(&chunk_qinfo[chunk_num], ctx);
-                let frame_index = ctx % NUM_FRAMES as i32;
+                let frame_index = ctx % NUM_FRAMES;
                 let length_remainder = qdpc.get_query_length_in_chunk(chunk_num, ctx) % codon;
 
                 let correction = if !plus && chunk_num as i32 == last_query_chunk && frame_index >= 3 {

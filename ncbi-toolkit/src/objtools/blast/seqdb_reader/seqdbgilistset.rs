@@ -279,7 +279,7 @@ impl CSeqDBGiListSet {
                 SSeqDB_IndexCountPair { m_index: i, m_count: vol.oid_end() - vol.oid_start() }
             })
             .collect();
-        oids_per_volume.sort_by(|a, b| b.m_count.cmp(&a.m_count));
+        oids_per_volume.sort_by_key(|v| std::cmp::Reverse(v.m_count));
 
         for v in &oids_per_volume {
             // Note: The implied ISAM lookups here will sort by GI.

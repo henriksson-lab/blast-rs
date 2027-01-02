@@ -154,8 +154,8 @@ impl CRPSTBlastnApp {
                     initialize_remote_blast(Some(&*queries), &db_args, &opts_hndl, cmd_line_args.get_client_id(), None)?.get_result_set()?
                 } else {
                     let mut local_search = CLocalRPSBlast::new(query_batch.clone(), &db_args.get_database_name(), opts_hndl.clone(), args.get(kArgNumThreads)?.as_integer()? as usize)?;
-                    let results = local_search.run()?;
-                    results
+                    
+                    local_search.run()?
                 };
 
                 if fmt_args.archive_format_requested(args)? {

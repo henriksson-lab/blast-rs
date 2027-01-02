@@ -71,3 +71,9 @@ impl CSeqMaskerUsetHash {
         }
     }
 }
+
+impl Default for CSeqMaskerUsetHash {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -195,6 +195,12 @@ impl SSeqMapSelector {
     }
 }
 
+impl Default for SSeqMapSelector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Iterator over CSeqMap
 #[derive(Clone)]
 pub struct CSeqMap_CI {

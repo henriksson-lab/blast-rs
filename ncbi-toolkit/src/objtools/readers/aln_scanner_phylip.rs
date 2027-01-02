@@ -61,7 +61,7 @@ impl IAlnScanner for CAlnScannerPhylip {
                 continue;
             }
 
-            let new_block = data_line_count % sequence_count == 0;
+            let new_block = data_line_count.is_multiple_of(sequence_count);
             let mut seq_data = line;
             if data_line_count < sequence_count {
                 // in first block

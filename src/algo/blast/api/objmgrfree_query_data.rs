@@ -86,7 +86,7 @@ impl IRemoteQueryData for CObjMgrFree_RemoteQueryData {
 
 /// Returns a set that contains the Bioseq
 pub fn x_bioseq_set_from_bioseq(bioseq: &CBioseq) -> CBioseq_set {
-    CBioseq_set { seq_set: vec![CSeq_entry::e_Seq(bioseq.clone().into())], ..Default::default() }
+    CBioseq_set { seq_set: vec![CSeq_entry::e_Seq(bioseq.clone())], ..Default::default() }
 }
 
 /// NCBI C++ Object Manager free implementation of IQueryFactory

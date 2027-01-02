@@ -537,7 +537,7 @@ impl<'a> CDisplaySeqalign<'a> {
             m_NumAlignToShow: 1000000,
             m_SeqLocChar: SeqLocCharOption::eX,
             m_SeqLocColor: SeqLocColorOption::eBlack,
-            m_LineLen: kDfltLineLength as usize,
+            m_LineLen: kDfltLineLength,
             m_IsDbNa: true,
             m_DbName: string::new(),
             m_Rid: b"0".to_vec(),
@@ -1385,13 +1385,7 @@ impl<'a> CDisplaySeqalign<'a> {
         let mut gap = 0;
         let is_global = self.is_global();
         for row in 0..av.get_num_rows() {
-            let antirow = if !is_global {
-                0
-            } else if row == 1 {
-                0
-            } else {
-                1
-            };
+            let antirow = if !is_global || row == 1 { 0 } else { 1 };
             let chunk_vec = av.get_aln_chunks(row, &av.get_seq_aln_range(antirow)?, 0)?;
             for chunk in chunk_vec.iter() {
                 if chunk.is_gap() {

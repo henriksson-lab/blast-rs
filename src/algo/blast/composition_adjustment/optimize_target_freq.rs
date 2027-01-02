@@ -189,22 +189,22 @@ pub fn calculate_residuals(
     relative_entropy: f64,
 ) {
     /* Euclidean norms of the primal and dual residuals */
-    let norm_resids_z: f64;
-    let norm_resids_x: f64;
+    
+    
     let m_a = (2 * alphsize - 1) as usize; /* number of linear constraints */
 
     dual_residuals(resids_x, alphsize, grads, z, constrain_rel_entropy);
-    norm_resids_x = nlm_euclidean_norm(resids_x);
+    let norm_resids_x: f64 = nlm_euclidean_norm(resids_x);
 
     residuals_linear_constraints(resids_z, alphsize, x, row_sums, col_sums);
 
-    if constrain_rel_entropy {
+    let norm_resids_z: f64 = if constrain_rel_entropy {
         resids_z[m_a] = relative_entropy - values[1];
 
-        norm_resids_z = nlm_euclidean_norm(&resids_z[..m_a + 1]);
+        nlm_euclidean_norm(&resids_z[..m_a + 1])
     } else {
-        norm_resids_z = nlm_euclidean_norm(&resids_z[..m_a]);
-    }
+        nlm_euclidean_norm(&resids_z[..m_a])
+    };
     *rnorm = (norm_resids_x * norm_resids_x + norm_resids_z * norm_resids_z).sqrt();
 }
 
@@ -287,14 +287,14 @@ pub fn factor_re_newton_system(
     constrain_rel_entropy: bool,
     workspace: &mut [f64],
 ) {
-    let m: i32; /* the length of z */
+     /* the length of z */
 
     newton_system.constrain_rel_entropy = constrain_rel_entropy;
     /* The names of the local variables match the names of the fields. */
     let ReNewtonSystem { alphsize, w, dinv, grad_re, .. } = newton_system;
     let alphsize = *alphsize;
 
-    m = if constrain_rel_entropy { 2 * alphsize } else { 2 * alphsize - 1 };
+    let m: i32 = if constrain_rel_entropy { 2 * alphsize } else { 2 * alphsize - 1 };
 
     /* The original system has the form
      *
@@ -353,15 +353,15 @@ pub fn factor_re_newton_system(
 /// @param workspace       an allocated workspace array at least
 ///                        as large as the number of target frequencies
 pub fn solve_re_newton_system(x: &mut [f64], z: &mut [f64], newton_system: &ReNewtonSystem, workspace: &mut [f64]) {
-    let m_a: i32; /* the number of linear constraints */
-    let m: i32; /* the size of z */
+     /* the number of linear constraints */
+     /* the size of z */
 
     /* Local variables that represent fields of newton_system */
     let ReNewtonSystem { alphsize, constrain_rel_entropy, w, dinv, grad_re } = newton_system;
     let (alphsize, constrain_rel_entropy) = (*alphsize, *constrain_rel_entropy);
 
-    m_a = 2 * alphsize - 1;
-    m = if constrain_rel_entropy { m_a + 1 } else { m_a };
+    let m_a: i32 = 2 * alphsize - 1;
+    let m: i32 = if constrain_rel_entropy { m_a + 1 } else { m_a };
 
     /* Apply the same block reduction to the right-hand side as was
      * applied to the matrix:

@@ -39,7 +39,7 @@ impl CMaskInfoRegistry {
     }
 
     fn x_find_next_valid_id_within_range(&self, start: i32, stop: i32) -> Result<i32, CException> {
-        for id in start..stop.min(eBlast_filter_program_max as i32) {
+        for id in start..stop.min(eBlast_filter_program_max) {
             if !self.m_UsedIds.contains(&id) {
                 return Ok(id);
             }
@@ -53,26 +53,25 @@ impl CMaskInfoRegistry {
             NCBI_THROW!(CWriteDBException, eArgErr, "Duplicate masking algorithm found.");
         }
         self.m_RegisteredAlgos.push(id.clone());
-        let algo_id = self.x_assign_id(eBlast_filter_program_other as i32, eBlast_filter_program_max as i32)?;
+        let algo_id = self.x_assign_id(eBlast_filter_program_other, eBlast_filter_program_max)?;
         self.m_UsedIds.insert(algo_id);
         Ok(algo_id)
     }
 
     /// Attempt to register the information about a masking algorithm.
     pub fn add(&mut self, program: EBlast_filter_program, options: &string, progname: &string) -> Result<i32, CException> {
-        let program = program as i32;
         let algo_descr = STR!(program.to_string(), progname, options);
         if self.m_RegisteredAlgos.contains(&algo_descr) {
             NCBI_THROW!(CWriteDBException, eArgErr, "Duplicate masking algorithm found.");
         }
         self.m_RegisteredAlgos.push(algo_descr);
 
-        const DUST: i32 = eBlast_filter_program_dust as i32;
-        const SEG: i32 = eBlast_filter_program_seg as i32;
-        const WINDOWMASKER: i32 = eBlast_filter_program_windowmasker as i32;
-        const REPEAT: i32 = eBlast_filter_program_repeat as i32;
-        const OTHER: i32 = eBlast_filter_program_other as i32;
-        const MAX: i32 = eBlast_filter_program_max as i32;
+        const DUST: i32 = eBlast_filter_program_dust;
+        const SEG: i32 = eBlast_filter_program_seg;
+        const WINDOWMASKER: i32 = eBlast_filter_program_windowmasker;
+        const REPEAT: i32 = eBlast_filter_program_repeat;
+        const OTHER: i32 = eBlast_filter_program_other;
+        const MAX: i32 = eBlast_filter_program_max;
         let algo_id = match program {
             DUST => self.x_assign_id_start(program, SEG, options.is_empty())?,
             SEG => self.x_assign_id_start(program, WINDOWMASKER, options.is_empty())?,

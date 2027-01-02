@@ -806,6 +806,7 @@ impl CIgBlast {
         // *** search DJ germline
         let mut num_genes = if ig_options.m_IsProtein { 1 } else { 3 };
         if num_genes > 1 {
+            #[allow(clippy::needless_range_loop)] // `num_genes` changes
             for gene in 1..num_genes {
                 qf = self.x_setup_djsearch(&annots, &opts_hndl, gene)?;
                 let mut blast = self.x_new_local_blast(&qf, &opts_hndl, gene)?;
@@ -1001,7 +1002,7 @@ impl CIgBlast {
                 let ms = annot.m_MinusStrand;
                 let begin = if ms { annot.m_GeneInfo[0] - max_allowed_V_end_to_J_end } else { annot.m_GeneInfo[1] - 1 - v_overlap };
                 let end = if ms { annot.m_GeneInfo[0] + v_overlap } else { annot.m_GeneInfo[1] + max_allowed_V_end_to_J_end };
-                if begin > 0 && begin <= len - 1 {
+                if begin > 0 && begin < len {
                     self.m_Query.add_mask(iq, s_mask(q_id, 0, begin)?);
                 }
                 if end < len - 1 && end >= 0 {

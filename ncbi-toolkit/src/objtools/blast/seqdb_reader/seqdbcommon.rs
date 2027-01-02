@@ -883,6 +883,12 @@ impl CSeqDBGiList {
     }
 }
 
+impl Default for CSeqDBGiList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The tag of a general id of the database "ti".
 fn s_ti_tag(id: &CSeq_id) -> Option<&CObject_id> {
     match id {
@@ -1336,11 +1342,10 @@ fn s_seq_db_is_binary_numeric_list(file: &[u8], has_long_ids: &mut bool, mut has
         if marker == 0xFE || marker == 0xFC {
             *has_long_ids = true;
         }
-        if let Some(t) = has_tis {
-            if marker == 0xFD || marker == 0xFC {
+        if let Some(t) = has_tis
+            && (marker == 0xFD || marker == 0xFC) {
                 *t = true;
             }
-        }
         Ok(true)
     } else {
         NCBI_THROW!(CSeqDBException, eFileErr, "Specified file is not a valid GI/TI list.");
@@ -2053,23 +2058,20 @@ impl CSeqDBIdSet {
 
         while a_i < a.len() && b_i < b.len() {
             let (ax, bx) = (a[a_i], b[b_i]);
-            let target;
-            let included;
+            
+            
 
-            if ax < bx {
+            let (target, included) = if ax < bx {
                 a_i += 1;
-                target = ax;
-                included = incl_a;
+                (ax, incl_a)
             } else if ax > bx {
                 b_i += 1;
-                target = bx;
-                included = incl_b;
+                (bx, incl_b)
             } else {
                 a_i += 1;
                 b_i += 1;
-                target = ax;
-                included = incl_ab;
-            }
+                (ax, incl_ab)
+            };
 
             if included {
                 result.push(target);
@@ -2242,7 +2244,7 @@ pub fn seq_db_simplify_seqid(bestid: &CSeq_id, acc: Option<&string>, num_id: &mu
         CSeq_id::e_Local(objid) => {
             *simpler = true;
             result = eStringId;
-            if let CObject_id::e_Str(s) = &*objid {
+            if let CObject_id::e_Str(s) = objid {
                 // sparse version will leave "lcl|" off.
                 *str_id = s.to_ascii_lowercase();
             } else {

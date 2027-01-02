@@ -85,11 +85,10 @@ impl CBlastQuerySourceOM {
         }
 
         let detect = |seqloc: &CSeq_loc, scope: &CScope, get: &dyn Fn() -> u32, set: &dyn Fn(u32)| -> Result<(), CException> {
-            if let Some(opts) = &self.m_Options {
-                if opts.get_query_genetic_code() != BLAST_GENETIC_CODE as i32 {
+            if let Some(opts) = &self.m_Options
+                && opts.get_query_genetic_code() != BLAST_GENETIC_CODE {
                     set(opts.get_query_genetic_code() as u32);
                 }
-            }
             if get() != BLAST_GENETIC_CODE as u32 {
                 return Ok(()); // presumably this has already been set, so skip fetching it again
             }
@@ -264,7 +263,7 @@ pub fn setup_queries(queries: Arc<TSeqLocVector>, qinfo: CCoreMut<BlastQueryInfo
 }
 
 /// Sets up internal subject data structure for the BLAST search.
-pub fn setup_subjects(subjects: Arc<TSeqLocVector>, prog: EBlastProgramType, seqblk_vec: &mut Vec<Box<BLAST_SequenceBlk>>, max_subjlen: &mut u32) -> Result<(), CException> {
+pub fn setup_subjects(subjects: Arc<TSeqLocVector>, prog: EBlastProgramType, seqblk_vec: &mut Vec<BLAST_SequenceBlk>, max_subjlen: &mut u32) -> Result<(), CException> {
     let subj_src = CBlastQuerySourceOM::from_seq_locs(subjects, prog)?;
     setup_subjects_omf(&subj_src, prog, seqblk_vec, max_subjlen)
 }

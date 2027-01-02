@@ -321,7 +321,7 @@ pub enum TFeatId {
 
 fn s_feat_id(id: &CObject_id) -> TFeatId {
     match id {
-        CObject_id::e_Id(id) => TFeatId::Int(*id as i32),
+        CObject_id::e_Id(id) => TFeatId::Int(*id),
         CObject_id::e_Str(str) => TFeatId::Str(str.clone()),
         CObject_id::e_not_set => TFeatId::Str(vec![]),
     }
@@ -552,7 +552,7 @@ impl CTSE_Info {
             NCBI_THROW!(CObjMgrException, eAddDataError, "the entry already has contents");
         }
         match self.m_Split.get() {
-            Some(split) => split.x_set_contents(&self.m_Root.get().unwrap()),
+            Some(split) => split.x_set_contents(self.m_Root.get().unwrap()),
             None => Ok(()),
         }
     }
@@ -817,11 +817,10 @@ impl CTSE_Info {
             // this may need the sequence map of the master
             let master = if self.has_annot() { self.get_master_seq_segments() } else { None };
             let mut index = self.m_AnnotIndex.write().unwrap_or_else(|e| e.into_inner());
-            if index.m_Error.is_none() && self.x_dirty_annot_index(&index) {
-                if let Err(e) = self.x_update_annot_index(&mut index, &master) {
+            if index.m_Error.is_none() && self.x_dirty_annot_index(&index)
+                && let Err(e) = self.x_update_annot_index(&mut index, &master) {
                     index.m_Error = Some(e);
                 }
-            }
         }
     }
 
@@ -1263,7 +1262,7 @@ fn s_get_locs_types(annot: &CSeq_annot) -> Vec<Range<usize>> {
                     let idx = CAnnotType_Index::get_subtype_index(subtype as CSeqFeatData_ESubtype);
                     idx..idx + 1
                 } else {
-                    CAnnotType_Index::get_feat_type_range(s_get_feat_type(ftype as i32))
+                    CAnnotType_Index::get_feat_type_range(s_get_feat_type(ftype))
                 });
             };
             match &field.data {

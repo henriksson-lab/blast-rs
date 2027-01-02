@@ -62,9 +62,9 @@ pub fn s_seq_range_array_less_than_or_equal(ranges: Option<&[SSeqRange]>, target
     /* if the target isn't in the range at index b and there is still more
      * data, return the next element */
     if target > ranges[b].right && b < ranges.len() - 1 {
-        return b as i32 + 1;
+        b as i32 + 1
     } else {
-        return b as i32;
+        b as i32
     }
 }
 
@@ -338,14 +338,13 @@ pub fn s_codon_to_aa(codon: &[u8; CODON_LENGTH as usize], codes: &[u8; GENCODE_S
     The OR cannot result in anything larger than 15 unless it is a
     FENCE_SENTRY byte or an error, but I poll the individual bytes
     just in case. */
-    if codon[0] | codon[1] | codon[2] > 15 {
-        if codon[0] as i32 == FENCE_SENTRY
+    if codon[0] | codon[1] | codon[2] > 15
+        && (codon[0] as i32 == FENCE_SENTRY
             || codon[1] as i32 == FENCE_SENTRY
-            || codon[2] as i32 == FENCE_SENTRY
+            || codon[2] as i32 == FENCE_SENTRY)
         {
             return FENCE_SENTRY as u8;
         }
-    }
 
     i = 0;
     while i < 4 {
@@ -411,9 +410,9 @@ pub fn blast_get_translation(
 ) -> i32 {
     let mut index_prot: usize;
     let mut residue: u8;
-    let nucl_seq: &[u8];
+    
 
-    nucl_seq = if frame >= 0 { query_seq } else { &query_seq_rev[1..] };
+    let nucl_seq: &[u8] = if frame >= 0 { query_seq } else { &query_seq_rev[1..] };
 
     /* The first character in the protein is the NULLB sentinel. */
     prot_seq[0] = NULLB as u8;
@@ -475,7 +474,7 @@ pub fn blast_translate_compressed_sequence(
 ) -> i32 {
     let mut state: i32;
     let total_remainder: i16;
-    let prot_length: i32;
+    
     let mut byte_value: i32;
     let mut codon: i32 = -1;
     let last_remainder: u8;
@@ -490,7 +489,7 @@ pub fn blast_translate_compressed_sequence(
     let mut byte_value4: i32;
     let mut byte_value5: i32;
 
-    prot_length = 0;
+    let prot_length: i32 = 0;
     let Some(nt_sequence) = nt_sequence else { return prot_length };
     if length - ABS(frame as i32) + 1 < CODON_LENGTH {
         return prot_length;
@@ -839,7 +838,7 @@ pub extern "C-unwind" fn blast_context_to_frame(
     let mut frame: i8 = INT1_MAX as i8; /* INT1_MAX is used to indicate error */
 
     if prog_number == eBlastTypeBlastn || prog_number == eBlastTypeMapping {
-        if context_number % NUM_STRANDS as u32 == 0 {
+        if context_number.is_multiple_of(NUM_STRANDS as u32) {
             frame = 1;
         } else {
             frame = -1;
@@ -851,7 +850,7 @@ pub extern "C-unwind" fn blast_context_to_frame(
         || prog_number == eBlastTypeTblastx
         || prog_number == eBlastTypeRpsTblastn
     {
-        context_number = context_number % NUM_FRAMES as u32;
+        context_number %= NUM_FRAMES as u32;
         match context_number {
             0 => {
                 frame = 1;
@@ -1263,18 +1262,18 @@ pub fn blast_get_partial_translation(
 /// protein query/subjects.
 pub extern "C-unwind" fn blast_frame_to_context(frame: i16, program: EBlastProgramType) -> i32 {
     if blast_query_is_translated(program) != 0 || blast_subject_is_translated(program) != 0 {
-        debug_assert!(frame >= -3 && frame <= 3 && frame != 0);
+        debug_assert!((-3..=3).contains(&frame) && frame != 0);
         if frame > 0 {
-            return frame as i32 - 1;
+            frame as i32 - 1
         } else {
-            return 2 - frame as i32;
+            2 - frame as i32
         }
     } else if blast_query_is_nucleotide(program) != 0 || blast_subject_is_nucleotide(program) != 0 {
         debug_assert!(frame == 1 || frame == -1);
-        return if frame == 1 { 0 } else { 1 };
+        if frame == 1 { 0 } else { 1 }
     } else {
         debug_assert!(frame == 0);
-        return 0;
+        0
     }
 }
 
@@ -1397,13 +1396,13 @@ pub extern "C-unwind" fn blast_str_to_upper(string: Option<TextRef>) -> Option<C
 /// @return 0 on unsupported program, non-zero otherwise
 pub extern "C-unwind" fn blast_get_number_of_contexts(p: EBlastProgramType) -> u32 {
     if blast_query_is_translated(p) != 0 {
-        return NUM_FRAMES as u32;
+        NUM_FRAMES as u32
     } else if blast_query_is_nucleotide(p) != 0 {
-        return NUM_STRANDS as u32;
+        NUM_STRANDS as u32
     } else if blast_program_is_valid(p) != 0 {
-        return 1;
+        1
     } else {
-        return 0;
+        0
     }
 }
 

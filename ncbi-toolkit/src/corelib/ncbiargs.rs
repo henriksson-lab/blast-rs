@@ -549,11 +549,10 @@ impl CArgDesc {
         }
 
         // Check against additional (user-defined) constraints, if any imposed
-        if let Some(constraint) = &self.m_Constraint {
-            if !constraint.verify(value).unwrap_or(false) {
+        if let Some(constraint) = &self.m_Constraint
+            && !constraint.verify(value).unwrap_or(false) {
                 NCBI_THROW!(CArgException, eConstraint, s_arg_expt_msg(name, &STR!("Illegal value, expected ", constraint.get_usage()), value));
             }
-        }
         Ok(arg_value)
     }
 

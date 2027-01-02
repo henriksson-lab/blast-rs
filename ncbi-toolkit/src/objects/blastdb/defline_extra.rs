@@ -13,7 +13,7 @@ pub struct SBlastDbMaskData {
 
 impl Default for SBlastDbMaskData {
     fn default() -> Self {
-        SBlastDbMaskData { algorithm_id: eBlast_filter_program_not_set as i32, offsets: Vec::new() }
+        SBlastDbMaskData { algorithm_id: eBlast_filter_program_not_set, offsets: Vec::new() }
     }
 }
 

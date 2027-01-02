@@ -42,3 +42,9 @@ impl CSeqMaskerUsetSimple {
         self.units.binary_search(&unit).map_or(0, |i| self.counts[i])
     }
 }
+
+impl Default for CSeqMaskerUsetSimple {
+    fn default() -> Self {
+        Self::new()
+    }
+}

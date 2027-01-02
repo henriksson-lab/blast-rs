@@ -1229,9 +1229,9 @@ impl SAccGuide {
         let submap = self.rules.get_mut(&fmt).unwrap();
         let (from_pfx, left) = Self::x_split_special(from, fmt);
         let (to_pfx, right) = Self::x_split_special(to, fmt);
-        let value_ptr;
-        if from_pfx != to_pfx {
-            value_ptr = &mut submap.big_specials.entry(to.to_vec()).or_insert_with(|| (from.to_vec(), SInfo::default())).1;
+        
+        let value_ptr = if from_pfx != to_pfx {
+            &mut submap.big_specials.entry(to.to_vec()).or_insert_with(|| (from.to_vec(), SInfo::default())).1
         } else {
             let group = submap.small_specials.entry(from_pfx.to_vec()).or_default();
             let same = |s: &(bvector, SInfo)| (s.1.info & !CSeq_id::fAcc_fallback) == (value & !CSeq_id::fAcc_fallback);
@@ -1257,8 +1257,8 @@ impl SAccGuide {
             }
             hints.prev_small_special = Some((from_pfx.to_vec(), it));
             group[it].0.set_range(left, right);
-            value_ptr = &mut group[it].1;
-        }
+            &mut group[it].1
+        };
         // Account for possible refinement.
         value_ptr.info = value;
         if value & CSeq_id::fAcc_fallback != 0 {
@@ -1506,7 +1506,8 @@ impl CSeq_id {
                     return Self::eAcc_pdb;
                 }
             }
-            let opq = matches!(main_acc[0], b'O' | b'P' | b'Q');
+            let opq = matches!(main_acc[0], b'O'..=b'Q');
+            #[allow(clippy::if_same_then_else)] // two forms of accessions
             if digit_pos == 1 && main_size == 6 && (opq || isalpha(2)) && isdigit(1) && isalnum(2) && isalnum(3) && isalnum(4) && isdigit(5) {
                 return Self::eAcc_swissprot;
             } else if digit_pos == 1
@@ -1994,6 +1995,7 @@ impl CSeq_id {
             _ => (1, 2), // text seqid: accession and optional name
         };
 
+        #[allow(clippy::needless_range_loop)] // not every field is used
         for i in 0..max_fields {
             let Some(&front) = fasta_pieces.front() else {
                 if i >= min_fields {

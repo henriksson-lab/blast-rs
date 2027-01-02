@@ -15,7 +15,7 @@ struct CMultiSeqInfo {
     /// Are these sequences protein or nucleotide?
     m_ibIsProt: bool,
     /// Vector of sequence blocks
-    m_ivSeqBlkVec: Vec<Box<BLAST_SequenceBlk>>,
+    m_ivSeqBlkVec: Vec<BLAST_SequenceBlk>,
     /// Length of the longest sequence in this set
     m_iMaxLength: AtomicU32,
     /// Average length of sequences in this set
@@ -26,7 +26,7 @@ struct CMultiSeqInfo {
 
 /// Sets up subjects, for translated ones with both strands; their own strand goes to `subject_strand`.
 /// The original has this code here and in seqsrc_query_factory.cpp.
-pub(super) fn s_setup_subjects(seq_vector: &Arc<TSeqLocVector>, program: EBlastProgramType, seqblk_vec: &mut Vec<Box<BLAST_SequenceBlk>>, max_length: &mut u32) -> Result<(), CException> {
+pub(super) fn s_setup_subjects(seq_vector: &Arc<TSeqLocVector>, program: EBlastProgramType, seqblk_vec: &mut Vec<BLAST_SequenceBlk>, max_length: &mut u32) -> Result<(), CException> {
     // Fix subject location for tblast[nx].
     if blast_subject_is_translated(program) == 0 {
         return setup_subjects(seq_vector.clone(), program, seqblk_vec, max_length);

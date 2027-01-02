@@ -26,25 +26,18 @@ pub fn format_double(format: &[u8], value: f64) -> Vec<u8> {
                 }
                 i += 1;
             }
-            let mut number = || {
-                let start = i;
-                while format[i].is_ascii_digit() {
-                    i += 1;
+            let number = |i: &mut usize| {
+                let start = *i;
+                while format[*i].is_ascii_digit() {
+                    *i += 1;
                 }
-                format[start..i].iter().fold(0, |n, d| n * 10 + (d - b'0') as usize)
+                format[start..*i].iter().fold(0, |n, d| n * 10 + (d - b'0') as usize)
             };
-            let width = number();
+            let width = number(&mut i);
             let mut precision = 6;
             if format[i] == b'.' {
                 i += 1;
-                let mut number = || {
-                    let start = i;
-                    while format[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    format[start..i].iter().fold(0, |n, d| n * 10 + (d - b'0') as usize)
-                };
-                precision = number();
+                precision = number(&mut i);
             }
             if format[i] == b'l' {
                 i += 1;

@@ -115,7 +115,7 @@ impl<'a> CPreOrderedOffsetIterator<'a> {
         } else if self.boundary_ {
             self.boundary_ = false;
             true
-        } else if self.offset_ as u64 % self.more_ == 0 {
+        } else if (self.offset_ as u64).is_multiple_of(self.more_) {
             true
         } else {
             self.more_ = if self.more_ <= self.mod_ { 0 } else { self.more_ - 1 };

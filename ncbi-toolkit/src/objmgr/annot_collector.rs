@@ -886,11 +886,11 @@ impl<'a> CAnnot_Collector<'a> {
         let range = hr.get_overlapping_range(eStrandAny);
         for (first, snp_annot) in objs.get_snp_set() {
             let snps = snp_annot.get_snps();
-            for index in snp_annot.first_in(&range)..snps.len() {
-                if snps[index].no_more(&range) {
+            for (index, snp) in snps.iter().enumerate().skip(snp_annot.first_in(&range)) {
+                if snp.no_more(&range) {
                     break;
                 }
-                if snps[index].not_this(&range) {
+                if snp.not_this(&range) {
                     continue;
                 }
                 let info = annot_index.get_info(first + index);

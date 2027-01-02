@@ -190,8 +190,8 @@ impl CBlastTracebackSearch {
         let opts = memento.read();
         let status = catch_thrown(|| blast_run_traceback_search_with_interrupt(
             memento.m_ProgramType,
-            &*queries,
-            &mut *query_info,
+            &queries,
+            &mut query_info,
             seq_src,
             &opts.m_ScoringOpts,
             &opts.m_ExtnOpts,

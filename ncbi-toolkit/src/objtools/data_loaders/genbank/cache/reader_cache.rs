@@ -68,6 +68,12 @@ impl CCacheReader {
     }
 }
 
+impl Default for CCacheReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CReader for CCacheReader {
     fn base(&self) -> &CReaderBase {
         &self.m_Base

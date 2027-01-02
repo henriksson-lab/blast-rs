@@ -458,9 +458,9 @@ fn s_adjust(uuu: &mut SHttpConnector, retry: Option<&SRetry>, mut status: EIO_St
         uuu.minor_fault += 1;
     }
 
-    let msg;
-    if uuu.major_fault >= uuu.net_info.max_try {
-        msg = ("Too many failed attempts (", "), giving up");
+    
+    let msg = if uuu.major_fault >= uuu.net_info.max_try {
+        ("Too many failed attempts (", "), giving up")
     } else if mode != eRetry_None {
         let retry = retry.unwrap();
         let secure = uuu.net_info.scheme == eURL_Https;
@@ -539,10 +539,10 @@ fn s_adjust(uuu: &mut SHttpConnector, retry: Option<&SRetry>, mut status: EIO_St
         }
         return status;
     } else if uuu.adjust.is_some() && s_call_adjust(uuu, uuu.major_fault as u32) == 0 {
-        msg = ("Retry attempts (", ") exhausted, giving up");
+        ("Retry attempts (", ") exhausted, giving up")
     } else {
         return eIO_Success;
-    }
+    };
 
     if extract != eEM_Drop && uuu.major_fault > 1 {
         CORE_LOG_X!(Connect_HTTP, 1, eLOG_Error, x_http(uuu), msg.0, uuu.major_fault.to_string(), msg.1);
@@ -643,13 +643,13 @@ fn s_connect(uuu: &mut SHttpConnector, timeout: Option<STimeout>, extract: EExtr
         }
         if status == eIO_Success {
             let mut req_method = uuu.net_info.req_method;
-            let len;
+            
 
             /* RFC7230 now requires Host: for CONNECT just as well */
             if uuu.vhost.is_none() {
                 uuu.vhost = Some(x_set_http_host_tag(&mut uuu.net_info));
             }
-            if x_is_write_thru(uuu) {
+            let len = if x_is_write_thru(uuu) {
                 if req_method == eReqMethod_Any {
                     req_method = if buf_size(&uuu.w_buf) != 0 { eReqMethod_Post } else { eReqMethod_Get };
                 }
@@ -657,10 +657,10 @@ fn s_connect(uuu: &mut SHttpConnector, timeout: Option<STimeout>, extract: EExtr
                     conn_net_info_override_user_header(&mut uuu.net_info, "Transfer-Encoding: chunked");
                     uuu.chunked = true;
                 }
-                len = usize::MAX;
+                usize::MAX
             } else {
-                len = buf_size(&uuu.w_buf);
-            }
+                buf_size(&uuu.w_buf)
+            };
             let (host, port);
             /* storage of path and args */
             let url;
@@ -1788,8 +1788,8 @@ fn s_create_http_connector<'a>(
 
     conn_net_info_override_user_header(&mut x, user_header);
 
-    let ref_;
-    if tunnel {
+    
+    let ref_ = if tunnel {
         if x.http_proxy_host.is_empty() || x.http_proxy_port == 0 || x.http_proxy_mask == fProxy_Http {
             return Err(eIO_InvalidArg);
         }
@@ -1798,10 +1798,10 @@ fn s_create_http_connector<'a>(
         x.path.clear();
         x.http_referer.clear();
         conn_net_info_delete_user_header(&mut x, "Referer:");
-        ref_ = 0;
+        0
     } else {
-        ref_ = -1; /*unset*/
-    }
+        -1 /*unset*/
+    };
 
     if x.max_try < 1 || flags & fHTTP_NoAutoRetry != 0 {
         x.max_try = 1;

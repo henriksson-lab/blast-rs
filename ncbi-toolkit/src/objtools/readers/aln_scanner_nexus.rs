@@ -268,6 +268,7 @@ impl CAlnScannerNexus {
             stopper(line_num, eAlnSubcode_BadDataCount, format!("The expected number of characters per sequence specified by nChar in the Nexus file is {expected}. The actual number of characters counted for the first sequence is {actual}. The expected number of characters must equal the actual number of characters."))
         };
 
+        #[allow(clippy::explicit_counter_loop)] // as in the original
         for line_info in command {
             let line_num = line_info.mNumLine;
             let tokens = NStr::split_views(&line_info.mData, b" \t", NStr::fSplit_Tokenize);

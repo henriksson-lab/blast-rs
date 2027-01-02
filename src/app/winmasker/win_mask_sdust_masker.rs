@@ -35,7 +35,7 @@ impl CSDustMasker {
         loop {
             let start_offset = current_it;
 
-            while e_it != e_end && exclude_ranges[e_it].1 - exclude_ranges[e_it].0 + 1 <= window {
+            while e_it != e_end && exclude_ranges[e_it].1 - exclude_ranges[e_it].0 < window {
                 e_it += 1;
             }
 

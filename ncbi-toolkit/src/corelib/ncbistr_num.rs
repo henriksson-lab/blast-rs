@@ -665,9 +665,9 @@ impl NStr {
         let orig_num: Vec<u8> = str[num_start..num_end].iter().filter(|&&c| c != b',' && c != b'.').map(|c| c - b'0').collect();
         let mut digs_to_conv = digs_pre_dot;
         // The digits; the first `digs_to_conv` of them are before the dot
-        let num_to_conv: Vec<u8>;
+        
 
-        match suff_idx {
+        let num_to_conv: Vec<u8> = match suff_idx {
             Some(suff_idx) if binary_suff => {
                 let coef = s_BinCoefs[suff_idx];
                 let coef_size = coef.len();
@@ -697,7 +697,7 @@ impl NStr {
                     digs_to_conv -= 1;
                     start += 1;
                 }
-                num_to_conv = mul_num.split_off(start);
+                mul_num.split_off(start)
             }
             Some(suff_idx) => {
                 let coef_size = (suff_idx + 1) * 3;
@@ -713,10 +713,10 @@ impl NStr {
                     digs_to_conv += coef_size;
                     num.resize(digs_to_conv, 0);
                 }
-                num_to_conv = num;
+                num
             }
-            None => num_to_conv = orig_num,
-        }
+            None => orig_num,
+        };
 
         const limdiv: u64 = u64::MAX / 10;
         const limoff: u64 = u64::MAX % 10;

@@ -245,7 +245,6 @@ impl CExportStrategy {
         CBlast4_request {
             ident: (!self.m_ClientId.is_empty()).then(|| self.m_ClientId.clone()),
             body: CBlast4_request_body::e_Queue_search(self.m_QueueSearchRequest.clone()),
-            ..Default::default()
         }
     }
 

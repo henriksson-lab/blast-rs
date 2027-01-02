@@ -121,11 +121,10 @@ impl CUtf8 {
         if cp <= 0x7F {
             return Ok(cp as u8);
         }
-        if encoding == eEncoding_Windows_1252 {
-            if let Some(i) = s_cp1252_table.iter().position(|&c| c == cp) {
+        if encoding == eEncoding_Windows_1252
+            && let Some(i) = s_cp1252_table.iter().position(|&c| c == cp) {
                 return Ok(0x80 + i as u8);
             }
-        }
         if cp > 0xFF || encoding == eEncoding_Ascii {
             NCBI_THROW2!(CStringException, eConvert, "Failed to convert symbol to requested encoding", 0);
         }

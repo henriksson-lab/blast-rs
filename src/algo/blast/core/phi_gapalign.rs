@@ -50,10 +50,10 @@ pub fn s_align(
     align_script: &mut GapPrelimEditBlock,
 ) -> i32 {
     let mut next_state: i32; /*stores code for next entry in state*/
-    let score: i32; /*score to return*/
+     /*score to return*/
     /*number of diagonals between highDiag and lowDiag
     inclusive*/
-    let band: i32;
+    
     let mut diag_index: i32; /*loop index over diagonals*/
     let mut leftd: i32;
     let mut rightd: i32; /* diagonal indices for CC, DD, CP and DP */
@@ -77,7 +77,7 @@ pub fn s_align(
     let gap_cost: i32 = gap_open + gap_extend;
 
     /* Boundary cases: end1 <= 0 , end2 <= 0, or highDiag-lowDiag <= 0 */
-    band = high_diag - low_diag + 1;
+    let band: i32 = high_diag - low_diag + 1;
 
     /* Allocate array of scores. */
     let mut score_array = vec![BlastGapDP::default(); (band + 2) as usize]; /*array for dynamic program information*/
@@ -95,7 +95,7 @@ pub fn s_align(
     initial_score = -gap_open;
     diag_index = leftd + 1;
     while diag_index <= rightd {
-        initial_score = initial_score - gap_extend;
+        initial_score -= gap_extend;
         score_array[diag_index as usize].best = initial_score;
         score_array[(diag_index - 1) as usize].best_gap = initial_score - gap_cost;
         state[0][diag_index as usize] = eDiagonalInsert as i8;
@@ -205,7 +205,7 @@ pub fn s_align(
     }
 
     /* decide which path to be traced back */
-    score = score_array[score_row - 1].best;
+    let score: i32 = score_array[score_row - 1].best;
 
     /*holds instruction for string-to-string edit*/
     let mut edit_instructions = Vec::with_capacity((end1 + end2) as usize);
@@ -304,7 +304,7 @@ pub fn s_banded_align(
         return -s_gap_cost(gap_open, gap_extend, start2);
     }
 
-    if high_diag - low_diag + 1 <= 1 {
+    if high_diag - low_diag < 1 {
         score = 0;
         i = 1;
         while i <= start1 {
@@ -436,7 +436,7 @@ pub fn s_phi_get_extra_long_pattern(seq: &[u8], hit_array: &mut [i32], pattern_b
             let last_offset = hit[word_index - 1];
             let rest = seq.get(last_offset as usize..).unwrap_or_default();
             let twice_hits_one_word = _phi_blast_find_hits_short(&mut one_word_hit_array, &rest[..rest.len().min(reach as usize)], word);
-            for one_word_hit in one_word_hit_array[..twice_hits_one_word as usize].chunks_exact(2) {
+            for one_word_hit in one_word_hit_array[..twice_hits_one_word as usize].as_chunks::<2>().0 {
                 let Some(new_hit) = hit_array1.get_mut(pos..pos + word_index + 1) else { break 'hits };
                 new_hit[..word_index].copy_from_slice(hit);
                 new_hit[word_index] = last_offset + one_word_hit[0] + 1;
@@ -499,16 +499,16 @@ pub fn s_phi_blast_align_patterns(
     let mut pattern_pos_db: i32;
 
     let mut place_index: i32; /*index over places in pattern*/
-    let gap_open: i32; /*gap opening penalty*/
-    let gap_extend: i32; /*gap extension penalty*/
+     /*gap opening penalty*/
+     /*gap extension penalty*/
     let matrix: &[ScoreRow] = &score_matrix.data;
-    let pattern_blk: &SPHIPatternSearchBlk = &*pattern_blk;
+    let pattern_blk: &SPHIPatternSearchBlk = pattern_blk;
     let multiword_items = pattern_blk.long_items();
     let query = &query_seq[..len_query_seq.max(0) as usize];
     let db = &db_seq[..len_db_seq.max(0) as usize];
 
-    gap_open = score_options.gap_open;
-    gap_extend = score_options.gap_extend;
+    let gap_open: i32 = score_options.gap_open;
+    let gap_extend: i32 = score_options.gap_extend;
 
     start_query_match = 0;
     end_query_match = len_query_seq - 1;
@@ -691,8 +691,8 @@ pub fn s_phi_gapped_alignment(
     let mut score_left: i32;
     let mut private_q_start: i32 = 0;
     let mut private_s_start: i32 = 0;
-    let query: &[u8];
-    let subject: &[u8];
+    
+    
 
     let Some(gap_align) = gap_align else {
         return -1;
@@ -700,8 +700,8 @@ pub fn s_phi_gapped_alignment(
 
     q_length = query_offset;
     s_length = subject_offset;
-    query = &query_blk.sequence;
-    subject = &subject_blk.sequence;
+    let query: &[u8] = &query_blk.sequence;
+    let subject: &[u8] = &subject_blk.sequence;
 
     found_start = FALSE;
     found_end = FALSE;
@@ -810,7 +810,7 @@ pub fn phi_get_gapped_score(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut pattern_index: i32;
-    let num_patterns: i32;
+    
     let mut hsp_num_max: i32 = 0;
 
     /* PHI does not support partial fetching at the moment. */
@@ -827,34 +827,33 @@ pub fn phi_get_gapped_score(
     }
 
     let hit_options = hit_params.options;
-    hsp_num_max = blast_hsp_num_max((*score_params.options).gapped_calculation, &*hit_options);
+    hsp_num_max = blast_hsp_num_max(score_params.options.gapped_calculation, hit_options);
 
     let hsp_list = hsp_list_ptr.get_or_insert_with(|| blast_hsp_list_new(hsp_num_max));
 
-    num_patterns = (&query_info.pattern_info).as_ref().unwrap().num_patterns;
+    let num_patterns: i32 = query_info.pattern_info.as_ref().unwrap().num_patterns;
 
     pattern_index = 0;
     while pattern_index < num_patterns {
         let query_pattern: SPHIPatternInfo =
-            (&query_info.pattern_info).as_ref().unwrap().occurrences[pattern_index as usize];
+            query_info.pattern_info.as_ref().unwrap().occurrences[pattern_index as usize];
         let q_pat_offset: u32 = query_pattern.offset as u32;
         let q_pat_length: u32 = query_pattern.length as u32;
 
         for init_hsp in &init_hitlist.init_hsp_array {
             let mut new_hsp: Option<Box<BlastHSP>> = None;
-            let s_pat_offset: i32;
-            let s_pat_length: i32;
+            
+            
 
-            s_pat_offset = init_hsp.offsets.phi().s_start as i32;
-            s_pat_length =
-                (init_hsp.offsets.phi().s_end - init_hsp.offsets.phi().s_start + 1) as i32;
+            let s_pat_offset: i32 = init_hsp.offsets.phi().s_start as i32;
+            let s_pat_length: i32 = (init_hsp.offsets.phi().s_end - init_hsp.offsets.phi().s_start + 1) as i32;
 
             if let Some(gapped_stats) = &mut gapped_stats {
                 gapped_stats.extensions += 1;
             }
 
             status = s_phi_gapped_alignment(
-                &*query,
+                query,
                 subject,
                 Some(gap_align),
                 score_params,
@@ -930,7 +929,7 @@ pub fn phi_gapped_alignment_with_traceback(
 ) -> i16 {
     let mut found_end: Boolean;
     let mut score_right: i32;
-    let score_left: i32;
+    
     let mut private_q_length: i32 = 0;
     let mut private_s_length: i32 = 0;
     let status: i16 = 0;
@@ -940,13 +939,13 @@ pub fn phi_gapped_alignment_with_traceback(
         return -1;
     };
 
-    gap_prelim_edit_block_reset(&mut (*gap_align).fwd_prelim_tback);
-    gap_prelim_edit_block_reset(&mut (*gap_align).rev_prelim_tback);
+    gap_prelim_edit_block_reset(&mut gap_align.fwd_prelim_tback);
+    gap_prelim_edit_block_reset(&mut gap_align.rev_prelim_tback);
 
     found_end = FALSE;
 
-    let mut prelim_tback = core::mem::take(&mut (*gap_align).rev_prelim_tback);
-    score_left = blast_semi_gapped_align(
+    let mut prelim_tback = core::mem::take(&mut gap_align.rev_prelim_tback);
+    let score_left: i32 = blast_semi_gapped_align(
         &query[..q_start as usize],
         &subject[..s_start as usize],
         q_start,
@@ -961,9 +960,9 @@ pub fn phi_gapped_alignment_with_traceback(
         TRUE,
         None,
     );
-    (*gap_align).rev_prelim_tback = prelim_tback;
-    (*gap_align).query_start = q_start - private_q_length;
-    (*gap_align).subject_start = s_start - private_s_length;
+    gap_align.rev_prelim_tback = prelim_tback;
+    gap_align.query_start = q_start - private_q_length;
+    gap_align.subject_start = s_start - private_s_length;
 
     s_phi_blast_align_patterns(
         &query[q_start as usize..],
@@ -971,7 +970,7 @@ pub fn phi_gapped_alignment_with_traceback(
         q_pat_length,
         s_pat_length,
         &mut pat_prelim_tback,
-        &*score_params.options,
+        score_params.options,
         score_matrix((*gap_align).sbp()),
         pattern_blk,
     );
@@ -979,7 +978,7 @@ pub fn phi_gapped_alignment_with_traceback(
     /* Pattern traceback and left alignment traceback are both going in forward
     direction, so the former can be simply appended to the end of the
     latter. */
-    gap_prelim_edit_block_append(&mut (*gap_align).rev_prelim_tback, &pat_prelim_tback);
+    gap_prelim_edit_block_append(&mut gap_align.rev_prelim_tback, &pat_prelim_tback);
 
     score_right = 0;
 
@@ -988,7 +987,7 @@ pub fn phi_gapped_alignment_with_traceback(
 
     if q_start < query_length && s_start < subject_length {
         found_end = TRUE;
-        let mut prelim_tback = core::mem::take(&mut (*gap_align).fwd_prelim_tback);
+        let mut prelim_tback = core::mem::take(&mut gap_align.fwd_prelim_tback);
         score_right = blast_semi_gapped_align(
             &query[q_start as usize + 1..query_length as usize],
             &subject[s_start as usize + 1..subject_length as usize],
@@ -1004,19 +1003,19 @@ pub fn phi_gapped_alignment_with_traceback(
             FALSE,
             None,
         );
-        (*gap_align).fwd_prelim_tback = prelim_tback;
+        gap_align.fwd_prelim_tback = prelim_tback;
 
-        (*gap_align).query_stop = q_start + private_q_length + 1;
-        (*gap_align).subject_stop = s_start + private_s_length + 1;
+        gap_align.query_stop = q_start + private_q_length + 1;
+        gap_align.subject_stop = s_start + private_s_length + 1;
     }
 
     if found_end == FALSE {
-        (*gap_align).query_stop = q_start;
-        (*gap_align).subject_stop = s_start;
+        gap_align.query_stop = q_start;
+        gap_align.subject_stop = s_start;
     }
 
-    (*gap_align).edit_script = blast_prelim_edit_block_to_gap_edit_script(&(*gap_align).rev_prelim_tback, &(*gap_align).fwd_prelim_tback);
+    gap_align.edit_script = blast_prelim_edit_block_to_gap_edit_script(&gap_align.rev_prelim_tback, &gap_align.fwd_prelim_tback);
 
-    (*gap_align).score = score_right + score_left;
+    gap_align.score = score_right + score_left;
     status
 }

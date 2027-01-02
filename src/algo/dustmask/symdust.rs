@@ -209,6 +209,7 @@ impl triplets {
         let mut max_len: size_type = 0;
         let mut pos = self.L.wrapping_sub(1); // skipping the suffix
 
+        #[allow(clippy::explicit_counter_loop)] // the start is used before the loop
         for &it in self.triplet_list_.range(count as usize..) {
             let cnt = counts[it as usize];
             add_triplet_info(&mut score, &mut counts, it);

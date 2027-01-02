@@ -508,9 +508,7 @@ impl CSubjectMap_Factory {
 
             for pos in 0..seqlen {
                 let mut letter = base_value(c_seq_.at(pos)?);
-                if letter != 0 {
-                    letter -= 1;
-                }
+                letter = letter.saturating_sub(1);
                 accum = (accum << 2) + letter;
                 if lc == 3 {
                     self.seq_store_.push(accum);
@@ -1031,18 +1029,16 @@ impl<'a> COffsetData_Factory<'a> {
         let nmer_mask: TWord = (1u32.wrapping_shl(2 * self.hkey_width_ as u32)).wrapping_sub(1);
         const letter_mask: u8 = 0x3;
         let mut nmer: TWord = 0;
-        let mut count: u64 = 0;
 
-        for curr in start..stop {
+        for (count, curr) in (start..stop).enumerate() {
             let unit = subject_map.seq_store()[seq + (curr / CR) as usize];
             let letter = (unit >> (6 - 2 * (curr % CR))) & letter_mask;
             nmer = ((nmer << 2) & nmer_mask) + letter as TWord;
 
-            if count >= self.hkey_width_ - 1 && subject_map.check_offset(seq, curr) {
+            if count as u64 >= self.hkey_width_ - 1 && subject_map.check_offset(seq, curr) {
                 let offset = subject_map.make_offset(seq, curr);
                 self.encode_and_add_offset(nmer, start, stop, curr, offset);
             }
-            count += 1;
         }
     }
 
@@ -1085,7 +1081,7 @@ impl CDbIndex_Factory {
     fn save_header(os: &mut impl Write, options: &SOptions, start: TSeqNum, start_chunk: TSeqNum, stop: TSeqNum, stop_chunk: TSeqNum) {
         let version = if options.legacy { VERSION } else { VERSION + 1 };
         let _ = os.write_all(&[version, 0, 0, 0, 0, 0, 0, 0]);
-        let _ = os.write_all(&(WIDTH_32 as u64).to_ne_bytes());
+        let _ = os.write_all(&WIDTH_32.to_ne_bytes());
         write_word(os, options.hkey_width as TWord);
         if options.legacy {
             write_word(os, OFFSET_COMBINED as TWord);

@@ -244,13 +244,13 @@ impl TIsamKey for string {
         let sample_begin = offset_begin + 4 * (num_samples + 1);
 
         // load offset array
-        for offset in isam.x_index_section(offset_begin, sample_begin)?.chunks_exact(4) {
+        for offset in isam.x_index_section(offset_begin, sample_begin)?.as_chunks::<4>().0 {
             // Get the data_offsets
             offs.push(seq_db_get_std_ord::<u32>(offset) as TIndx);
         }
 
         // load sample array
-        for offset in isam.x_index_section(sample_begin, sample_begin + 4 * num_samples)?.chunks_exact(4) {
+        for offset in isam.x_index_section(sample_begin, sample_begin + 4 * num_samples)?.as_chunks::<4>().0 {
             // Get the index_offsets
             let offset_begin = seq_db_get_std_ord::<u32>(offset) as TIndx;
             // Lookup the samples
@@ -1051,11 +1051,10 @@ impl CSeqDBIsam {
     fn x_get_index_string(&self, key_offset: TIndx, length: i32, str: &mut string, trim_to_null: bool) -> Result<(), CException> {
         let mut key = self.x_index_section(key_offset, key_offset + length as TIndx)?;
 
-        if trim_to_null {
-            if let Some(i) = key.iter().position(|c| *c == 0) {
+        if trim_to_null
+            && let Some(i) = key.iter().position(|c| *c == 0) {
                 key = &key[..i];
             }
-        }
 
         *str = key.to_vec();
         Ok(())
@@ -1351,14 +1350,7 @@ impl CSeqDBIsam {
             if pos != NPOS {
                 let ver_len = (acc.len() - pos) as i32 - 1;
 
-                is_version = ver_len <= 3 && ver_len >= 1;
-
-                for vp in pos + 1..acc.len() {
-                    if !acc[vp].is_ascii_digit() {
-                        is_version = false;
-                        break;
-                    }
-                }
+                is_version = (1..=3).contains(&ver_len) && acc[pos + 1..].iter().all(|c| c.is_ascii_digit());
             }
 
             if is_version {

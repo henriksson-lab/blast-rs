@@ -7,6 +7,7 @@ pub const kAsnDeflineObjLabel: &[u8] = b"ASN1_BlastDefLine";
 pub const kTaxDataObjLabel: &[u8] = b"TaxNamesData";
 
 /// Comparison function for sorting deflines by the rank of their best Seq-ids.
+#[allow(clippy::if_same_then_else)] // in the order of the original
 fn s_defline_compare(d1: &CBlast_def_line, d2: &CBlast_def_line, rank_func: fn(&CSeq_id) -> i32) -> bool {
     let rv: bool;
     let (Some(c1), Some(c2)) = (find_best_choice(&d1.seqid, rank_func), find_best_choice(&d2.seqid, rank_func)) else {

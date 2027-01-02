@@ -828,7 +828,7 @@ impl CScope {
             ret.push(found.map(|info| {
                 if !resolved {
                     info.m_Resolved.store(true, Relaxed);
-                    self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(s_identity(&id), info.clone());
+                    self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(s_identity(id), info.clone());
                 }
                 CBioseq_Handle::new(Some(id.clone()), self.clone(), info)
             }));

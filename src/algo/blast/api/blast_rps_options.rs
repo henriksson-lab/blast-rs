@@ -101,7 +101,7 @@ impl CBlastRPSOptionsHandle {
         self.set_gapped_mode(true)?;
         // set out-of-frame options to invalid? values
         self.m_Opts.set_out_of_frame_mode(false)?;
-        self.m_Opts.set_frame_shift_penalty(INT2_MAX as i32)
+        self.m_Opts.set_frame_shift_penalty(INT2_MAX)
     }
 
     fn set_hit_saving_options_defaults_impl(&self) -> Result<(), CException> {

@@ -100,13 +100,12 @@ impl CSeqDBVolSet {
         // The 'const' usage of this method, the most common one, tries the recent volume first.
         let rec_indx = self.m_recent_vol.load(Relaxed);
 
-        if let Some(rvol) = self.m_vol_list.get(rec_indx as usize) {
-            if rvol.oid_start() <= oid && rvol.oid_end() > oid {
+        if let Some(rvol) = self.m_vol_list.get(rec_indx as usize)
+            && rvol.oid_start() <= oid && rvol.oid_end() > oid {
                 *vol_oid = oid - rvol.oid_start();
                 *vol_idx = rec_indx;
                 return Some(rvol.vol());
             }
-        }
 
         for (index, v) in self.m_vol_list.iter().enumerate() {
             if v.oid_start() <= oid && v.oid_end() > oid {

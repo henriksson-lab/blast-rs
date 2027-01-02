@@ -25,7 +25,7 @@ impl CMaskReader for CMaskBDBReader {
             let oid = self.oid_;
             self.oid_ += 1;
             let seq = self.seqdb_.get_bioseq(oid, 0, None)?;
-            return Ok(Some(seq.map_or_else(CSeq_entry::default, |seq| CSeq_entry::e_Seq(seq.into()))));
+            return Ok(Some(seq.map_or_else(CSeq_entry::default, CSeq_entry::e_Seq)));
         }
         Ok(None)
     }

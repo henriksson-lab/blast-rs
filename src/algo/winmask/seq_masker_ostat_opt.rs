@@ -174,7 +174,11 @@ pub trait CSeqMaskerOstatOpt: CSeqMaskerOstat {
             }
 
             emem /= 2;
-            k = k.wrapping_sub(1);
+            // The original goes on with 255: BLAST-B041
+            if k == 0 {
+                NCBI_THROW!(Exception, eMemory = "insufficient memory", "Can not find parameters to satisfy memory requirements");
+            }
+            k -= 1;
         }
 
         // Here the original has a limit for processors with 32 bits.
@@ -209,7 +213,11 @@ pub trait CSeqMaskerOstatOpt: CSeqMaskerOstat {
                 }
             }
 
-            k = k.wrapping_sub(1);
+            // The original goes on with 255: BLAST-B041
+            if k == 0 {
+                NCBI_THROW!(Exception, eMemory = "insufficient memory", "Can not find parameters to satisfy memory requirements");
+            }
+            k -= 1;
         }
 
         if (k as i32) < least_k {

@@ -1028,7 +1028,7 @@ impl CNcbiApplication for CMakeBlastDBApp {
             eString,
         )?;
         arg_desc.add_default_key("blastdb_version", "version", "Version of BLAST database to be created", eInteger, eBDB_Version5.to_string())?;
-        arg_desc.set_constraint("blastdb_version", CArgAllow_Integers::new(eBDB_Version4 as i32, eBDB_Version5 as i32))?;
+        arg_desc.set_constraint("blastdb_version", CArgAllow_Integers::new(eBDB_Version4, eBDB_Version5))?;
         arg_desc.add_default_key("max_file_sz", "number_of_bytes", "Maximum file size for BLAST database files", eString, "3GB")?;
         arg_desc.add_optional_key("metadata_output_prefix", "", "Path prefix for location of database files in metadata", eString)?;
         arg_desc.add_optional_key_flags("logfile", "File_Name", "File to which the program log should be redirected", eOutputFile, CArgDescriptions::fAppend)?;

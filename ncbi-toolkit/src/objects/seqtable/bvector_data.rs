@@ -34,7 +34,7 @@ impl CBitVector {
 impl CBVector_data {
     /// `x_CreateBitVector`. The original keeps the result in the object, here the caller does.
     pub fn create_bit_vector(&self) -> Result<CBitVector, CException> {
-        let mut bv = bvector::with_size(self.size as u32);
+        let mut bv = bvector::with_size(self.size);
         deserialize(&mut bv, &self.data)?;
         let mut count = 0u32;
         let mut m_Ranges = Vec::new();

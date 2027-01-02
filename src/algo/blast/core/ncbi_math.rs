@@ -97,7 +97,7 @@ pub extern "C-unwind" fn blast_log1p(x: f64) -> f64 {
 /// @return 'order'-th derivative of ln(f(x)) or HUGE_VAL if
 ///          order is out of range or u[0] is zero
 pub fn s_log_derivative(order: i32, u: &[f64; LOGDERIV_ORDER_MAX as usize + 1]) -> f64 {
-    if order < 0 || order > LOGDERIV_ORDER_MAX {
+    if !(0..=LOGDERIV_ORDER_MAX).contains(&order) {
         return HUGE_VAL;
     }
 
@@ -229,7 +229,7 @@ pub extern "C-unwind" fn s_poly_gamma(mut x: f64, order: i32) -> f64 {
     let mut y = [0f64; POLYGAMMA_ORDER_MAX as usize + 1];
     let mut sx: f64;
 
-    if order < 0 || order > POLYGAMMA_ORDER_MAX {
+    if !(0..=POLYGAMMA_ORDER_MAX).contains(&order) {
         return HUGE_VAL;
     }
 
@@ -251,10 +251,10 @@ pub extern "C-unwind" fn s_poly_gamma(mut x: f64, order: i32) -> f64 {
             x *= NCBIMATH_PI;
             y[0] = sin(x);
             tmp = 1.;
-            for k in 1..=order as usize {
+            for y_k in &mut y[1..=order as usize] {
                 tmp *= NCBIMATH_PI;
                 x += NCBIMATH_PI / 2.;
-                y[k] = tmp * sin(x);
+                *y_k = tmp * sin(x);
             }
             value -= s_log_derivative(order, &y);
         }
@@ -355,7 +355,7 @@ pub fn blast_romberg_integrate(
     let mut npts: i32;
     let mut n: i64; /* 4^(error order in romb[i]) */
     let mut epsit_cnt: i32 = 0;
-    let epsck: i32;
+    
     let mut y: f64;
     let mut x: f64;
     let mut sum: f64;
@@ -369,7 +369,7 @@ pub fn blast_romberg_integrate(
     /* default = 1 */
     epsit = MIN(epsit, 3);
     /* if > 3, the problem needs more prior analysis */
-    epsck = itmin - epsit;
+    let epsck: i32 = itmin - epsit;
 
     npts = 1;
     h = q - p;
@@ -514,9 +514,9 @@ pub extern "C-unwind" fn blast_powi(mut x: f64, mut n: i32) -> f64 {
 ///  @return log(1 * 2 * 3 * ... * x)
 pub extern "C-unwind" fn blast_ln_factorial(x: f64) -> f64 {
     if x <= 0.0 {
-        return 0.0;
+        0.0
     } else {
-        return s_ln_gamma(x + 1.0);
+        s_ln_gamma(x + 1.0)
     }
 }
 

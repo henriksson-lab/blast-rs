@@ -167,7 +167,7 @@ impl CId2Reader {
     fn x_init_connection(&self, stream: &mut CConn_IOStream) -> R<()> {
         let descr = |stream: &CConn_IOStream| self.m_Connector.get_conn_description(stream);
         // prepare init request
-        let mut req = CID2_Request { request: CID2_Request_C_Request::e_Init(()).into(), ..Default::default() };
+        let mut req = CID2_Request { request: CID2_Request_C_Request::e_Init(()), ..Default::default() };
         x_set_context_data(&mut req)?;
         // that's it for now
         if let Err(exc) = s_write(stream, &CID2_Request_Packet(vec![req])) {

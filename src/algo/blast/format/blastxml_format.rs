@@ -95,10 +95,8 @@ pub(super) fn s_round_double(value: f64) -> f64 {
 
 /// Masks the query sequence and creates the list of Hsp's
 fn s_seq_align_set_to_xml_hsps(xhsp_list: &mut Vec<CHsp>, alnset: &CSeq_align_set, scope: &CScope, matrix: Option<&CBlastFormattingMatrix>, mask_info: Option<&TMaskedQueryRegions>, master_gentic_code: i32, slave_genetic_code: i32) -> Result<(), CException> {
-    let mut index = 1;
-    for kAlign in alnset.iter() {
+    for (index, kAlign) in (1..).zip(alnset.iter()) {
         let mut xhsp = CHsp { num: index, ..Default::default() };
-        index += 1;
         let mut use_this_gi = Vec::new(); // Not used here.
         let scores = CAlignFormatUtil::get_aln_scores(kAlign, &mut use_this_gi)?;
         xhsp.bit_score = s_round_double(scores.bits);

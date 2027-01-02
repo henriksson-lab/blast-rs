@@ -36,13 +36,13 @@ fn pearson_hash(key: &[u8], init: i32) -> u8 {
 /// Hash of three bytes
 pub fn do_pearson_hash(key: &[u8]) -> u32 {
     let mut hash = pearson_hash(key, 11);
-    let mut foo = (hash as u32) << 8;
+    let mut result = (hash as u32) << 8;
     hash = pearson_hash(key, 101);
-    foo |= hash as u32;
-    foo <<= 8;
+    result |= hash as u32;
+    result <<= 8;
     hash = pearson_hash(key, 231);
-    foo |= hash as u32;
-    foo
+    result |= hash as u32;
+    result
 }
 
 /// Hash an integer to one byte.
@@ -55,8 +55,8 @@ pub fn pearson_hash_int2byte(input: u32, seed1: i32) -> u8 {
 pub fn pearson_hash_int2short(input: u32, seed1: i32, seed2: i32) -> u16 {
     let key = input.to_le_bytes();
     let mut hash = pearson_hash(&key, seed1);
-    let mut foo = (hash as u16) << 8;
+    let mut result = (hash as u16) << 8;
     hash = pearson_hash(&key, seed2);
-    foo |= hash as u16;
-    foo
+    result |= hash as u16;
+    result
 }

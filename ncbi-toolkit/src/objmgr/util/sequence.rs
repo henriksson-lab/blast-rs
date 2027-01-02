@@ -126,7 +126,7 @@ fn x_translate(
     let usable_size = size.saturating_sub(frame);
     let r#mod = usable_size % 3;
     prot.clear();
-    prot.reserve((usable_size + 2) / 3);
+    prot.reserve(usable_size.div_ceil(3));
 
     // get appropriate translation table
     let tbl = match code {
@@ -203,17 +203,15 @@ fn x_translate(
     }
 
     // check for alternative start codon
-    if let Some(alt_start) = alt_start {
-        if is_5prime_complete {
+    if let Some(alt_start) = alt_start
+        && is_5prime_complete {
             *alt_start = tbl.is_alt_start(start_state);
         }
-    }
 
-    if !include_stop {
-        if let Some(sz) = prot.iter().position(|&c| c == b'*') {
+    if !include_stop
+        && let Some(sz) = prot.iter().position(|&c| c == b'*') {
             prot.truncate(sz);
         }
-    }
 
     if remove_trailing_X {
         while prot.last() == Some(&b'X') {

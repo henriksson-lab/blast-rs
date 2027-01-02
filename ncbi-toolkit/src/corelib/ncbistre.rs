@@ -318,8 +318,7 @@ impl CNcbiIstream {
             return (buf, 0);
         }
         let mut gcount = 0;
-        loop {
-            let Some(c) = self.peek() else { break };
+        while let Some(c) = self.peek() {
             if c == b'\n' {
                 self.m_Pos += 1;
                 gcount += 1;
@@ -679,6 +678,6 @@ pub fn get_text_encoding_form(input: &mut CNcbiIstream) -> EEncodingForm {
 pub fn read_into_utf8(input: &mut CNcbiIstream, ef: EEncodingForm) -> string {
     let data = input.read_rest();
     let swap = ef == EEncodingForm::eEncodingForm_Utf16Foreign;
-    let units = data.chunks_exact(2).map(|x| if swap { u16::from_be_bytes([x[0], x[1]]) } else { u16::from_le_bytes([x[0], x[1]]) });
+    let units = data.as_chunks().0.iter().map(|x| if swap { u16::from_be_bytes(*x) } else { u16::from_le_bytes(*x) });
     char::decode_utf16(units).map(|x| x.unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>().into_bytes()
 }

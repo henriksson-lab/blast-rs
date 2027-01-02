@@ -482,49 +482,49 @@ pub extern "C-unwind" fn discontig_index_12_21_optimal(accum: u64) -> i32 {
 /// @return The lookup table index of the discontiguous word
 #[inline]
 pub extern "C-unwind" fn compute_discontiguous_index(accum: u64, template_type: EDiscTemplateType) -> i32 {
-    let index: i32;
+    
 
-    match template_type {
+    let index: i32 = match template_type {
         eDiscTemplate_11_16_Coding => {
-            index = discontig_index_11_16_coding(accum);
+            discontig_index_11_16_coding(accum)
         }
         eDiscTemplate_12_16_Coding => {
-            index = discontig_index_12_16_coding(accum);
+            discontig_index_12_16_coding(accum)
         }
         eDiscTemplate_11_16_Optimal => {
-            index = discontig_index_11_16_optimal(accum);
+            discontig_index_11_16_optimal(accum)
         }
         eDiscTemplate_12_16_Optimal => {
-            index = discontig_index_12_16_optimal(accum);
+            discontig_index_12_16_optimal(accum)
         }
         eDiscTemplate_11_18_Coding => {
-            index = discontig_index_11_18_coding(accum);
+            discontig_index_11_18_coding(accum)
         }
         eDiscTemplate_12_18_Coding => {
-            index = discontig_index_12_18_coding(accum);
+            discontig_index_12_18_coding(accum)
         }
         eDiscTemplate_11_18_Optimal => {
-            index = discontig_index_11_18_optimal(accum);
+            discontig_index_11_18_optimal(accum)
         }
         eDiscTemplate_12_18_Optimal => {
-            index = discontig_index_12_18_optimal(accum);
+            discontig_index_12_18_optimal(accum)
         }
         eDiscTemplate_11_21_Coding => {
-            index = discontig_index_11_21_coding(accum);
+            discontig_index_11_21_coding(accum)
         }
         eDiscTemplate_12_21_Coding => {
-            index = discontig_index_12_21_coding(accum);
+            discontig_index_12_21_coding(accum)
         }
         eDiscTemplate_11_21_Optimal => {
-            index = discontig_index_11_21_optimal(accum);
+            discontig_index_11_21_optimal(accum)
         }
         eDiscTemplate_12_21_Optimal => {
-            index = discontig_index_12_21_optimal(accum);
+            discontig_index_12_21_optimal(accum)
         }
         _ => {
-            index = 0;
+            0
         }
-    }
+    };
 
     index
 }
@@ -648,7 +648,7 @@ pub extern "C-unwind" fn blast_choose_na_lookup_table(
     }
 
     match lookup_options.word_size {
-        4 | 5 | 6 => {
+        4..=6 => {
             lut_type = eSmallNaLookupTable;
             *lut_width = lookup_options.word_size;
         }
@@ -904,7 +904,7 @@ pub fn blast_small_na_lookup_table_new(
 
     lookup.word_length = opt.word_size;
     lookup.lut_word_length = lut_width;
-    lookup.backbone_size = 1i32 << BITS_PER_NUC * lookup.lut_word_length;
+    lookup.backbone_size = 1i32 << (BITS_PER_NUC * lookup.lut_word_length);
     lookup.mask = lookup.backbone_size - 1;
     lookup.scan_step = lookup.word_length - lookup.lut_word_length + 1;
 
@@ -1010,7 +1010,7 @@ pub fn blast_na_lookup_table_new(
 
     lookup.word_length = opt.word_size;
     lookup.lut_word_length = lut_width;
-    lookup.backbone_size = 1i32 << BITS_PER_NUC * lookup.lut_word_length;
+    lookup.backbone_size = 1i32 << (BITS_PER_NUC * lookup.lut_word_length);
     lookup.mask = lookup.backbone_size - 1;
     lookup.scan_step = lookup.word_length - lookup.lut_word_length + 1;
 
@@ -1082,7 +1082,7 @@ pub extern "C-unwind" fn s_get_disc_template_type(
             }
         }
     }
-    return eDiscTemplateContiguous; /* All unsupported cases default to 0 */
+    eDiscTemplateContiguous/* All unsupported cases default to 0 */
 }
 
 /// Fills in the hashtable and next_pos fields of BlastMBLookupTable*
@@ -1101,13 +1101,13 @@ pub fn s_fill_disc_mb_table(
     lookup_options: &LookupTableOptions,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
-    let template_type: EDiscTemplateType;
+    
     let mut second_template_type: EDiscTemplateType = eDiscTemplateContiguous;
     let k_two_templates: Boolean =
         (lookup_options.mb_template_type == eMBWordTwoTemplates as i32) as Boolean;
-    let pv_array_bts: i32;
+    
     let mut index: i32;
-    let template_length: i32;
+    
     /* The calculation of the longest chain can be cpu intensive for
     long queries or sets of queries. So we use a helper_array to
     keep track of this, but compress it by kCompressionFactor so
@@ -1128,7 +1128,7 @@ pub fn s_fill_disc_mb_table(
     let mut helper_array = vec![0u32; (mb_lt.hashsize / k_compression_factor as i64) as usize];
     let mut helper_array2 = vec![]; /* Helps to estimate longest chain. */
 
-    template_type = s_get_disc_template_type(
+    let template_type: EDiscTemplateType = s_get_disc_template_type(
         lookup_options.word_size,
         lookup_options.mb_template_length as u8,
         lookup_options.mb_template_type as EDiscWordType,
@@ -1158,8 +1158,8 @@ pub fn s_fill_disc_mb_table(
 
     mb_lt.discontiguous = TRUE;
     mb_lt.template_length = lookup_options.mb_template_length;
-    template_length = lookup_options.mb_template_length;
-    pv_array_bts = mb_lt.pv_array_bts;
+    let template_length: i32 = lookup_options.mb_template_length;
+    let pv_array_bts: i32 = mb_lt.pv_array_bts;
     let (Some(hashtable), Some(next_pos), Some(pv_array)) =
         (mb_lt.hashtable.as_deref_mut(), mb_lt.next_pos.as_deref_mut(), mb_lt.pv_array.as_deref_mut())
     else {
@@ -1171,8 +1171,8 @@ pub fn s_fill_disc_mb_table(
 
     loc = location;
     while let Some(here) = loc {
-        let from: i32;
-        let to: i32;
+        
+        
         let mut accum: u64 = 0;
         let mut ecode1: i32 = 0;
         let mut ecode2: i32 = 0;
@@ -1186,8 +1186,8 @@ pub fn s_fill_disc_mb_table(
         offset of the word is (template_length-1) positions
         behind. This index is also incremented, because
         lookup table indices are 1-based (offset 0 is reserved). */
-        from = here.ssr.left - (template_length - 2);
-        to = here.ssr.right - (template_length - 2);
+        let from: i32 = here.ssr.left - (template_length - 2);
+        let to: i32 = here.ssr.right - (template_length - 2);
         seq = here.ssr.left as usize;
         pos = seq + template_length as usize;
 
@@ -1269,12 +1269,12 @@ pub fn s_fill_pv(
     and this is what full_word_size is. */
     let full_word_size: i32 = mb_lt.word_length;
     let mut index: i32;
-    let pv_array_bts: i32;
+    
 
     let Some(pv_array) = mb_lt.pv_array.as_deref_mut() else {
         return -1;
     };
-    pv_array_bts = mb_lt.pv_array_bts;
+    let pv_array_bts: i32 = mb_lt.pv_array_bts;
 
     loc = location;
     while let Some(here) = loc {
@@ -1284,7 +1284,7 @@ pub fn s_fill_pv(
         let mut from: i32 = here.ssr.left;
         let to: i32 = here.ssr.right - k_lut_word_length;
         let mut ecode: i64 = 0;
-        let last_offset: i32;
+        
         /* places in the sequence */
         let mut pos: usize;
         let mut seq: usize;
@@ -1303,7 +1303,7 @@ pub fn s_fill_pv(
         /* Also add 1 to all indices, because lookup table indices count
         from 1. */
         from -= k_lut_word_length - 2;
-        last_offset = to + 2;
+        let last_offset: i32 = to + 2;
 
         index = from;
         while index <= last_offset {
@@ -1349,7 +1349,7 @@ pub extern "C-unwind" fn s_remove_poly_a_words(mb_lt: &mut BlastMBLookupTable) -
     /* remove As and Ts */
     hashtable[0] = 0;
     /* as the original, which has no table of words of 16 here */
-    hashtable[((1i32 << 2 * word_size) - 1) as usize] = 0;
+    hashtable[((1i32 << (2 * word_size)) - 1) as usize] = 0;
 
     if word_size < 16 {
         return 0;
@@ -1363,7 +1363,7 @@ pub extern "C-unwind" fn s_remove_poly_a_words(mb_lt: &mut BlastMBLookupTable) -
         word = i as i64;
         k = 0;
         while k < word_size {
-            hashtable[(word << k * 2) as usize] = 0;
+            hashtable[(word << (k * 2)) as usize] = 0;
             k += 1;
         }
         i += 1;
@@ -1374,7 +1374,7 @@ pub extern "C-unwind" fn s_remove_poly_a_words(mb_lt: &mut BlastMBLookupTable) -
     while i < 3 {
         k = 0;
         while k < word_size {
-            word = ((0xffffffff ^ (3i32 << k * 2) as u32 | (i << k * 2) as u32) & 0xffffffff) as i64;
+            word = (0xffffffff ^ (3i32 << (k * 2)) as u32 | (i << (k * 2)) as u32) as i64;
             hashtable[word as usize] = 0;
             k += 1;
         }
@@ -1407,7 +1407,7 @@ pub fn s_fill_contig_mb_table(
     and this is what full_word_size is. */
     let full_word_size: i32 = mb_lt.word_length;
     let mut index: i32;
-    let pv_array_bts: i32;
+    
     /* The calculation of the longest chain can be cpu intensive for
     long queries or sets of queries. So we use a helper_array to
     keep track of this, but compress it by kCompressionFactor so
@@ -1415,7 +1415,7 @@ pub fn s_fill_contig_mb_table(
     (high) estimate for longest_chain, but this does not seem to
     affect the overall performance of the rest of the program. */
     let k_compression_factor: i32 = 2048; /* compress helper_array by this much */
-    let longest_chain: u32;
+    
     let k_db_filter: Boolean = lookup_options.db_filter;
 
 
@@ -1426,7 +1426,7 @@ pub fn s_fill_contig_mb_table(
         return -1;
     };
 
-    pv_array_bts = mb_lt.pv_array_bts;
+    let pv_array_bts: i32 = mb_lt.pv_array_bts;
 
     let mut helper_array = vec![0u32; (mb_lt.hashsize / k_compression_factor as i64) as usize];
 
@@ -1444,7 +1444,7 @@ pub fn s_fill_contig_mb_table(
         let mut from: i32 = here.ssr.left;
         let to: i32 = here.ssr.right - k_lut_word_length;
         let mut ecode: i64 = 0;
-        let last_offset: i32;
+        
         /* places in the sequence */
         let mut pos: usize;
         let mut seq: usize;
@@ -1471,7 +1471,7 @@ pub fn s_fill_contig_mb_table(
         /* Also add 1 to all indices, because lookup table indices count
         from 1. */
         from -= k_lut_word_length - 2;
-        last_offset = to + 2;
+        let last_offset: i32 = to + 2;
 
         index = from;
         while index <= last_offset {
@@ -1542,7 +1542,7 @@ pub fn s_fill_contig_mb_table(
         s_remove_poly_a_words(mb_lt);
     }
 
-    longest_chain = helper_array.into_iter().fold(2, MAX);
+    let longest_chain: u32 = helper_array.into_iter().fold(2, MAX);
 
     mb_lt.longest_chain = longest_chain as i32;
     0
@@ -1560,7 +1560,7 @@ pub fn s_mb_count_words_in_subject_16_1(
     counts: &mut [u8],
     max_word_count: u8,
 ) -> i16 {
-    let s: &[u8];
+    
     let mut i: i32;
     let mask: i64 = mb_lt.hashsize - 1;
     let mut word: i64;
@@ -1583,7 +1583,7 @@ pub fn s_mb_count_words_in_subject_16_1(
 
     /* scan the words in the sequence */
     shift = 8;
-    s = &sequence.sequence;
+    let s: &[u8] = &sequence.sequence;
     w = (s[0] as i64) << 24 | (s[1] as i64) << 16 | (s[2] as i64) << 8 | s[3] as i64;
     i = 0;
     while i < k_num_words {
@@ -1648,7 +1648,7 @@ pub fn s_scan_subject_for_word_counts(
     blast_seq_src_reset_chunk_iterator(seq_src);
     itr = blast_seq_src_iterator_new_ex(MAX(blast_seq_src_get_num_seqs(seq_src) / 100, 1) as u32);
     while {
-        seq_arg.oid = blast_seq_src_iterator_next(seq_src, &mut *itr);
+        seq_arg.oid = blast_seq_src_iterator_next(seq_src, &mut itr);
         seq_arg.oid != BLAST_SEQSRC_EOF
     } {
         blast_seq_src_get_sequence(seq_src, &mut seq_arg);
@@ -1691,7 +1691,7 @@ pub fn blast_mb_lookup_table_new(
     /*   mb_lt->skip = lookup_options->skip; */
     mb_lt.stride = (lookup_options.stride > 0) as Boolean;
     mb_lt.lut_word_length = lut_width;
-    mb_lt.hashsize = (1u64 << BITS_PER_NUC * mb_lt.lut_word_length) as i64;
+    mb_lt.hashsize = (1u64 << (BITS_PER_NUC * mb_lt.lut_word_length)) as i64;
 
     mb_lt.hashtable = CArray::zeroed(mb_lt.hashsize as usize);
     if mb_lt.hashtable.is_none() {
@@ -1731,7 +1731,7 @@ pub fn blast_mb_lookup_table_new(
     if lookup_options.db_filter == 0
         && (approx_table_entries <= k_small_query_cutoff || approx_table_entries >= k_large_query_cutoff)
     {
-        pv_size = pv_size / 2;
+        pv_size /= 2;
     }
 
     mb_lt.pv_array_bts = ilog2(mb_lt.hashsize / pv_size as i64);
@@ -1801,15 +1801,15 @@ pub fn s_na_hash_lookup_fill_pv(
     lookup: &mut BlastNaHashLookupTable,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
-    let word_length: i32;
-    let lut_word_length: i32;
+    
+    
     let Some(pv) = lookup.pv.as_deref_mut() else {
         return -1;
     };
     let pv_array_bts: i32 = lookup.pv_array_bts;
 
-    word_length = lookup.word_length;
-    lut_word_length = lookup.lut_word_length;
+    let word_length: i32 = lookup.word_length;
+    let lut_word_length: i32 = lookup.lut_word_length;
 
     loc = locations;
     while let Some(here) = loc {
@@ -1822,7 +1822,7 @@ pub fn s_na_hash_lookup_fill_pv(
         /* places in the sequence */
         let mut pos: usize;
         let mut seq: usize;
-        let end: usize;
+        
         let mut base: u8;
 
         /* case of unmasked region >=  kLutWordLength but < full_word_size,
@@ -1834,7 +1834,7 @@ pub fn s_na_hash_lookup_fill_pv(
 
         seq = from as usize;
         pos = seq + lut_word_length as usize - 1;
-        end = to as usize + 1;
+        let end: usize = to as usize + 1;
 
         while seq < end {
             base = query.sequence[seq];
@@ -1873,10 +1873,10 @@ pub extern "C-unwind" fn s_popcount(mut v: u32) -> u32 {
     }
     v = v - (v >> 1 & 0x55555555);
     v = (v & 0x33333333) + (v >> 2 & 0x33333333);
-    v = v + (v >> 4) & 0xF0F0F0F;
+    v = (v + (v >> 4)) & 0xF0F0F0F;
     v = v.wrapping_mul(0x1010101);
 
-    return v >> 24; // count
+    v >> 24// count
 }
 
 /// Sparse array of Uint1 implemented with a bitfield. The implementation
@@ -1970,9 +1970,9 @@ pub fn s_na_hash_lookup_count_words_in_subject_16_1(
     counts: &mut BlastSparseUint1Array,
     max_word_count: u8,
 ) -> i16 {
-    let s: &[u8];
+    
     let mut i: i32;
-    let mask: i64 = ((1u64 << 16 * BITS_PER_NUC) - 1) as i64;
+    let mask: i64 = ((1u64 << (16 * BITS_PER_NUC)) - 1) as i64;
     let mut word: i64;
     let mut w: i64;
     let k_num_words: i32 = sequence.length - lookup.lut_word_length;
@@ -1991,7 +1991,7 @@ pub fn s_na_hash_lookup_count_words_in_subject_16_1(
 
     /* scan the words in the sequence */
     shift = 8;
-    s = &sequence.sequence;
+    let s: &[u8] = &sequence.sequence;
     w = (s[0] as i64) << 24 | (s[1] as i64) << 16 | (s[2] as i64) << 8 | s[3] as i64;
     i = 0;
     while i < k_num_words {
@@ -2051,7 +2051,7 @@ pub fn na_hash_lookup_thread_data_new<'a>(
         retval.itr.push(blast_seq_src_iterator_new_ex(1));
 
         let word_counts = if i == 0 {
-            blast_sparse_uint1_array_new(lookup.pv.as_deref(), 1i64 << 2 * lookup.lut_word_length)?
+            blast_sparse_uint1_array_new(lookup.pv.as_deref(), 1i64 << (2 * lookup.lut_word_length))?
         } else {
             /* Make shallow copies of the counts array. We do not copy data
             that are read only to save memory. */
@@ -2086,9 +2086,9 @@ pub fn s_na_hash_lookup_scan_subject_for_word_counts(
     let mut i: i64;
     let mut k: i32;
     let mut b: i32;
-    let num_db_seqs: i32;
-    let th_batch: i32;
-    let num_threads: u32;
+    
+    
+    
 
     let Some(seq_src) = seq_src else {
         return -1;
@@ -2102,9 +2102,9 @@ pub fn s_na_hash_lookup_scan_subject_for_word_counts(
     /* pv array must be one bit per word */
     debug_assert!(lookup.pv_array_bts == 5);
 
-    num_db_seqs = blast_seq_src_get_num_seqs(seq_src);
-    num_threads = MIN(in_num_threads, num_db_seqs as u32);
-    th_batch = (blast_seq_src_get_num_seqs(seq_src) as u32 / num_threads) as i32;
+    let num_db_seqs: i32 = blast_seq_src_get_num_seqs(seq_src);
+    let num_threads: u32 = MIN(in_num_threads, num_db_seqs as u32);
+    let th_batch: i32 = (blast_seq_src_get_num_seqs(seq_src) as u32 / num_threads) as i32;
 
     let Some(mut th_data) = na_hash_lookup_thread_data_new(num_threads as i32, lookup, Some(seq_src)) else {
         return -1;
@@ -2121,13 +2121,13 @@ pub fn s_na_hash_lookup_scan_subject_for_word_counts(
         while j < th_batch {
             {
                 th_data.seq_arg[i as usize].oid = blast_seq_src_iterator_next(
-                    &*th_data.seq_src[i as usize],
-                    &mut *th_data.itr[i as usize],
+                    &th_data.seq_src[i as usize],
+                    &mut th_data.itr[i as usize],
                 );
 
                 if th_data.seq_arg[i as usize].oid != BLAST_SEQSRC_EOF {
                     blast_seq_src_get_sequence(
-                        &*th_data.seq_src[i as usize],
+                        &th_data.seq_src[i as usize],
                         &mut th_data.seq_arg[i as usize],
                     );
                 }
@@ -2141,7 +2141,7 @@ pub fn s_na_hash_lookup_scan_subject_for_word_counts(
                     max_word_count,
                 );
                 blast_seq_src_release_sequence(
-                    &*th_data.seq_src[i as usize],
+                    &th_data.seq_src[i as usize],
                     &mut th_data.seq_arg[i as usize],
                 );
             }
@@ -2152,7 +2152,7 @@ pub fn s_na_hash_lookup_scan_subject_for_word_counts(
 
     /* scan the last sequences */
     while {
-        th_data.seq_arg[0].oid = blast_seq_src_iterator_next(seq_src, &mut *th_data.itr[0]);
+        th_data.seq_arg[0].oid = blast_seq_src_iterator_next(seq_src, &mut th_data.itr[0]);
         th_data.seq_arg[0].oid != BLAST_SEQSRC_EOF
     } {
         blast_seq_src_get_sequence(seq_src, &mut th_data.seq_arg[0]);
@@ -2217,10 +2217,10 @@ pub fn s_na_hash_lookup_scan_subject_for_word_counts(
 
 pub extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: &mut BlastNaHashLookupTable) -> i16 {
     let mut word: i64;
-    let word_size: i32;
+    
     let mut i: i32;
     let mut k: i32;
-    let pv_array_bts: i32;
+    
 
     debug_assert!(lookup.lut_word_length == 16);
 
@@ -2230,12 +2230,12 @@ pub extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: &mut Blast
     let Some(pv) = lookup.pv.as_deref_mut() else {
         return -1;
     };
-    pv_array_bts = lookup.pv_array_bts;
-    word_size = lookup.lut_word_length;
+    let pv_array_bts: i32 = lookup.pv_array_bts;
+    let word_size: i32 = lookup.lut_word_length;
 
     /* remove As and Ts */
     pv[0] &= !1u32;
-    pv[(0xffffffffu32 >> pv_array_bts) as usize] &= !(1u32 << (0xffffffff & PV_ARRAY_MASK as u32));
+    pv[(0xffffffffu32 >> pv_array_bts) as usize] &= !(1u32 << (PV_ARRAY_MASK as u32));
 
     /* remove As with a single error */
     i = 1;
@@ -2254,7 +2254,7 @@ pub extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: &mut Blast
     while i < 3 {
         k = 0;
         while k < word_size {
-            word = ((0xffffffff ^ (3i32 << k * 2) as u32 | (i << k * 2) as u32) & 0xffffffff) as i64;
+            word = (0xffffffff ^ (3i32 << (k * 2)) as u32 | (i << (k * 2)) as u32) as i64;
 
             pv[(word >> pv_array_bts) as usize] &= !(1u32 << (word & PV_ARRAY_MASK as i64));
             k += 1;
@@ -2278,7 +2278,7 @@ pub fn s_blast_na_hash_lookup_finalize(
     let mut overflow_cursor: i32 = 0;
     let mut longest_chain: i32 = 0;
     let pv_array_bts: i32 = lookup.pv_array_bts;
-    let k_num_words: i64 = 1i64 << 2 * lookup.lut_word_length;
+    let k_num_words: i64 = 1i64 << (2 * lookup.lut_word_length);
 
     debug_assert!(lookup.lut_word_length == 16);
 
@@ -2441,7 +2441,7 @@ pub fn blast_na_hash_lookup_table_new(
     };
 
     /* it will store 1-based offsets, hence length + 1 */
-    let Some(mut offsets) = CArray::zeroed(((*query).length + 1) as usize) else {
+    let Some(mut offsets) = CArray::zeroed((query.length + 1) as usize) else {
         return BLASTERR_MEMORY;
     };
 
@@ -2462,7 +2462,7 @@ pub fn blast_na_hash_lookup_table_new(
         && lookup.word_length > lookup.lut_word_length
         && s_has_mask_at_hash_enabled(query_options) != 0
     {
-        lookup.masked_locations = s_seq_loc_list_invert(locations, (*query).length);
+        lookup.masked_locations = s_seq_loc_list_invert(locations, query.length);
     }
     s_blast_na_hash_lookup_finalize(&mut thin_backbone, &offsets, lookup);
 

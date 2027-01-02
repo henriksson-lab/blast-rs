@@ -160,8 +160,8 @@ impl<'a> CCmdLineBlastXMLReportData<'a> {
             r.m_Queries.add_query(q.clone());
         }
         for i in db_info {
-            r.m_NumSequences = r.m_NumSequences.wrapping_add(i.number_seqs as i32);
-            r.m_NumBases += i.total_length as i64;
+            r.m_NumSequences = r.m_NumSequences.wrapping_add(i.number_seqs);
+            r.m_NumBases += i.total_length;
         }
 
         if results.size() == 0 {

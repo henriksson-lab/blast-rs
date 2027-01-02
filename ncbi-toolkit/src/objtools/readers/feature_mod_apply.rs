@@ -12,14 +12,13 @@ impl CFeatModApply {
     pub fn apply(mod_entry: TModEntry, bioseq: &mut CBioseq, report_error: &mut FReportError, skipped_mods: &mut TModList) -> Result<bool, CException> {
         // A nucleotide sequence cannot have protein feature annotations
         let protein_quals: [&[u8]; 4] = [b"protein-desc", b"protein", b"ec-number", b"activity"];
-        if bioseq.is_na() && protein_quals.contains(&&mod_entry.0[..]) {
-            if let Some(mod_data) = mod_entry.1.first() {
+        if bioseq.is_na() && protein_quals.contains(&&mod_entry.0[..])
+            && let Some(mod_data) = mod_entry.1.first() {
                 let msg = [&b"Cannot apply protein modifier to nucleotide sequence. The following modifier will be ignored: "[..], mod_data.get_name()].concat();
                 report_error(mod_data, &msg, eDiag_Warning)?;
                 skipped_mods.extend_from_slice(mod_entry.1);
                 return Ok(true);
             }
-        }
         Ok(Self::x_try_prot_ref_mod(mod_entry, bioseq))
     }
 

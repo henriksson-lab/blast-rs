@@ -430,20 +430,18 @@ fn s_process_seq_id_filters(
     }
 
     let mut user_accs: Vec<string> = Vec::new();
-    if let Some(user_list) = user_list {
-        if user_list.get_num_sis() > 0 {
+    if let Some(user_list) = user_list
+        && user_list.get_num_sis() > 0 {
             user_list.get_si_list(&mut user_accs);
             s_with_compare_seq_id(|mut less| std_list_sort(&mut user_accs, &mut less))?;
         }
-    }
 
     let mut neg_user_accs: Vec<string> = Vec::new();
-    if let Some(neg_user_list) = neg_user_list {
-        if neg_user_list.get_num_sis() > 0 {
+    if let Some(neg_user_list) = neg_user_list
+        && neg_user_list.get_num_sis() > 0 {
             neg_user_accs = neg_user_list.get_si_list().clone();
             neg_user_accs.sort_unstable();
         }
-    }
 
     for k in 0..fnames.len() {
         let mut excluded_vols = Vec::new();

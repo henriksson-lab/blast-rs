@@ -208,7 +208,7 @@ impl CProcessor_ID2 {
                 if split_info.skeleton.is_none() {
                     // update skeleton field
                     let Some(skel) = skel else { NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor_ID2: ID2S-Split-Info without skeleton Seq-entry") };
-                    split_info.skeleton = Some(Self::x_read_data::<CSeq_entry>(skel)?.into());
+                    split_info.skeleton = Some(Self::x_read_data::<CSeq_entry>(skel)?);
                 }
 
                 result.set_loaded_blob_state(blob_id, blob_state);
@@ -566,7 +566,7 @@ impl CProcessor_ExtAnnot {
         let gi = convert_gi_to_om(blob_id.get_sat_key() as u32 as i64)?;
         let gih = CSeq_id_Handle::get_handle(&CSeq_id::e_Gi(gi));
         let tag = CObject_id::from_id8(gi);
-        let seh = CSeq_id_Handle::get_handle(&CSeq_id::e_General(CDbtag { db: db_name.into(), tag }.into()));
+        let seh = CSeq_id_Handle::get_handle(&CSeq_id::e_General(CDbtag { db: db_name.into(), tag }));
 
         let mut chunk = CTSE_Chunk_Info::new(kDelayedMain_ChunkId);
         for type_ in types {

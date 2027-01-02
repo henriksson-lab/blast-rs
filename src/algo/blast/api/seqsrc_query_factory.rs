@@ -21,7 +21,7 @@ struct CQueryFactoryInfo {
     /// Are these sequences protein or nucleotide?
     m_IsProt: bool,
     /// Vector of sequence blocks
-    m_SeqBlkVector: Vec<Box<BLAST_SequenceBlk>>,
+    m_SeqBlkVector: Vec<BLAST_SequenceBlk>,
     /// Length of the longest sequence in this set
     m_MaxLength: u32,
     /// Length of the shortest sequence in this set

@@ -175,21 +175,21 @@ pub fn s_get_next_subject_chunk(
     let mut start: i32;
     let mut len: i32;
     let mut i: i32;
-    let residual: i32;
-    let dbseq_chunk_overlap: i32;
+    
+    
 
-    if chunk_overlap > 0 {
-        dbseq_chunk_overlap = chunk_overlap;
+    let dbseq_chunk_overlap: i32 = if chunk_overlap > 0 {
+        chunk_overlap
     } else {
-        dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
-    }
+        DBSEQ_CHUNK_OVERLAP
+    };
 
 
     if backup.next >= backup.full_range.right {
         return SUBJECT_SPLIT_DONE;
     }
 
-    residual = if is_nucleotide != 0 { backup.next % COMPRESSION_RATIO } else { 0 };
+    let residual: i32 = if is_nucleotide != 0 { backup.next % COMPRESSION_RATIO } else { 0 };
     backup.offset = backup.next - residual;
     subject.sequence =
         backup.sequence.after((if is_nucleotide != 0 { backup.offset / COMPRESSION_RATIO } else { backup.offset }) as usize);
@@ -390,19 +390,19 @@ pub fn s_blast_search_engine_one_context(
     let k_translated_subject: Boolean = (blast_subject_is_translated(program_number) != 0
         || program_number == eBlastTypeRpsTblastn) as Boolean;
     let k_nucleotide: Boolean = blast_program_is_nucleotide(program_number);
-    let k_hsp_num_max: i32 = blast_hsp_num_max((*score_options).gapped_calculation, &*hit_params.options);
+    let k_hsp_num_max: i32 = blast_hsp_num_max(score_options.gapped_calculation, hit_params.options);
     let k_scan_subject_offset_array_size: i32 = get_offset_array_size(lookup);
-    let dbseq_chunk_overlap: i32;
+    
     let mut overlap: i32;
 
     let mut backup = SubjectSplitStruct::default();
     /* increase overlap on db chunks for mapping to 1.5 times the longest
     query */
-    if blast_program_is_mapping(program_number) != 0 && (query_info.max_length as i32) < 110 {
-        dbseq_chunk_overlap = (query_info.max_length + query_info.max_length / 2) as i32;
+    let dbseq_chunk_overlap: i32 = if blast_program_is_mapping(program_number) != 0 && (query_info.max_length as i32) < 110 {
+        (query_info.max_length + query_info.max_length / 2) as i32
     } else {
-        dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
-    }
+        DBSEQ_CHUNK_OVERLAP
+    };
 
     s_backup_subject(subject, &mut backup);
 
@@ -416,20 +416,20 @@ pub fn s_blast_search_engine_one_context(
             continue;
         }
         debug_assert!(status == SUBJECT_SPLIT_OK);
-        debug_assert!(!(*subject).seq_ranges.is_empty());
+        debug_assert!(!subject.seq_ranges.is_empty());
 
         /* Delete if not done in last loop iteration to prevent memory leak. */
         drop(hsp_list.take());
 
         blast_init_hit_list_reset(init_hitlist);
 
-        if aux_struct.word_finder.is_some() {
+        if let Some(word_finder) = aux_struct.word_finder {
             let matrix: &[ScoreRow] = if gap_align.position_based != 0 {
                 pssm_data(gap_align.sbp())
             } else {
                 &score_matrix(gap_align.sbp()).data
             };
-            (aux_struct.word_finder.unwrap())(
+            word_finder(
                 &*subject,
                 query,
                 query_info,
@@ -448,22 +448,22 @@ pub fn s_blast_search_engine_one_context(
             }
         }
 
-        if (*score_options).gapped_calculation != 0 {
+        if score_options.gapped_calculation != 0 {
             let mut prot_length: i32 = 0;
-            if (*score_options).is_ooframe != 0 {
+            if score_options.is_ooframe != 0 {
                 /* Convert query offsets in all HSPs into the mixed-frame
                 coordinates */
                 s_translate_hs_ps_to_dnap_coord(
                     program_number,
                     init_hitlist,
                     query_info,
-                    (*subject).frame,
+                    subject.frame,
                     orig_length,
                     backup.offset,
                 );
                 if k_translated_subject != 0 {
-                    prot_length = (*subject).length;
-                    (*subject).length = orig_length;
+                    prot_length = subject.length;
+                    subject.length = orig_length;
                 }
             }
             /* NB: If queries are concatenated, HSP offsets must be adjusted
@@ -473,8 +473,8 @@ pub fn s_blast_search_engine_one_context(
              * are saved.
              */
             /* fence_hit is null, since this is only for prelim stage. */
-            if aux_struct.get_gapped_score.is_some() {
-                status = (aux_struct.get_gapped_score.unwrap())(
+            if let Some(get_gapped_score) = aux_struct.get_gapped_score {
+                status = get_gapped_score(
                     program_number,
                     Some(query),
                     query_info,
@@ -489,8 +489,8 @@ pub fn s_blast_search_engine_one_context(
                     Some(&mut diagnostics.gapped_stat),
                     None,
                 );
-            } else if aux_struct.jumper_gapped.is_some() {
-                status = (aux_struct.jumper_gapped.unwrap())(
+            } else if let Some(jumper_gapped) = aux_struct.jumper_gapped {
+                status = jumper_gapped(
                     subject,
                     query,
                     query_info,
@@ -522,15 +522,15 @@ pub fn s_blast_search_engine_one_context(
 
             blast_hsp_list_sort_by_score(hsp_list.as_deref_mut());
 
-            if (*score_options).is_ooframe != 0 && k_translated_subject != 0 {
-                (*subject).length = prot_length;
+            if score_options.is_ooframe != 0 && k_translated_subject != 0 {
+                subject.length = prot_length;
             }
         } else {
             blast_get_ungapped_hsp_list(
                 Some(init_hitlist),
                 query_info,
                 &*subject,
-                &*hit_params.options,
+                hit_params.options,
                 &mut hsp_list,
             );
         }
@@ -540,7 +540,7 @@ pub fn s_blast_search_engine_one_context(
         };
 
         /* The subject ordinal id is not yet filled in this HSP list */
-        new_hsps.oid = (*subject).oid;
+        new_hsps.oid = subject.oid;
 
         /* check for interrupt */
         if interrupt_search.is_some_and(|interrupt_search| interrupt_search(progress_info.as_deref_mut()) == TRUE) {
@@ -566,12 +566,12 @@ pub fn s_blast_search_engine_one_context(
             &[backup.offset],
             INT4_MIN,
             overlap,
-            (*score_options).gapped_calculation,
+            score_options.gapped_calculation,
             blast_program_is_mapping(program_number),
         );
 
         let subject_besthit_opts =
-            (&(*hit_params.options).hsp_filt_opt).as_ref().and_then(|o| o.subject_besthit_opts.as_deref());
+            hit_params.options.hsp_filt_opt.as_ref().and_then(|o| o.subject_besthit_opts.as_deref());
         if let Some(subject_besthit_opts) = subject_besthit_opts {
             blast_hsp_list_subject_best_hit(
                 program_number,
@@ -663,13 +663,13 @@ pub fn s_blast_search_engine_core(
     let mut first_context: u32;
     let mut last_context: u32;
     let mut query_info: &BlastQueryInfo = query_info_in;
-    let orig_length: i32 = (*subject).length;
-    let mut stat_length: i32 = (*subject).length;
+    let orig_length: i32 = subject.length;
+    let mut stat_length: i32 = subject.length;
 
     let k_translated_subject: Boolean = (blast_subject_is_translated(program_number) != 0
         || program_number == eBlastTypeRpsTblastn) as Boolean;
     let k_nucleotide: Boolean = blast_program_is_nucleotide(program_number);
-    let k_hsp_num_max: i32 = blast_hsp_num_max((*score_options).gapped_calculation, &*hit_options);
+    let k_hsp_num_max: i32 = blast_hsp_num_max(score_options.gapped_calculation, hit_options);
     let mut is_rps: Boolean = FALSE;
     let mut backup = SubjectSplitStruct::default();
 
@@ -681,26 +681,26 @@ pub fn s_blast_search_engine_core(
 
     if k_translated_subject != 0 {
         s_backup_subject(subject, &mut backup);
-        (*subject).seq_ranges.clear();
-        if (*subject).mask_type != eNoSubjMasking {
-            (*subject).seq_ranges.resize(backup.seq_ranges.len(), SSeqRange::default());
+        subject.seq_ranges.clear();
+        if subject.mask_type != eNoSubjMasking {
+            subject.seq_ranges.resize(backup.seq_ranges.len(), SSeqRange::default());
         }
 
         first_context = 0;
         last_context = 5;
-        if (*score_options).is_ooframe != 0 {
+        if score_options.is_ooframe != 0 {
             let mut oof_sequence = None;
             blast_get_all_translations(
                 &backup.sequence,
                 eBlastEncodingNcbi2na,
                 backup.full_range.right,
-                (*subject).gen_code_string.expect("a translated subject has a genetic code"),
+                subject.gen_code_string.expect("a translated subject has a genetic code"),
                 Some(&mut translation),
                 Some(&mut frame_offsets),
                 Some(&mut oof_sequence),
             );
             if let Some(oof_sequence) = oof_sequence {
-                (*subject).oof_sequence = oof_sequence.into();
+                subject.oof_sequence = oof_sequence.into();
             }
             translation_buffer = SeqBytes::from(translation.take().unwrap()).after(1);
         } else if program_number == eBlastTypeRpsTblastn {
@@ -714,17 +714,17 @@ pub fn s_blast_search_engine_core(
                 &backup.sequence,
                 eBlastEncodingNcbi2na,
                 backup.full_range.right,
-                (*subject).gen_code_string.expect("a translated subject has a genetic code"),
+                subject.gen_code_string.expect("a translated subject has a genetic code"),
                 Some(&mut translation),
                 Some(&mut frame_offsets),
                 None,
             );
             translation_buffer = SeqBytes::from(translation.take().unwrap()).after(1);
             /* The following limits the search to plus or minus strand if desired. */
-            if (*subject).subject_strand == 1 {
+            if subject.subject_strand == 1 {
                 first_context = 0;
                 last_context = 2;
-            } else if (*subject).subject_strand == 2 {
+            } else if subject.subject_strand == 2 {
                 first_context = 3;
                 last_context = 5;
             }
@@ -740,7 +740,7 @@ pub fn s_blast_search_engine_core(
     /* Substitute query info by concatenated database info for RPS BLAST search */
     if is_rps != 0 {
         let lut = lookup.table::<BlastRPSLookupTable>();
-        rps_query_info = blast_query_info_new(eBlastTypeRpsBlast, (*lut).num_profiles);
+        rps_query_info = blast_query_info_new(eBlastTypeRpsBlast, lut.num_profiles);
         /* Since this will really be "subject info", not "query info",
         pass program argument such that all frames will be set to 0. */
         let info = rps_query_info.as_mut().unwrap();
@@ -755,43 +755,43 @@ pub fn s_blast_search_engine_core(
 
         if k_translated_subject != 0 {
             let mut i: u32;
-            (*subject).frame = blast_context_to_frame(eBlastTypeBlastx, context) as i16;
-            (*subject).sequence =
+            subject.frame = blast_context_to_frame(eBlastTypeBlastx, context) as i16;
+            subject.sequence =
                 translation_buffer.after(frame_offsets.as_ref().unwrap()[context as usize] as usize);
-            (*subject).length = (frame_offsets.as_ref().unwrap()[(context + 1) as usize]
+            subject.length = (frame_offsets.as_ref().unwrap()[(context + 1) as usize]
                 - frame_offsets.as_ref().unwrap()[context as usize]
                 - 1) as i32;
-            if (*subject).length > 0 {
-                stat_length = (*subject).length;
+            if subject.length > 0 {
+                stat_length = subject.length;
             }
 
             /* perform per-context mask translation */
             if context == 0 {
                 /* first positive context */
                 i = 0;
-                while i < (*subject).seq_ranges.len() as u32 {
-                    (*subject).seq_ranges[i as usize].left =
+                while i < subject.seq_ranges.len() as u32 {
+                    subject.seq_ranges[i as usize].left =
                         backup.seq_ranges[i as usize].left / CODON_LENGTH;
-                    (*subject).seq_ranges[i as usize].right =
+                    subject.seq_ranges[i as usize].right =
                         backup.seq_ranges[i as usize].right / CODON_LENGTH;
                     i += 1;
                 }
             } else if context == 3 {
                 /* first negative context */
-                let length = (*subject).length;
-                for (range, whole) in (*subject).seq_ranges.iter_mut().rev().zip(&backup.seq_ranges) {
+                let length = subject.length;
+                for (range, whole) in subject.seq_ranges.iter_mut().rev().zip(&backup.seq_ranges) {
                     range.left = length - whole.right / CODON_LENGTH;
                     range.right = length - whole.left / CODON_LENGTH;
                 }
             }
         } else {
-            (*subject).frame = context as i16;
+            subject.frame = context as i16;
         }
 
         status = s_blast_search_engine_one_context(
             program_number,
             query,
-            &*query_info,
+            query_info,
             subject,
             orig_length,
             lookup,
@@ -838,11 +838,11 @@ pub fn s_blast_search_engine_core(
         status = blast_link_hsps(
             program_number,
             hsp_list_out.as_deref_mut(),
-            &*query_info,
-            (*subject).length,
+            query_info,
+            subject.length,
             gap_align.sbp(),
             hit_params.link_hsp_params.as_deref().unwrap(),
-            (*score_options).gapped_calculation,
+            score_options.gapped_calculation,
         );
     } else if blast_program_is_phi_blast(program_number) == 0
         && !(is_rps != 0 && gap_align.sbp().gbp.is_none())
@@ -858,10 +858,10 @@ pub fn s_blast_search_engine_core(
         }
         blast_hsp_list_get_evalues(
             program_number,
-            &*query_info,
+            query_info,
             stat_length,
             hsp_list_out.as_deref_mut(),
-            (*score_options).gapped_calculation,
+            score_options.gapped_calculation,
             is_rps,
             gap_align.sbp(),
             0.0,
@@ -873,7 +873,7 @@ pub fn s_blast_search_engine_core(
      * matrix_only_scoring is used.  -RMH-
      */
     if gap_align.sbp().matrix_only_scoring != 0 {
-        status = blast_hsp_list_reap_by_raw_score(hsp_list_out.as_deref_mut(), &*hit_options);
+        status = blast_hsp_list_reap_by_raw_score(hsp_list_out.as_deref_mut(), hit_options);
     } else {
         /* Discard HSPs that don't pass the e-value test. */
         status = s_blast_hsp_list_reap_by_prelim_evalue(hsp_list_out.as_deref_mut(), hit_params);
@@ -1073,8 +1073,8 @@ pub fn s_rps_preliminary_search_engine(
 ) -> i16 {
     let mut hsp_list: Option<Box<BlastHSPList>> = None;
     let mut status: i16 = 0;
-    let dbsize: i64;
-    let num_db_seqs: i32;
+    
+    
     let lookup = lookup_wrap.table::<BlastRPSLookupTable>();
     let mut concat_db = BLAST_SequenceBlk::default();
     let mut one_query_info: Option<Box<BlastQueryInfo>> = None;
@@ -1088,12 +1088,12 @@ pub fn s_rps_preliminary_search_engine(
     /* modify scoring and gap alignment structures for
     use with RPS blast. */
     gap_align.position_based = TRUE;
-    rps_psi_matrix_attach(gap_align.sbp_mut(), (*lookup).rps_pssm.clone(), (*lookup).alphabet_size);
+    rps_psi_matrix_attach(gap_align.sbp_mut(), lookup.rps_pssm.clone(), lookup.alphabet_size);
 
     /* the E-values are calculated with the first valid block */
     if hit_params.link_hsp_params.is_none() && gap_align.sbp().gbp.is_some() {
         let sbp = gap_align.sbp_mut();
-        let gapped_calculation = (*score_params.options).gapped_calculation;
+        let gapped_calculation = score_params.options.gapped_calculation;
         let first_valid = sbp.kbp_for(gapped_calculation).unwrap_or_default().iter().position(Option::is_some).unwrap_or(0);
         sbp.round_lambda_as_scaled(gapped_calculation, first_valid + 1, score_params.scale_factor);
     }
@@ -1101,8 +1101,8 @@ pub fn s_rps_preliminary_search_engine(
     /* determine the total number of residues in the db.
     This figure must also include one trailing NULL for
     each DB sequence */
-    num_db_seqs = blast_seq_src_get_num_seqs(seq_src);
-    dbsize = blast_seq_src_get_tot_len(seq_src) + num_db_seqs as i64;
+    let num_db_seqs: i32 = blast_seq_src_get_num_seqs(seq_src);
+    let dbsize: i64 = blast_seq_src_get_tot_len(seq_src) + num_db_seqs as i64;
     if dbsize > INT4_MAX as i64 {
         return -3;
     }
@@ -1277,13 +1277,13 @@ pub extern "C-unwind" fn s_adjust_subject_for_sra_search(hsp_list: &mut BlastHSP
 pub extern "C-unwind" fn s_get_minimum_subj_seq_len(lookup_wrap: &LookupTableWrap) -> i32 {
     let mut word_length: i32 = 1;
     if lookup_wrap.lut_type() == eAaLookupTable {
-        let lut: &BlastAaLookupTable;
-        lut = lookup_wrap.table();
-        word_length = (*lut).word_length;
+        
+        let lut: &BlastAaLookupTable = lookup_wrap.table();
+        word_length = lut.word_length;
     } else if lookup_wrap.lut_type() == eCompressedAaLookupTable {
-        let lut: &BlastCompressedAaLookupTable;
-        lut = lookup_wrap.table();
-        word_length = (*lut).word_length;
+        
+        let lut: &BlastCompressedAaLookupTable = lookup_wrap.table();
+        word_length = lut.word_length;
     }
     word_length * 3 + 2
 }
@@ -1339,7 +1339,7 @@ pub fn blast_preliminary_search_engine(
     let score_options = score_params.options;
     let hit_options = hit_params.options;
     let ext_options = ext_params.options;
-    let gapped_calculation: Boolean = (*score_options).gapped_calculation;
+    let gapped_calculation: Boolean = score_options.gapped_calculation;
     let mut itr: Box<BlastSeqSrcIterator>;
     let k_nucleotide: Boolean = blast_program_is_nucleotide(program_number);
 
@@ -1368,8 +1368,8 @@ pub fn blast_preliminary_search_engine(
         seq_src,
         lookup_wrap,
         &*word_params,
-        &*ext_options,
-        &*hit_options,
+        ext_options,
+        hit_options,
         query,
         &*query_info,
         &mut aux_struct,
@@ -1422,7 +1422,7 @@ pub fn blast_preliminary_search_engine(
 
     /* iterate over all subject sequences */
     while {
-        seq_arg.oid = blast_seq_src_iterator_next(seq_src, &mut *itr);
+        seq_arg.oid = blast_seq_src_iterator_next(seq_src, &mut itr);
         seq_arg.oid != BLAST_SEQSRC_EOF
     } {
         let mut stat_length: i32;
@@ -1454,9 +1454,9 @@ pub fn blast_preliminary_search_engine(
             status = blast_one_subject_update_parameters(
                 program_number,
                 seq_arg.seq.as_mut().unwrap().length as u32,
-                &*score_options,
+                score_options,
                 query_info,
-                &*sbp,
+                &sbp,
                 hit_params,
                 Some(&mut *word_params),
                 eff_len_params,
@@ -1475,7 +1475,7 @@ pub fn blast_preliminary_search_engine(
             calculate_link_hsp_cutoffs(
                 program_number,
                 &*query_info,
-                &*sbp,
+                &sbp,
                 hit_params.link_hsp_params.as_deref_mut(),
                 &*word_params,
                 db_length,
@@ -1539,7 +1539,7 @@ pub fn blast_preliminary_search_engine(
                     &*word_params,
                     &*hit_params,
                     &*query_info,
-                    &*sbp,
+                    &sbp,
                     score_params,
                     Some(seq_src),
                     gen_code_string,
@@ -1566,7 +1566,7 @@ pub fn blast_preliminary_search_engine(
                         hsp_list.as_deref_mut(),
                         &*query_info,
                         seq_arg.seq.as_mut().unwrap().length,
-                        &*sbp,
+                        &sbp,
                         hit_params.link_hsp_params.as_deref().unwrap(),
                         gapped_calculation,
                     );
@@ -1578,7 +1578,7 @@ pub fn blast_preliminary_search_engine(
                         hsp_list.as_deref_mut(),
                         gapped_calculation,
                         FALSE,
-                        &*sbp,
+                        &sbp,
                         0.0,
                         1.0,
                     );
@@ -1586,21 +1586,21 @@ pub fn blast_preliminary_search_engine(
                 /* Use score threshold rather than evalue if
                  * matrix_only_scoring is used.  -RMH-
                  */
-                if (*sbp).matrix_only_scoring != 0 {
-                    status = blast_hsp_list_reap_by_raw_score(hsp_list.as_deref_mut(), &*hit_params.options);
+                if sbp.matrix_only_scoring != 0 {
+                    status = blast_hsp_list_reap_by_raw_score(hsp_list.as_deref_mut(), hit_params.options);
                 } else {
                     status = s_blast_hsp_list_reap_by_prelim_evalue(hsp_list.as_deref_mut(), &*hit_params);
                 }
 
                 blast_hsp_list_reap_by_query_coverage(
                     hsp_list.as_deref_mut(),
-                    &*hit_params.options,
+                    hit_params.options,
                     &*query_info,
                     program_number,
                 );
                 /* Calculate and fill the bit scores, since there will be no
                 traceback stage where this can be done. */
-                blast_hsp_list_get_bit_scores(hsp_list.as_deref_mut(), gapped_calculation, &*sbp);
+                blast_hsp_list_get_bit_scores(hsp_list.as_deref_mut(), gapped_calculation, &sbp);
             }
 
             // This should only happen for sra searches
@@ -1638,13 +1638,12 @@ pub fn blast_preliminary_search_engine(
                 );
             }
 
-            if hit_params.low_score.is_some() {
+            if let Some(low_scores) = &mut hit_params.low_score {
                 let hsp_stream = hsp_stream.lock().unwrap_or_else(PoisonError::into_inner);
-                let low_scores = hit_params.low_score.as_mut().unwrap();
                 for (low_score, hit_list) in low_scores.iter_mut().zip(hsp_stream.results.hit_lists()) {
                     if let Some(hit_list) = hit_list && hit_list.heapified != 0 {
                         *low_score =
-                            MAX(*low_score as f64, (*hit_params.options).low_score_perc * hit_list.low_score as f64) as i32;
+                            MAX(*low_score as f64, hit_params.options.low_score_perc * hit_list.low_score as f64) as i32;
                     }
                 }
             }
@@ -1766,7 +1765,7 @@ pub fn blast_run_preliminary_search_with_interrupt(
     hsp_stream: &Mutex<BlastHSPStream>,
     diagnostics: &Mutex<BlastDiagnostics>,
     interrupt_search: TInterruptFnPtr,
-    mut progress_info: Option<&mut SBlastProgress>,
+    progress_info: Option<&mut SBlastProgress>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut score_params: Option<Box<BlastScoringParameters>> = None; /*< Scoring parameters */
@@ -1821,7 +1820,7 @@ pub fn blast_run_preliminary_search_with_interrupt(
         hsp_stream,
         &mut local_diagnostics,
         interrupt_search,
-        progress_info.as_deref_mut(),
+        progress_info,
     ) as i16;
     /* with the changes, which C makes in the structure of the caller */
     *sbp = gap_align.as_ref().unwrap().shared_sbp();
@@ -1959,7 +1958,7 @@ pub fn blast_run_full_search(
         pattern_blk,
         results,
         interrupt_search,
-        progress_info.as_deref_mut(),
+        progress_info,
     ) as i32;
     *sbp = gap_align.as_ref().unwrap().shared_sbp();
     if status != 0 {

@@ -770,16 +770,16 @@ pub extern "C-unwind" fn blast_mask_loc_protein_to_dna(
 }
 
 /// Used for qsort, compares two SeqLoc's by starting position.
-pub fn s_seq_range_sort_by_start_position(v1: &Box<BlastSeqLoc>, v2: &Box<BlastSeqLoc>) -> i32 {
+pub fn s_seq_range_sort_by_start_position(v1: &BlastSeqLoc, v2: &BlastSeqLoc) -> i32 {
     let loc1 = &v1.ssr;
     let loc2 = &v2.ssr;
 
     if loc1.left < loc2.left {
-        return -1;
+        -1
     } else if loc1.left > loc2.left {
-        return 1;
+        1
     } else {
-        return 0;
+        0
     }
 }
 
@@ -791,7 +791,7 @@ pub fn s_seq_range_sort_by_start_position(v1: &Box<BlastSeqLoc>, v2: &Box<BlastS
 pub extern "C-unwind" fn blast_seq_loc_combine(mask_loc: &mut Option<Box<BlastSeqLoc>>, link_value: i32) {
     /* Break up the list into an array of pointers and sort it */
     let mut ptrs = s_blast_seq_loc_list_to_array_of_pointers(mask_loc.take());
-    qsort_slice(&mut ptrs, s_seq_range_sort_by_start_position);
+    qsort_slice(&mut ptrs, |a, b| s_seq_range_sort_by_start_position(a, b));
 
     /* Merge the overlapping elements, and rebuild the linked list */
     let mut ptrs = ptrs.into_iter();
@@ -844,8 +844,8 @@ pub extern "C-unwind" fn blast_complement_mask_locations(
     while context <= query_info.last_context() {
         let mut first: Boolean = TRUE; /* Specifies beginning of query. */
         let mut last_interval_open: Boolean = TRUE; /* if TRUE last interval needs to be closed. */
-        let start_offset: i32;
-        let end_offset: i32;
+        
+        
         let mut filter_start: i32;
         let mut filter_end: i32;
         let mut left: i32 = 0;
@@ -856,8 +856,8 @@ pub extern "C-unwind" fn blast_complement_mask_locations(
             continue;
         }
 
-        start_offset = query_info.contexts()[context as usize].query_offset;
-        end_offset = query_info.contexts()[context as usize].query_length + start_offset - 1;
+        let start_offset: i32 = query_info.contexts()[context as usize].query_offset;
+        let end_offset: i32 = query_info.contexts()[context as usize].query_length + start_offset - 1;
         debug_assert!(start_offset <= end_offset);
 
         /* mask_loc NULL is simply the case that NULL was passed in, which we
@@ -1017,13 +1017,13 @@ pub fn s_get_filtering_locations_for_one_context(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut query_length: i32 = 0; /* Length of query described by SeqLocPtr. */
-    let context_offset: i32;
-    let buffer: &[u8]; /* holds sequence for plus strand or protein. */
+    
+     /* holds sequence for plus strand or protein. */
 
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
 
-    context_offset = query_info.contexts()[context as usize].query_offset;
+    let context_offset: i32 = query_info.contexts()[context as usize].query_offset;
 
     if query_info.contexts()[context as usize].is_valid == FALSE {
         return 0;
@@ -1031,7 +1031,7 @@ pub fn s_get_filtering_locations_for_one_context(
 
     query_length = query_info.contexts()[context as usize].query_length;
 
-    buffer = &query_blk.sequence[context_offset as usize..][..query_length.max(0) as usize];
+    let buffer: &[u8] = &query_blk.sequence[context_offset as usize..][..query_length.max(0) as usize];
 
     status = blast_set_up_filter(
         program_number,

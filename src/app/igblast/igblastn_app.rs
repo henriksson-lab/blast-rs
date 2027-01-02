@@ -545,7 +545,7 @@ impl CIgBlastnApp {
             None
         };
         if let Some(outfile) = outfile {
-            s_print_clonotypes(&outfile, &clone, total_input, ig_opts.m_IsProtein, args.get(kArgNumClonotype)?.as_integer()? as i32);
+            s_print_clonotypes(&outfile, &clone, total_input, ig_opts.m_IsProtein, args.get(kArgNumClonotype)?.as_integer()?);
             // `endl`
             outfile.flush();
 

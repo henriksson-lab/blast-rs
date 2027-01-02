@@ -1513,9 +1513,9 @@ pub fn s_seq_entropy(seq: &SSequence, window: i32, maxbogus: i32) -> Option<Vec<
 
     let first = downset as usize;
     let last = seq.length - upset as usize;
-    for i in first..=last {
+    for entropy in &mut h[first..=last] {
         if win.bogus <= maxbogus {
-            h[i] = win.entropy;
+            *entropy = win.entropy;
         }
         s_shift_win1(&mut win);
     }
@@ -1563,9 +1563,9 @@ pub fn s_find_high(i: i32, limit: i32, hicut: f64, h: &[f64]) -> i32 {
 /// @return log(n!)
 pub extern "C-unwind" fn s_lnfact(n: i32) -> f64 {
     if (n as usize) < size_of_val(&lnfact) / size_of::<f64>() {
-        return lnfact[n as usize];
+        lnfact[n as usize]
     } else {
-        return (n as f64 + 0.5) * log(n as f64) - n as f64 + 0.9189385332;
+        (n as f64 + 0.5) * log(n as f64) - n as f64 + 0.9189385332
     }
 }
 
@@ -1787,7 +1787,7 @@ pub fn s_aa20alpha_std() -> Alpha {
     let mut palpha = Alpha { alphasize: kAlphaSize as i32, lnalphasize: k_ln20, alphaindex: [20; 256], alphaflag: [true; 256] };
     let mut i = 0;
     for c in 0..k_char_set {
-        if c == 1 || c >= 3 && c <= 20 || c == 22 {
+        if c == 1 || (3..=20).contains(&c) || c == 22 {
             palpha.alphaflag[c] = false;
             palpha.alphaindex[c] = i;
             i += 1;

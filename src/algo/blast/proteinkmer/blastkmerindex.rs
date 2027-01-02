@@ -124,9 +124,7 @@ fn s_minhash_sequences(
 
         // save the kmers with the minimum hash values
         seq_hash[chunk_counter].resize(num_hashes + 1, 0);
-        for h in 0..num_hashes {
-            seq_hash[chunk_counter][h] = idx_tmp[h];
-        }
+        seq_hash[chunk_counter][..num_hashes].copy_from_slice(&idx_tmp[..num_hashes]);
         // Last spot is Query OID
         if version > 1 {
             seq_hash[chunk_counter][num_hashes] = q_oid;
@@ -177,26 +175,19 @@ fn s_minhash_sequences2(
         }
 
         let mut hash_values = vec![];
-        let mut idx_tmp = vec![0u32; num_hashes as usize];
         // for each kmer in the sequence,
         for i in &seq_kmer {
             let hashval = fnv_hash(*i);
             hash_values.push(hashval);
         } // end each kmer
         if hash_values.len() < num_hashes as usize {
-            let rem = 1 + num_hashes - hash_values.len() as i32;
-            let hashval = 0xffffffff; // Fill in empties
-            for _ in 0..rem {
-                hash_values.push(hashval);
-            }
+            hash_values.resize(num_hashes as usize + 1, 0xffffffff); // Fill in empties
         }
         hash_values.sort_unstable();
-        for i in 0..num_hashes as usize {
-            idx_tmp[i] = hash_values[i];
-        }
+        let idx_tmp = &hash_values[..num_hashes as usize];
 
         if !first_time {
-            let distance = blast_kmer_get_distance(&idx_tmp, &seq_hash[chunk_counter]);
+            let distance = blast_kmer_get_distance(idx_tmp, &seq_hash[chunk_counter]);
             if distance == 0 {
                 continue;
             }
@@ -207,9 +198,7 @@ fn s_minhash_sequences2(
 
         // save the kmers with the minimum hash values
         seq_hash[chunk_counter].resize(num_hashes as usize + 1, 0);
-        for h in 0..num_hashes as usize {
-            seq_hash[chunk_counter][h] = idx_tmp[h];
-        }
+        seq_hash[chunk_counter][..num_hashes as usize].copy_from_slice(idx_tmp);
         // Last spot is Query OID
         if version > 1 {
             seq_hash[chunk_counter][num_hashes as usize] = q_oid;
@@ -231,19 +220,18 @@ fn s_minhash_sequences2(
 /// LSH via Stanford PDF
 fn s_get_lsh_index_hashes(seq_hash: &[Vec<Vec<u32>>], lsh: &mut [Vec<u32>], q_oid: i32, num_bands: i32, num_rows: i32, total_chunks: &mut i32, unique_hash: &mut [u8]) {
     let seq_hash = &seq_hash[q_oid as usize];
-    let num_chunks = seq_hash.len();
     let num_rows = num_rows as usize;
-    for n in 0..num_chunks {
+    for chunk_hash in seq_hash {
         for b in 0..num_bands as usize {
             let mut key = [0u8; 9];
             for r in 0..num_rows {
-                key[r * 4..r * 4 + 4].copy_from_slice(&seq_hash[n][b * num_rows + r].to_le_bytes());
+                key[r * 4..r * 4 + 4].copy_from_slice(&chunk_hash[b * num_rows + r].to_le_bytes());
             }
             key[8] = b as u8;
-            let foo = do_pearson_hash(&key);
-            unique_hash[foo as usize] = 1;
-            if foo != 0 {
-                lsh[foo as usize].push(*total_chunks as u32);
+            let lsh_hash = do_pearson_hash(&key);
+            unique_hash[lsh_hash as usize] = 1;
+            if lsh_hash != 0 {
+                lsh[lsh_hash as usize].push(*total_chunks as u32);
             }
         }
         *total_chunks += 1;
@@ -255,19 +243,17 @@ fn s_get_lsh_index_hashes2(seq_hash: &[Vec<Vec<u32>>], lsh: &mut [Vec<u32>], q_o
     let max = 4 * num_k as usize + 1;
     let mut key = vec![0u8; max];
     let seq_hash = &seq_hash[q_oid as usize];
-    let num_chunks = seq_hash.len();
-    for n in 0..num_chunks {
-        for r in 0..num_l as usize {
-            for i in 0..num_k as usize {
-                let temp_index = kvector[r][i];
-                let temp_hash = seq_hash[n][temp_index as usize];
+    for chunk_hash in seq_hash {
+        for (r, kvalues) in kvector.iter().enumerate().take(num_l as usize) {
+            for (i, &temp_index) in kvalues.iter().enumerate().take(num_k as usize) {
+                let temp_hash = chunk_hash[temp_index as usize];
                 key[i * 4..i * 4 + 4].copy_from_slice(&temp_hash.to_le_bytes());
             }
             key[max - 1] = r as u8;
-            let foo = do_pearson_hash(&key);
-            unique_hash[foo as usize] = 1;
-            if foo != 0 {
-                lsh[foo as usize].push(*total_chunks as u32);
+            let lsh_hash = do_pearson_hash(&key);
+            unique_hash[lsh_hash as usize] = 1;
+            if lsh_hash != 0 {
+                lsh[lsh_hash as usize].push(*total_chunks as u32);
             }
         }
         *total_chunks += 1;
@@ -277,32 +263,31 @@ fn s_get_lsh_index_hashes2(seq_hash: &[Vec<Vec<u32>>], lsh: &mut [Vec<u32>], q_o
 /// One hash function LSH ala Stanford, but add extra rows
 fn s_get_lsh_index_hashes5(seq_hash: &[Vec<Vec<u32>>], lsh: &mut [Vec<u32>], q_oid: i32, num_hashes: i32, num_rows: i32, total_chunks: &mut i32, unique_hash: &mut [u8]) {
     let seq_hash = &seq_hash[q_oid as usize];
-    let num_chunks = seq_hash.len();
     let num_hash_max = num_hashes - num_rows + 1;
     let num_rows = num_rows as usize;
 
-    for n in 0..num_chunks {
+    for chunk_hash in seq_hash {
         for b in 0..num_hash_max {
             let mut key = [0u8; 12]; // 12 assumes numRows is 3 or less.
             for r in 0..num_rows {
-                key[r * 4..r * 4 + 4].copy_from_slice(&seq_hash[n][b as usize + r].to_le_bytes());
+                key[r * 4..r * 4 + 4].copy_from_slice(&chunk_hash[b as usize + r].to_le_bytes());
             }
-            let foo = do_pearson_hash(&key[..4 * num_rows]);
-            unique_hash[foo as usize] = 1;
-            if foo != 0 {
-                lsh[foo as usize].push(*total_chunks as u32);
+            let lsh_hash = do_pearson_hash(&key[..4 * num_rows]);
+            unique_hash[lsh_hash as usize] = 1;
+            if lsh_hash != 0 {
+                lsh[lsh_hash as usize].push(*total_chunks as u32);
             }
         }
         for b in 0..num_hash_max - 1 {
             let mut key = [0u8; 8]; // 8 assumes 2 or less.
             for r in 0..num_rows {
-                let temp_hash = seq_hash[n][b as usize + 2 * r];
+                let temp_hash = chunk_hash[b as usize + 2 * r];
                 key[r * 4..r * 4 + 4].copy_from_slice(&temp_hash.to_le_bytes());
             }
-            let foo = do_pearson_hash(&key[..4 * num_rows]);
-            unique_hash[foo as usize] = 1;
-            if foo != 0 {
-                lsh[foo as usize].push(*total_chunks as u32);
+            let lsh_hash = do_pearson_hash(&key[..4 * num_rows]);
+            unique_hash[lsh_hash as usize] = 1;
+            if lsh_hash != 0 {
+                lsh[lsh_hash as usize].push(*total_chunks as u32);
             }
         }
         *total_chunks += 1;
@@ -499,10 +484,7 @@ impl CBlastKmerBuildIndex {
         }
         drop(unique_hash);
 
-        let mut lsh_match_size: u64 = 0;
-        for index in 0..kSizeLSH as usize - 1 {
-            lsh_match_size += lsh[index].len() as u64;
-        }
+        let lsh_match_size: u64 = lsh[..kSizeLSH as usize - 1].iter().map(|l| l.len() as u64).sum();
         // End of the LSH matches (NOT the LSH array)
         let lsh_match_end: u64 = 4 * lsh_match_size + start_lsh as u64 + 8 * kSizeLSH as u64;
         index_file.write(&lsh_match_end.to_le_bytes());
@@ -521,11 +503,11 @@ impl CBlastKmerBuildIndex {
 
         if self.m_Version < 3 {
             // Random numbers used for the hash functions.
-            for i in 0..self.m_NumHashFct as usize {
-                index_file.write(&a[i].to_le_bytes());
+            for i in &a[..self.m_NumHashFct as usize] {
+                index_file.write(&i.to_le_bytes());
             }
-            for i in 0..self.m_NumHashFct as usize {
-                index_file.write(&b[i].to_le_bytes());
+            for i in &b[..self.m_NumHashFct as usize] {
+                index_file.write(&i.to_le_bytes());
             }
         } else {
             let mut i = 1; // i must be lower than 2*m_NumHashFct
@@ -551,11 +533,10 @@ impl CBlastKmerBuildIndex {
         }
 
         if self.m_Version == 2 {
-            for i in 0..self.m_Samples as usize {
-                let temp = &kvector[i];
+            for temp in &kvector[..self.m_Samples as usize] {
                 // values <= number of hash functions.
-                for j in 0..self.m_RowsPerBand as usize {
-                    index_file.write(&temp[j].to_le_bytes()[..1]);
+                for i in &temp[..self.m_RowsPerBand as usize] {
+                    index_file.write(&i.to_le_bytes()[..1]);
                 }
             }
             // Need to have multiple of 8 bytes.
@@ -568,19 +549,17 @@ impl CBlastKmerBuildIndex {
 
         let mut lsh_offset: u64 = start_lsh as u64 + 8 * kSizeLSH as u64;
         const kNoValue: u64 = 0; // StartLSH is greater than zero, so this is OK.
-        for index in 0..kSizeLSH as usize - 1 {
-            if lsh[index].is_empty() {
+        for matches in &lsh[..kSizeLSH as usize - 1] {
+            if matches.is_empty() {
                 index_file.write(&kNoValue.to_le_bytes());
             } else {
                 index_file.write(&lsh_offset.to_le_bytes());
             }
-            lsh_offset += 4 * lsh[index].len() as u64;
+            lsh_offset += 4 * matches.len() as u64;
         }
         index_file.write(&lsh_offset.to_le_bytes()); // Last one, sentinel
-        for index in 0..kSizeLSH as usize - 1 {
-            for i in &lsh[index] {
-                index_file.write(&i.to_le_bytes());
-            }
+        for i in lsh[..kSizeLSH as usize - 1].iter().flatten() {
+            index_file.write(&i.to_le_bytes());
         }
 
         index_file.flush();
@@ -601,29 +580,28 @@ impl CBlastKmerBuildIndex {
             width = 4;
         }
 
-        for q_oid in 0..num_seqs as usize {
-            let num_chunks = seq_hash[q_oid].len();
-            for n in 0..num_chunks {
+        for chunks in &seq_hash[..num_seqs as usize] {
+            for chunk_hash in chunks {
                 let mut tmp_hash: Vec<u32> = vec![];
-                for b in 0..self.m_NumHashFct as usize {
+                for &hash in &chunk_hash[..self.m_NumHashFct as usize] {
                     if width == 2 {
-                        let hash_val = pearson_hash_int2short(seq_hash[q_oid][n][b], kSeed1, kSeed2);
+                        let hash_val = pearson_hash_int2short(hash, kSeed1, kSeed2);
                         tmp_hash.push(hash_val as u32);
                     } else if width == 1 {
-                        let hash_val = pearson_hash_int2byte(seq_hash[q_oid][n][b], kSeed1);
+                        let hash_val = pearson_hash_int2byte(hash, kSeed1);
                         tmp_hash.push(hash_val as u32);
                     } else {
-                        tmp_hash.push(seq_hash[q_oid][n][b]);
+                        tmp_hash.push(hash);
                     }
                 }
                 if self.m_Version == 3 {
                     tmp_hash.sort_unstable();
                 }
 
-                for b in 0..self.m_NumHashFct as usize {
-                    data_file.write(&tmp_hash[b].to_le_bytes()[..width as usize]);
+                for hash in &tmp_hash {
+                    data_file.write(&hash.to_le_bytes()[..width as usize]);
                 }
-                data_file.write(&seq_hash[q_oid][n][self.m_NumHashFct as usize].to_le_bytes()); // OID in the last slot
+                data_file.write(&chunk_hash[self.m_NumHashFct as usize].to_le_bytes()); // OID in the last slot
             }
         }
     }

@@ -121,7 +121,7 @@ fn s_convert_v4_to_v5(input_idx_fname: &string, output_idx_basename: &string, lm
     // Read the database version
     let dbver = get_std_ord(&mut read_offset);
     debug_assert!(dbver == 4);
-    out.write_int4(eBDB_Version5 as i32);
+    out.write_int4(eBDB_Version5);
 
     // Read the molecule type
     let mol_type = get_std_ord(&mut read_offset);
@@ -275,12 +275,9 @@ impl CBlastdbConvertApp {
             let mut output_vol = output_name.clone();
 
             if new_index && use_index_in_filename {
-                let mut zero_padding = string::new();
                 let path_size_str = paths.len().to_string();
                 let l = path_size_str.len().max(2);
-                for _ in vol_num.len()..l {
-                    zero_padding.push(b'0');
-                }
+                let zero_padding = vec![b'0'; l.saturating_sub(vol_num.len())];
                 output_vol.extend(STR!(".", zero_padding, vol_num));
             } else if use_index_in_filename {
                 let mut parts: Vec<string> = Vec::new();

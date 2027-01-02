@@ -390,7 +390,7 @@ impl CMakeProfileDBApp {
         arg_desc.set_current_group("Output options");
         arg_desc.add_optional_key(kOutDbName, "database_name", STR!("Name of database to be created\n", dflt), eString)?;
         arg_desc.add_default_key("blastdb_version", "version", "Version of BLAST database to be created", eInteger, eBDB_Version5.to_string())?;
-        arg_desc.set_constraint("blastdb_version", CArgAllow_Integers::new(eBDB_Version4 as i32, eBDB_Version5 as i32))?;
+        arg_desc.set_constraint("blastdb_version", CArgAllow_Integers::new(eBDB_Version4, eBDB_Version5))?;
         arg_desc.add_default_key(kMaxSmpFilesPerVol, "max_smp_files_per_vol", "Maximum number of SMP files per DB volume", eInteger, kDefaultMaxSmpFilesPerVol.to_string())?;
         arg_desc.add_default_key(kOutDbType, "output_db_type", "Output database type: cobalt, delta, rps", eString, kDefaultOutDbType)?;
         arg_desc.set_constraint(kOutDbType, CArgAllow_Strings::new(&[kOutDbRps, kOutDbCobalt, kOutDbDelta]))?;
@@ -479,7 +479,7 @@ impl CMakeProfileDBApp {
             self.m_UseModelThreshold = false;
         }
 
-        self.m_DbVer = if args.get("blastdb_version")?.as_integer()? == eBDB_Version4 as i32 { eBDB_Version4 } else { eBDB_Version5 };
+        self.m_DbVer = if args.get("blastdb_version")?.as_integer()? == eBDB_Version4 { eBDB_Version4 } else { eBDB_Version5 };
 
         if args.is_set("taxid") {
             debug_assert!(!args.is_set("taxid_map"));
@@ -755,9 +755,8 @@ impl CMakeProfileDBApp {
     fn x_update_cobalt(&self, rps_db_info: &mut CRPS_DbInfo, pssm_p: &CPssmWithParameters) -> Result<(), CException> {
         let pssm = &pssm_p.pssm;
         let block_list = &CUnassignedMember::get(&CUnassignedMember::get(&pssm_p.params, "CPssmWithParameters::GetParams()", "NCBI-ScoreMat::PssmWithParameters.params")?.constraints, "CPssmParameters::GetConstraints()", "NCBI-ScoreMat::PssmParameters.constraints")?.blocks;
-        let mut count = 0;
 
-        for block in block_list {
+        for (count, block) in block_list.iter().enumerate() {
             let mut seq_id_str = STR!("id", count.to_string());
             if let Some(CSeq_entry::e_Seq(seq)) = &pssm.query
                 && let Some(descr_list) = &seq.descr
@@ -772,8 +771,6 @@ impl CMakeProfileDBApp {
             rps_db_info.blocks_file.write(&STR!(count.to_string(), "\t"));
             rps_db_info.blocks_file.write(&STR!(block.start.to_string(), "\t"));
             rps_db_info.blocks_file.write(&STR!(block.stop.to_string(), "\n"));
-
-            count += 1;
         }
         Ok(())
     }
@@ -936,8 +933,7 @@ impl CMakeProfileDBApp {
         } else {
             // Change the lookup table format to match that of the legacy BLAST lookup table
             let (cells, overflow) = lut.bones_mut::<AaLookupBackboneCell>();
-            let mut header = BlastRPSLookupFileHeader::default();
-            header.magic_number = RPS_DATABASE_VERSION;
+            let mut header = BlastRPSLookupFileHeader { magic_number: RPS_DATABASE_VERSION, ..Default::default() };
 
             // for each lookup table cell
             let mut cursor = 0i32;

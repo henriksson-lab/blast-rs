@@ -114,9 +114,9 @@ pub fn gap_add_to_bitset(dest: &mut bit_block, buf: &[u16], len: usize) {
 pub fn gap_restore_mins(buf: &mut [u16], min0: u16, min1: u16) {
     let pend = (buf[0] >> 3) as usize;
     let mut delta_acc = 0u16;
-    for i in 1..pend {
+    for (i, end) in buf.iter_mut().enumerate().take(pend).skip(1) {
         let min = if i % 2 == 1 { min0 } else { min1 };
-        buf[i] = buf[i].wrapping_add(min).wrapping_add(delta_acc);
+        *end = end.wrapping_add(min).wrapping_add(delta_acc);
         delta_acc = delta_acc.wrapping_add(min);
     }
 }

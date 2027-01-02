@@ -453,11 +453,10 @@ fn s_select(s: &mut SOCK_struct, poll: &mut SSOCK_Poll, tv: Option<timeval>, asi
     loop {
         /* optionally auto-resume if interrupted */
         let mut bitset = 0;
-        if event & eIO_Write != 0 {
-            if s.w_status != eIO_Closed {
+        if event & eIO_Write != 0
+            && s.w_status != eIO_Closed {
                 bitset |= net::POLL_WRITE;
             }
-        }
         if !(event == eIO_Write && (asis || s.r_on_w == eOff || (s.r_on_w == eDefault && s_ReadOnWrite != eOn))) {
             if s.r_status != eIO_Closed && !s.eof {
                 bitset |= net::POLL_READ;
@@ -782,8 +781,8 @@ fn s_read(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize, peek: i32) ->
             continue;
         }
 
-        let x_save;
-        if peek >= 0 {
+        
+        let x_save = if peek >= 0 {
             x_todo = size - *n_read;
             if x_todo > x_read {
                 x_todo = x_read;
@@ -791,10 +790,10 @@ fn s_read(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize, peek: i32) ->
             if !p_buf.is_empty() {
                 buf[*n_read..*n_read + x_todo].copy_from_slice(&p_buf[..x_todo]);
             }
-            x_save = if peek != 0 { x_read } else { x_read - x_todo };
+            if peek != 0 { x_read } else { x_read - x_todo }
         } else {
-            x_save = x_read;
-        }
+            x_read
+        };
         if x_save != 0 {
             /* store the newly read/excess data in the internal input buffer */
             if p_buf.is_empty() {
@@ -1227,8 +1226,8 @@ fn s_close(s: &mut SOCK_struct, abort: i32, mut keep: TSOCK_Keep) -> EIO_Status 
         let _ = sock.set_nonblocking(false);
     }
 
-    if (abort != 0 && abort < 2) || !s.keep {
-        if let Some(sock) = s.sock.take()
+    if ((abort != 0 && abort < 2) || !s.keep)
+        && let Some(sock) = s.sock.take()
             && let Err(error) = net::close(sock)
         {
             /* error; (the original tries again if a signal came, which closes what another thread may have opened meanwhile) */
@@ -1241,7 +1240,6 @@ fn s_close(s: &mut SOCK_struct, abort: i32, mut keep: TSOCK_Keep) -> EIO_Status 
                 status = if error == net::ETIMEDOUT { eIO_Timeout } else { eIO_Unknown };
             }
         }
-    }
 
     s.myport = 0;
     status
@@ -1323,13 +1321,13 @@ fn s_connect(s: &mut SOCK_struct, host: &[u8], port: u16, timeout: Option<STimeo
     }
 
     if error != 0 && ((n == 0 && error != net::EINPROGRESS) || (n != 0 && error != net::EALREADY)) && error != net::EWOULDBLOCK {
-        let status;
-        if error != net::EINTR {
+        
+        let status = if error != net::EINTR {
             log_errno(Some(s), 25, if s.log != eOff { eLOG_Error } else { eLOG_Trace }, error, b"[SOCK::Connect]  Failed connect()");
-            status = if error == net::ECONNREFUSED { eIO_Closed } else { eIO_Unknown };
+            if error == net::ECONNREFUSED { eIO_Closed } else { eIO_Unknown }
         } else {
-            status = eIO_Interrupt;
-        }
+            eIO_Interrupt
+        };
         s_close(s, -1 /* internal abort */, fSOCK_KeepNone);
         return status; /* error */
     }
