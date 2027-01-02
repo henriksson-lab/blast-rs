@@ -358,7 +358,7 @@ pub struct BlastHSPCullingData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe fn s_blast_hsp_culling_init(data: &mut BlastHSPCullingData, _results: *mut BlastHSPResults) -> i32 {
+pub unsafe fn s_blast_hsp_culling_init(data: &mut BlastHSPCullingData, _results: &BlastHSPResults) -> i32 {
     let cull_data: *mut BlastHSPCullingData = data;
     (*cull_data).c_tree = Some(CArray::with_defaults((*cull_data).num_contexts as usize));
     0
@@ -450,7 +450,7 @@ pub unsafe fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_resu
                     best_evalue = MIN((**(*list).hsps_ptr().offset(id as isize)).evalue, best_evalue);
                     id += 1;
                 }
-                blast_hsp_list_sort_by_score(list);
+                blast_hsp_list_sort_by_score(list.as_mut());
                 (*list).best_evalue = best_evalue;
                 worst_evalue = MAX(worst_evalue, best_evalue);
                 low_score = MIN((**(*list).hsps_ptr().add(0)).score, low_score);
@@ -470,17 +470,17 @@ pub unsafe fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_resu
 /// the culling function.
 /// @param data To store results to [in][out]
 /// @param hsplist Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: *mut BlastHSPList) -> i32 {
+pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: Option<&mut BlastHSPList>) -> i32 {
     let cull_data = data;
     let params: BlastHSPCullingParams = **cull_data.params.as_ref().unwrap();
     let query_info = &*cull_data.query_info;
     let is_blastn = params.program == eBlastTypeBlastn;
-    if hsp_list.is_null() {
+    let Some(hsp_list) = hsp_list else {
         return 0;
-    }
+    };
 
-    let sid = (*hsp_list).oid;
-    for hsp in (*hsp_list).hsps_mut() {
+    let sid = hsp_list.oid;
+    for hsp in hsp_list.hsps_mut() {
         /* wrap the hsp with a LinkedHSP structure */
         let hsp = hsp.take().unwrap();
         let cid = if is_blastn { hsp.context - hsp.context % NUM_STRANDS } else { hsp.context };
@@ -520,51 +520,51 @@ pub unsafe fn s_blast_hsp_culling_new(params: Box<BlastHSPCullingParams>, query_
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
 pub unsafe fn s_blast_hsp_culling_pipe_run(
     data: &mut BlastHSPCullingData,
-    results: *mut BlastHSPResults,
+    results: &mut BlastHSPResults,
 ) -> i32 {
     let mut qid: i32;
     let mut sid: i32;
     let mut num_list: i32;
     let mut hsp_list: *mut BlastHSPList = null_mut();
-    s_blast_hsp_culling_init(data, results);
+    s_blast_hsp_culling_init(data, &*results);
     qid = 0;
-    while qid < (*results).num_queries {
-        if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
+    while qid < results.num_queries {
+        if (*results.hit_lists_ptr().offset(qid as isize)).is_null() {
             qid += 1;
             continue;
         }
-        num_list = (**(*results).hit_lists_ptr().offset(qid as isize)).hsplist_count;
+        num_list = (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count;
         sid = 0;
         while sid < num_list {
-            hsp_list = *(**(*results).hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize);
-            blast_hsp_list_sort_by_evalue(hsp_list);
+            hsp_list = *(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize);
+            blast_hsp_list_sort_by_evalue(hsp_list.as_mut());
             (*hsp_list).best_evalue = (**(*hsp_list).hsps_ptr().add(0)).evalue;
             sid += 1;
         }
-        blast_hit_list_sort_by_evalue(*(*results).hit_lists_ptr().offset(qid as isize));
+        blast_hit_list_sort_by_evalue(*results.hit_lists_ptr().offset(qid as isize));
         qid += 1;
     }
 
     qid = 0;
-    while qid < (*results).num_queries {
-        if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
+    while qid < results.num_queries {
+        if (*results.hit_lists_ptr().offset(qid as isize)).is_null() {
             qid += 1;
             continue;
         }
-        num_list = (**(*results).hit_lists_ptr().offset(qid as isize)).hsplist_count;
+        num_list = (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count;
         sid = 0;
         while sid < num_list {
             s_blast_hsp_culling_run(
                 data,
-                *(**(*results).hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize),
+                (*(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize)).as_mut(),
             );
-            *(**(*results).hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize) =
+            *(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize) =
                 null_mut();
             sid += 1;
         }
-        (**(*results).hit_lists_ptr().offset(qid as isize)).hsplist_count = 0;
-        blast_hit_list_free(*(*results).hit_lists_ptr().offset(qid as isize));
-        *(*results).hit_lists_ptr().offset(qid as isize) = null_mut();
+        (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count = 0;
+        blast_hit_list_free(*results.hit_lists_ptr().offset(qid as isize));
+        *results.hit_lists_ptr().offset(qid as isize) = null_mut();
         qid += 1;
     }
     s_blast_hsp_culling_final(data, results);
@@ -588,17 +588,17 @@ pub unsafe fn s_blast_hsp_culling_pipe_new(params: Box<BlastHSPCullingParams>, q
 }
 
 /// The following are exported functions to be used by APP
-pub unsafe extern "C-unwind" fn blast_hsp_culling_params_new(
-    hit_options: *const BlastHitSavingOptions,
-    culling_opts: *const BlastHSPCullingOptions,
+pub extern "C-unwind" fn blast_hsp_culling_params_new(
+    hit_options: &BlastHitSavingOptions,
+    culling_opts: &BlastHSPCullingOptions,
     composition_based_stats: i32,
     gapped_calculation: Boolean,
 ) -> Box<BlastHSPCullingParams> {
     let collector_params =
-        blast_hsp_collector_params_new(hit_options, composition_based_stats, gapped_calculation).unwrap();
+        blast_hsp_collector_params_new(Some(hit_options), composition_based_stats, gapped_calculation).unwrap();
 
     Box::new(BlastHSPCullingParams {
-        culling_max: (*culling_opts).max_hits,
+        culling_max: culling_opts.max_hits,
         prelim_hitlist_size: collector_params.prelim_hitlist_size,
         hsp_num_max: collector_params.hsp_num_max,
         program: collector_params.program,

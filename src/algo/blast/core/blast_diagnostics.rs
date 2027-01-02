@@ -74,22 +74,25 @@ pub struct BlastDiagnostics {
 }
 
 /// Fill data in the ungapped hits diagnostics structure
-pub unsafe extern "C-unwind" fn blast_ungapped_stats_update(
-    ungapped_stats: *mut BlastUngappedStats,
+pub extern "C-unwind" fn blast_ungapped_stats_update(
+    ungapped_stats: Option<&mut BlastUngappedStats>,
     total_hits: i32,
     extended_hits: i32,
     saved_hits: i32,
 ) {
-    if ungapped_stats.is_null() || total_hits == 0 {
+    let Some(ungapped_stats) = ungapped_stats else {
+        return;
+    };
+    if total_hits == 0 {
         return;
     }
 
-    (*ungapped_stats).lookup_hits += total_hits as i64;
-    (*ungapped_stats).num_seqs_lookup_hits += 1;
-    (*ungapped_stats).init_extends += extended_hits;
-    (*ungapped_stats).good_init_extends += saved_hits;
+    ungapped_stats.lookup_hits += total_hits as i64;
+    ungapped_stats.num_seqs_lookup_hits += 1;
+    ungapped_stats.init_extends += extended_hits;
+    ungapped_stats.good_init_extends += saved_hits;
     if saved_hits > 0 {
-        (*ungapped_stats).num_seqs_passed += 1;
+        ungapped_stats.num_seqs_passed += 1;
     }
 }
 

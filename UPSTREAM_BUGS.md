@@ -963,3 +963,18 @@ The right overhang of the second alignment is copied over that of the first, but
 Where the query and the V gene differ, the function looks for a gap in `m_SubjectSeq[i]` instead of `m_VAlign[i]`. That is the subject of the alignment that was set last, and it may be shorter, so this also reads past its end. The answer decides whether a mismatch or a gap is counted and where the domain ends. That changes the identity.
 
 IgBLAST 1.22.0, `-outfmt 19 -clonotype_out`, the same command 25 times: the minimum, maximum and mean identity of one clonotype were 87.6, 87.6, 87.6 in 21 runs, 87.1, 87.6, 87.5 in 2 and 87.1, 87.2, 87.2 in 2. That the line above is the cause follows from reading the code. The port uses the same string but takes a position after its end as no gap, and gave the first result in 25 of 25 runs. Suggested fix: use `m_VAlign[i]`.
+
+### BLAST-B074: rpsblast and rpstblastn confuse a profile saved by psiblast with the query
+- Type: logic
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: reproduced
+
+`psiblast -out_pssm` names the sequence of the profile `Query_1` (a local ID) if the query has none of its own. `makeprofiledb` keeps that name, and `rpsblast` and `rpstblastn` give their first query the same one. The sequence of the profile is then taken from the query.
+
+`psiblast -query q.fa -db p -num_iterations 2 -out_pssm p.smp -save_pssm_after_last_round`, `makeprofiledb -in p.pn -dbtype rps`, then `rpsblast`: the subject line shows the residues of the query where the two differ. With `rpstblastn -outfmt 0` the subject line has nucleotides, and `-outfmt 6` ends with `CSeq_align::CreateTranslatedDensegFromNADenseg(): Widths already exist for the original alignment`. After a change of the name in the file to `profile1` all three are right. Suggested fix: another prefix for the local IDs of one of them, or an error from `makeprofiledb`.

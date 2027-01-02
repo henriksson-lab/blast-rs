@@ -43,7 +43,7 @@ type CSeqDBAliasStack = Vec<string>;
 
 /// Combined alias files (`index.alx`) and a cache of path lookups.
 pub struct CSeqDBAliasSets {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     /// For each combined file the contents of its alias files, by name
     m_groups: BTreeMap<string, BTreeMap<string, string>>,
     /// Resolved paths by database name; empty if not found
@@ -51,8 +51,8 @@ pub struct CSeqDBAliasSets {
 }
 
 impl CSeqDBAliasSets {
-    pub fn new(atlas: &'static CSeqDBAtlas) -> Self {
-        CSeqDBAliasSets { m_atlas: atlas, m_groups: BTreeMap::new(), m_path_lookup: BTreeMap::new() }
+    pub fn new(atlas: &Arc<CSeqDBAtlas>) -> Self {
+        CSeqDBAliasSets { m_atlas: atlas.clone(), m_groups: BTreeMap::new(), m_path_lookup: BTreeMap::new() }
     }
 
     /// Resolve a path that has its extension.
@@ -69,7 +69,7 @@ impl CSeqDBAliasSets {
         let resolved = match self.m_path_lookup.get(dbname) {
             Some(r) => r.clone(),
             None => {
-                let r = seq_db_find_blast_db_path(dbname, dbtype, None, exact, self.m_atlas)?;
+                let r = seq_db_find_blast_db_path(dbname, dbtype, None, exact, &self.m_atlas)?;
                 self.m_path_lookup.insert(dbname.clone(), r.clone());
                 r
             }
@@ -115,7 +115,7 @@ impl CSeqDBAliasSets {
     fn x_read_alias_set_file(&mut self, aset_path: &CSeqDB_Path) -> Result<(), CException> {
         let key = b"ALIAS_FILE";
 
-        let lease = CSeqDBFileMemMap::from_filename(self.m_atlas, aset_path.get_path_s())?;
+        let lease = CSeqDBFileMemMap::from_filename(&self.m_atlas, aset_path.get_path_s())?;
         let data = lease.get_file_data();
 
         // Offsets are stored as a series of start/end pairs, with the end of file added at the
@@ -258,7 +258,7 @@ fn s_sort_volumes(vols: &mut Vec<string>) {
 
 /// A node of the tree of alias files. The top node stands for the names that the user gave.
 pub struct CSeqDBAliasNode {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     /// The common prefix for the DB paths.
     m_dbpath: CSeqDB_DirName,
     /// List of name/value pairs from this alias file.
@@ -282,9 +282,9 @@ pub struct CSeqDBAliasNode {
 }
 
 impl CSeqDBAliasNode {
-    fn x_blank(atlas: &'static CSeqDBAtlas, dbpath: CSeqDB_DirName, this_name: CSeqDB_Path, expand_links: bool) -> Self {
+    fn x_blank(atlas: &Arc<CSeqDBAtlas>, dbpath: CSeqDB_DirName, this_name: CSeqDB_Path, expand_links: bool) -> Self {
         CSeqDBAliasNode {
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_dbpath: dbpath,
             m_values: TVarList::new(),
             m_vol_names: Vec::new(),
@@ -299,7 +299,7 @@ impl CSeqDBAliasNode {
     }
 
     /// The top node.
-    pub fn new(atlas: &'static CSeqDBAtlas, dbname_list: &string, prot_nucl: u8, alias_sets: &mut CSeqDBAliasSets, expand_links: bool) -> Result<Self, CException> {
+    pub fn new(atlas: &Arc<CSeqDBAtlas>, dbname_list: &string, prot_nucl: u8, alias_sets: &mut CSeqDBAliasSets, expand_links: bool) -> Result<Self, CException> {
         let mut node = Self::x_blank(atlas, CSeqDB_DirName::new(&b".".to_vec()), CSeqDB_Path::new(&b"-".to_vec()), expand_links);
         node.m_has_gi_mask = true;
 
@@ -325,7 +325,7 @@ impl CSeqDBAliasNode {
 
     /// The node of an alias file.
     fn x_new_sub_node(
-        atlas: &'static CSeqDBAtlas,
+        atlas: &Arc<CSeqDBAtlas>,
         dbpath: CSeqDB_DirName,
         dbname: &CSeqDB_BaseName,
         prot_nucl: u8,
@@ -401,7 +401,7 @@ impl CSeqDBAliasNode {
                 let mut search_path = string::new();
                 let input_path = db_path.find_base_path().as_slice().to_vec();
 
-                seq_db_find_blast_db_path(&input_path, prot_nucl, Some(&mut search_path), false, self.m_atlas)?;
+                seq_db_find_blast_db_path(&input_path, prot_nucl, Some(&mut search_path), false, &self.m_atlas)?;
 
                 let msg = STR!(
                     "No alias or index file found for ",
@@ -464,7 +464,7 @@ impl CSeqDBAliasNode {
     /// Read the alias file, from a combined file if that has it.
     fn x_read_values(&mut self, alias_sets: &mut CSeqDBAliasSets) -> Result<(), CException> {
         let path = self.m_this_name.get_path_s();
-        let lease = CSeqDBFileMemMap::from_filename(self.m_atlas, path)?;
+        let lease = CSeqDBFileMemMap::from_filename(&self.m_atlas, path)?;
 
         let data = match alias_sets.read_alias_file(&self.m_this_name)? {
             Some(file_data) => &file_data[..],
@@ -497,7 +497,7 @@ impl CSeqDBAliasNode {
         let (dirname, basename) =
             (CSeqDB_DirName::from_substring(&node_path.find_dir_name()), CSeqDB_BaseName::from_substring(&node_path.find_base_name()));
 
-        let subnode = Self::x_new_sub_node(self.m_atlas, dirname, &basename, prot_nucl, recurse, alias_sets, self.m_expand_links)?;
+        let subnode = Self::x_new_sub_node(&self.m_atlas, dirname, &basename, prot_nucl, recurse, alias_sets, self.m_expand_links)?;
 
         self.m_sub_nodes.push(subnode);
         Ok(())
@@ -1083,7 +1083,7 @@ macro_rules! DEFINE_CACHED_VALUE {
 }
 
 impl CSeqDBAliasFile {
-    pub fn new(atlas: &'static CSeqDBAtlas, name_list: &string, prot_nucl: u8, expand_links: bool) -> Result<Self, CException> {
+    pub fn new(atlas: &Arc<CSeqDBAtlas>, name_list: &string, prot_nucl: u8, expand_links: bool) -> Result<Self, CException> {
         let mut volume_names = Vec::new();
         let mut alias_names = Vec::new();
         let mut node = None;

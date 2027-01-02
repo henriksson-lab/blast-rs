@@ -145,7 +145,7 @@ impl TBlastScoreBlk {
     /// `BlastScoreBlkCheck()`: 0 if there are statistics
     pub fn check(&self) -> i32 {
         // Safety: it only reads the structure
-        unsafe { blast_score_blk_check(self.get_pointer()) }
+        unsafe { blast_score_blk_check(self.get_pointer().as_ref()) }
     }
 }
 
@@ -298,10 +298,10 @@ impl CSetupFactory {
             let mut segments = None;
             let status = blast_main_set_up(
                 opts_memento.m_ProgramType,
-                opts_memento.m_QueryOpts,
+                &*opts_memento.m_QueryOpts,
                 opts_memento.m_ScoringOpts,
                 queries,
-                query_info,
+                &*query_info,
                 rps_scale_factor,
                 lookup_segments.is_some().then_some(&mut segments),
                 Some(&mut core_masked_query_regions),
@@ -344,10 +344,10 @@ impl CSetupFactory {
         unsafe {
             let status = catch_thrown(|| lookup_table_wrap_init_mt(
                 queries,
-                opts_memento.m_LutOpts,
+                &*opts_memento.m_LutOpts,
                 opts_memento.m_QueryOpts,
                 lookup_segments,
-                score_blk.get_pointer(),
+                &*score_blk.get_pointer(),
                 &mut retval,
                 rps_info.map_or(core::ptr::null(), |r| r.get()),
                 Some(&mut blast_msg),
@@ -364,7 +364,7 @@ impl CSetupFactory {
             // For PHI BLAST, save information about pattern occurrences in query in the BlastQueryInfo structure
             if blast_program_is_phi_blast(opts_memento.m_ProgramType) != 0 {
                 let phi_lookup_table = retval.lut.cast::<SPHIPatternSearchBlk>();
-                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, queries, lookup_segments, query_data.get_query_info()?, Some(&mut blast_msg));
+                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, &*queries, lookup_segments, query_data.get_query_info()?, Some(&mut blast_msg));
                 if status != 0 {
                     NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "Blast_SetPHIPatternInfo", status)?);
                 }
@@ -380,7 +380,7 @@ impl CSetupFactory {
     /// Create and initialize the BlastHSPStream structure
     pub fn create_hsp_stream(opts_memento: &CBlastOptionsMemento, number_of_queries: usize, writer: TBlastHSPWriter) -> TBlastHSPStream {
         // Safety: the stream owns the writer
-        unsafe { CStructWrapper::new(blast_hsp_stream_new(opts_memento.m_ProgramType, opts_memento.m_ExtnOpts, TRUE, number_of_queries as i32, Some(writer)), Some(blast_hsp_stream_free)) }
+        unsafe { CStructWrapper::new(blast_hsp_stream_new(opts_memento.m_ProgramType, &*opts_memento.m_ExtnOpts, TRUE, number_of_queries as i32, Some(writer)), Some(blast_hsp_stream_free)) }
     }
 
     /// Create a writer to be registered for use by stream. The query data have to exist as long as the stream.
@@ -396,14 +396,14 @@ impl CSetupFactory {
             let culling_opts = filt_opts.filter(|o| (o.culling_stage & ePrelimSearch) != 0).and_then(|o| o.culling_opts.as_deref());
 
             Ok(if blast_program_is_mapping(opts_memento.m_ProgramType) != 0 {
-                let params = blast_hsp_mapper_params_new(hit_opts, opts_memento.m_ScoringOpts);
+                let params = blast_hsp_mapper_params_new(hit_opts.as_ref(), &*opts_memento.m_ScoringOpts);
                 s_blast_hsp_mapper_paired_new(params.expect("there are options"), query_info, query)
             } else if let Some(best_hit) = best_hit {
-                let mut params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
+                let mut params = blast_hsp_best_hit_params_new(&*hit_opts, best_hit, composition_based_stats, gapped_calculation);
                 params.overhang = 0.0;
                 s_blast_hsp_best_hit_new(params, query_info)
             } else if let Some(culling_opts) = culling_opts {
-                let mut params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
+                let mut params = blast_hsp_culling_params_new(&*hit_opts, culling_opts, composition_based_stats, gapped_calculation);
                 // An extra hit is kept
                 if params.culling_max > 1 {
                     params.culling_max += 3;
@@ -411,7 +411,7 @@ impl CSetupFactory {
                 s_blast_hsp_culling_new(params, query_info)
             } else {
                 // default hit writer is collector
-                let params = blast_hsp_collector_params_new(hit_opts, composition_based_stats, gapped_calculation);
+                let params = blast_hsp_collector_params_new(hit_opts.as_ref(), composition_based_stats, gapped_calculation);
                 s_blast_hsp_collector_new(params.expect("there are options"))
             })
         }
@@ -428,10 +428,10 @@ impl CSetupFactory {
                 let composition_based_stats = (*opts_memento.m_ExtnOpts).composition_based_stats;
                 let gapped_calculation = (*opts_memento.m_ScoringOpts).gapped_calculation;
                 if let Some(best_hit) = filt_opts.best_hit.as_deref().filter(|_| (filt_opts.best_hit_stage & eTracebackSearch) != 0) {
-                    let params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
+                    let params = blast_hsp_best_hit_params_new(&*hit_opts, best_hit, composition_based_stats, gapped_calculation);
                     pipe = Some(s_blast_hsp_best_hit_pipe_new(params, query_info));
                 } else if let Some(culling_opts) = filt_opts.culling_opts.as_deref().filter(|_| (filt_opts.culling_stage & eTracebackSearch) != 0) {
-                    let params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
+                    let params = blast_hsp_culling_params_new(&*hit_opts, culling_opts, composition_based_stats, gapped_calculation);
                     pipe = Some(s_blast_hsp_culling_pipe_new(params, query_info));
                 }
             }

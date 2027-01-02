@@ -246,7 +246,7 @@ pub struct CSeqDBImpl {
     m_cache_id: RwLock<BTreeMap<i32, i32>>,
     /// -1 when all buffers are assigned
     m_next_cache_id: AtomicI32,
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     /// Keeps the atlas; must be dropped after everything that uses it.
     #[allow(dead_code)] // only kept alive
     m_atlas_holder: CSeqDBAtlasHolder,
@@ -267,7 +267,7 @@ impl CSeqDBImpl {
         use_atlas_lock: bool,
     ) -> Result<Self, CException> {
         let atlas_holder = CSeqDBAtlasHolder::new(use_atlas_lock)?;
-        let atlas = atlas_holder.get();
+        let atlas = &atlas_holder.get().clone();
         let aliases = CSeqDBAliasFile::new(atlas, db_name_list, prot_nucl, true)?;
         let vol_set = CSeqDBVolSet::new(atlas, aliases.get_volume_names(), prot_nucl, gi_list.as_ref(), neg_list.as_ref())?;
         let lmdb_set = CSeqDBLMDBSet::new(&vol_set)?;
@@ -311,7 +311,7 @@ impl CSeqDBImpl {
             m_use_gi_mask: use_gi_mask,
             m_cache_id: RwLock::new(BTreeMap::new()),
             m_next_cache_id: AtomicI32::new(0),
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_atlas_holder: atlas_holder,
         };
 
@@ -379,7 +379,7 @@ impl CSeqDBImpl {
 
     /// Set the range of OIDs over which iteration goes; 0 and 0 mean all.
     pub fn set_iteration_range(&self, oid_begin: i32, oid_end: i32) {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
         let m = self.m();
         let num_oids = self.m_vol_set.get_num_oids();
@@ -409,7 +409,7 @@ impl CSeqDBImpl {
             let ft = self.m_aliases.get_filter_tree()?;
 
             if m.m_oid_list.is_none() {
-                m.m_oid_list = Some(CSeqDBOIDList::new(self.m_atlas, &self.m_vol_set, &ft, self.m_user_gi_list.as_ref(), self.m_negative_list.as_ref(), &self.m_lmdb_set)?);
+                m.m_oid_list = Some(CSeqDBOIDList::new(&self.m_atlas, &self.m_vol_set, &ft, self.m_user_gi_list.as_ref(), self.m_negative_list.as_ref(), &self.m_lmdb_set)?);
             }
             self.m_oid_list_setup.store(true, SeqCst);
 
@@ -439,7 +439,7 @@ impl CSeqDBImpl {
 
     /// Find an included OID, from the given one on.
     pub fn check_or_find_oid(&self, next_oid: &mut i32) -> Result<bool, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.x_check_or_find_oid(next_oid, &locked)
     }
 
@@ -480,7 +480,7 @@ impl CSeqDBImpl {
         oid_list: &mut Vec<i32>,
         state_obj: Option<&mut i32>,
     ) -> Result<EOidListType, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         let cache_id = if self.m().m_num_threads != 0 { self.x_get_cache_id() } else { 0 };
 
@@ -587,7 +587,7 @@ impl CSeqDBImpl {
 
     /// `GetTaxIDs`: the taxonomy id of each GI. Added to what is in the map if `persist`.
     pub fn get_tax_ids_map(&self, oid: i32, gi_to_taxid: &mut BTreeMap<TGi, TTaxId>, persist: bool) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         if !persist {
@@ -611,7 +611,7 @@ impl CSeqDBImpl {
 
     /// `GetTaxIDs`: the taxonomy id of each defline that has one.
     pub fn get_tax_ids(&self, oid: i32, taxids: &mut Vec<TTaxId>, persist: bool) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         if !persist {
             taxids.clear();
@@ -624,7 +624,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_all_tax_ids(&self, oid: i32, taxids: &mut BTreeSet<TTaxId>) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         if let Some(defline_set) = self.x_get_hdr(oid, &locked)? {
             for defline in defline_set.iter() {
@@ -636,7 +636,7 @@ impl CSeqDBImpl {
 
     /// `GetLeafTaxIDs`: the leaf taxonomy ids of each GI.
     pub fn get_leaf_tax_ids_map(&self, oid: i32, gi_to_taxid_set: &mut BTreeMap<TGi, BTreeSet<TTaxId>>, persist: bool) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         if !persist {
@@ -657,7 +657,7 @@ impl CSeqDBImpl {
 
     /// `GetLeafTaxIDs`: the leaf taxonomy ids of each defline, once for each GI that it has.
     pub fn get_leaf_tax_ids(&self, oid: i32, taxids: &mut Vec<TTaxId>, persist: bool) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         if !persist {
@@ -677,7 +677,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_bioseq(&self, oid: i32, target_gi: TGi, target_seq_id: Option<&CSeq_id>, seqdata: bool) -> Result<Option<CBioseq>, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         self.x_need_oid_list(&locked)?;
@@ -774,7 +774,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_seq_data(&self, oid: i32, begin: TSeqPos, end: TSeqPos) -> Result<CSeq_data, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let (vol, vol_oid) = self.x_find_vol(oid)?;
@@ -805,7 +805,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_seq_ids(&self, oid: i32) -> Result<Vec<CSeq_id>, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         self.x_need_oid_list(&locked)?;
@@ -815,7 +815,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_seq_gi(&self, oid: i32) -> Result<TGi, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.x_get_seq_gi(oid, &locked)
     }
 
@@ -864,7 +864,7 @@ impl CSeqDBImpl {
         }
 
         if self.m_need_totals_scan {
-            let locked = CSeqDBLockHold::new(self.m_atlas);
+            let locked = CSeqDBLockHold::new(&self.m_atlas);
             let t = self.x_scan_totals(false, true, &locked)?;
             m.m_num_seqs = t.oid_count;
             m.m_exact_total_length = t.base_count;
@@ -916,7 +916,7 @@ impl CSeqDBImpl {
 
     /// The most recent date of the volumes.
     pub fn get_date(&self) -> Result<string, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let m = self.m();
@@ -952,7 +952,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_hdr(&self, oid: i32) -> Result<Option<Arc<CBlast_def_line_set>>, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.x_get_hdr(oid, &locked)
     }
 
@@ -1016,7 +1016,7 @@ impl CSeqDBImpl {
     }
 
     pub fn ti_to_oid(&self, ti: i64, oid: &mut i32) -> Result<bool, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         self.x_need_oid_list(&locked)?;
 
@@ -1062,7 +1062,7 @@ impl CSeqDBImpl {
     }
 
     pub fn oid_to_gi(&self, oid: i32, gi: &mut TGi) -> Result<bool, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         self.x_need_oid_list(&locked)?;
 
@@ -1077,7 +1077,7 @@ impl CSeqDBImpl {
     }
 
     pub fn accession_to_oids(&self, acc: &string, oids: &mut Vec<i32>) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         self.x_need_oid_list(&locked)?;
 
@@ -1131,7 +1131,7 @@ impl CSeqDBImpl {
         }
         let mut oids = Vec::new();
         self.m_lmdb_set.tax_ids_to_oids(tax_ids, &mut oids)?;
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         for oid in oids {
             if self.x_is_included(oid, &locked)? {
                 rv.push(oid);
@@ -1142,7 +1142,7 @@ impl CSeqDBImpl {
 
     /// Get all taxonomy ids of the database.
     pub fn get_db_tax_ids(&self, tax_ids: &mut BTreeSet<TTaxId>) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         self.x_need_oid_list(&locked)?;
 
@@ -1175,7 +1175,7 @@ impl CSeqDBImpl {
         oids.clear();
         if self.m_lmdb_set.is_blast_db_version5() {
             self.m_lmdb_set.accessions_to_oids(accs, oids)?;
-            let locked = CSeqDBLockHold::new(self.m_atlas);
+            let locked = CSeqDBLockHold::new(&self.m_atlas);
             for oid in oids {
                 if *oid != kSeqDBEntryNotFound && !self.x_is_included(*oid, &locked)? {
                     *oid = kSeqDBEntryNotFound;
@@ -1193,7 +1193,7 @@ impl CSeqDBImpl {
 
     /// Get the OIDs of a Seq-id; if not `multi`, at most one from version 4 databases' indices.
     pub fn seqid_to_oids(&self, seqid_in: &CSeq_id, oids: &mut Vec<i32>, multi: bool) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         self.x_need_oid_list(&locked)?;
 
@@ -1249,7 +1249,7 @@ impl CSeqDBImpl {
 
     /// Find the OID at a residue offset, in all volumes joined.
     pub fn get_oid_at_offset(&self, mut first_seq: i32, mut residue: u64) -> Result<i32, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         if first_seq >= self.m_num_oids {
@@ -1307,7 +1307,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_alias_file_values(&self, afv: &mut TSeqDBAliasFileValues) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         self.m_aliases.get_alias_file_values(afv, &self.m_vol_set)
@@ -1353,7 +1353,7 @@ impl CSeqDBImpl {
             ESummaryType::eUnfilteredAll => (self.get_num_oids(), self.get_volume_length()),
             ESummaryType::eFilteredAll => (self.get_num_seqs(), self.get_total_length()),
             ESummaryType::eFilteredRange => {
-                let locked = CSeqDBLockHold::new(self.m_atlas);
+                let locked = CSeqDBLockHold::new(&self.m_atlas);
                 let t = self.x_scan_totals(use_approx, total_length.is_some(), &locked)?;
                 (t.oid_count, t.base_count)
             }
@@ -1447,7 +1447,7 @@ impl CSeqDBImpl {
         // It has not been decided whether there will be a way to get at this from an alias
         // file's filters; the OIDs found are checked with those there are.
 
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
 
         oids.clear();
 
@@ -1507,7 +1507,7 @@ impl CSeqDBImpl {
     }
 
     pub fn list_columns(&self, titles: &mut Vec<string>) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let mut all = BTreeSet::new();
@@ -1522,7 +1522,7 @@ impl CSeqDBImpl {
 
     /// Get an ID number for a given column title; negative if there is none.
     pub fn get_column_id(&self, title: &string) -> Result<i32, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.x_get_column_id(title, &locked)
     }
 
@@ -1563,7 +1563,7 @@ impl CSeqDBImpl {
 
     /// Get all column metadata; of volumes that define a key differently the last counts.
     pub fn get_column_meta_data(&self, column_id: i32) -> Result<&BTreeMap<string, string>, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let entry = &mut self.m().m_column_info[column_id as usize];
@@ -1589,7 +1589,7 @@ impl CSeqDBImpl {
 
     /// Get column metadata of one volume.
     pub fn get_column_meta_data_volume(&self, column_id: i32, volname: &string) -> Result<&BTreeMap<string, string>, CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let entry = &self.m().m_column_info[column_id as usize];
@@ -1611,7 +1611,7 @@ impl CSeqDBImpl {
         // This allows the caller to tell whether data was found.
         blob.clear();
 
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let entry = &self.m().m_column_info[col_id as usize];
@@ -1648,7 +1648,7 @@ impl CSeqDBImpl {
             return Ok(());
         }
 
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         self.x_build_mask_algorithm_list(&locked)?;
@@ -1663,7 +1663,7 @@ impl CSeqDBImpl {
             return gi_mask.get_algorithm_id(algo);
         }
 
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         self.x_build_mask_algorithm_list(&locked)?;
@@ -1702,7 +1702,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_mask_algorithm_details(&self, algorithm_id: i32, program: &mut string, program_name: &mut string, algo_opts: &mut string) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let m = self.m();
@@ -1779,7 +1779,7 @@ impl CSeqDBImpl {
 
         ranges.clear();
 
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         let m = self.m();
@@ -1819,7 +1819,7 @@ impl CSeqDBImpl {
     /// Set the number of threads that will search. With one thread there are no buffers, unless
     /// `force_mt`.
     pub fn set_number_of_threads(&self, mut num_threads: i32, force_mt: bool) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         if num_threads < 1 {
@@ -1894,7 +1894,7 @@ impl CSeqDBImpl {
 
     /// Add the taxonomy ids of the first defline that has the Seq-id.
     fn x_get_tax_ids_for_seq_id(&self, seq_id: &CSeq_id, oid: i32, taxid_set: &mut BTreeSet<TTaxId>) -> Result<(), CException> {
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         if let Some(defline_set) = self.x_get_hdr(oid, &locked)? {
             for defline in defline_set.iter() {
                 if defline.seqid.iter().any(|df_seqid| df_seqid.r#match(seq_id)) {
@@ -1925,7 +1925,7 @@ impl Drop for CSeqDBImpl {
         // original, which a destructor can't report.
         let _ = self.set_number_of_threads(0, false);
 
-        let locked = CSeqDBLockHold::new(self.m_atlas);
+        let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
         self.m_vol_set.un_lease();

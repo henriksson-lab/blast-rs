@@ -728,7 +728,7 @@ impl CMakeProfileDBApp {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot set lookup table options");
             }
 
-            if blast_aa_lookup_table_new(ptr(&rps_db_info.lookup_options), &mut rps_db_info.lookup) != 0 {
+            if blast_aa_lookup_table_new(&*ptr(&rps_db_info.lookup_options), &mut rps_db_info.lookup) != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot allocate lookup table");
             }
 

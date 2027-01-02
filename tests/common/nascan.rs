@@ -2,7 +2,7 @@
 use super::Rng;
 use blast_rs::algo::blast::core::{blast_def::*, blast_nalookup::*, blast_options::*, lookup_wrap::LookupTableWrap};
 
-pub type Scan = unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
+pub type Scan = unsafe extern "C-unwind" fn(&LookupTableWrap, &BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
 
 pub struct Case { pub wrap: std::mem::ManuallyDrop<LookupTableWrap>, pub subject: BLAST_SequenceBlk, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
 

@@ -50,7 +50,7 @@ pub unsafe fn s_blast_hsp_collector_init(data: &mut BlastHSPCollectorData, hsp_r
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe fn s_blast_hsp_collector_final(data: &mut BlastHSPCollectorData, _results: *mut BlastHSPResults) -> i32 {
+pub unsafe fn s_blast_hsp_collector_final(data: &mut BlastHSPCollectorData, _results: &BlastHSPResults) -> i32 {
     let col_data: *mut BlastHSPCollectorData = data;
     /* results already stored during run, no action needed */
     (*col_data).results = null_mut();
@@ -61,12 +61,12 @@ pub unsafe fn s_blast_hsp_collector_final(data: &mut BlastHSPCollectorData, _res
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_collector_run(data: &mut BlastHSPCollectorData, hsp_list: *mut BlastHSPList) -> i32 {
+pub unsafe fn s_blast_hsp_collector_run(data: &mut BlastHSPCollectorData, hsp_list: Option<&mut BlastHSPList>) -> i32 {
     let col_data = data;
 
-    if hsp_list.is_null() {
+    let Some(hsp_list) = hsp_list else {
         return 0;
-    }
+    };
 
     let (Some(results), Some(params)) = (col_data.results.as_mut(), col_data.params.as_deref()) else {
         return -1;
@@ -82,8 +82,8 @@ pub unsafe fn s_blast_hsp_collector_run(data: &mut BlastHSPCollectorData, hsp_li
         let mut hsp_list_array: Vec<Option<Box<BlastHSPList>>> = Vec::new();
         hsp_list_array.resize_with(results.num_queries as usize, || None);
 
-        let oid = (*hsp_list).oid;
-        for hsp in (*hsp_list).hsps_mut() {
+        let oid = hsp_list.oid;
+        for hsp in hsp_list.hsps_mut() {
             let hsp = hsp.take().unwrap();
             let query_index: i32 = blast_get_query_index_from_context(hsp.context, program);
 
@@ -93,12 +93,12 @@ pub unsafe fn s_blast_hsp_collector_run(data: &mut BlastHSPCollectorData, hsp_li
                 tmp_hsp_list
             });
 
-            blast_hsp_list_save_hsp(&raw mut **tmp_hsp_list, Box::into_raw(hsp));
+            blast_hsp_list_save_hsp(&mut **tmp_hsp_list, Box::into_raw(hsp));
         }
 
         /* All HSPs from the hsp_list structure are now moved to the results
         structure, so set the HSP count back to 0 */
-        (*hsp_list).hspcnt = 0;
+        hsp_list.hspcnt = 0;
         blast_hsp_list_free(hsp_list);
 
         /* Insert the hit list(s) into the appropriate places in the results
@@ -107,15 +107,15 @@ pub unsafe fn s_blast_hsp_collector_run(data: &mut BlastHSPCollectorData, hsp_li
             if let Some(hsp_list) = hsp_list {
                 let hit_list =
                     hit_list.get_or_insert_with(|| Box::from_raw(blast_hit_list_new(params.prelim_hitlist_size)));
-                blast_hit_list_update(&raw mut **hit_list, Box::into_raw(hsp_list));
+                blast_hit_list_update(&mut **hit_list, Box::into_raw(hsp_list));
             }
         }
-    } else if (*hsp_list).hspcnt > 0 {
+    } else if hsp_list.hspcnt > 0 {
         /* Single query; save the HSP list directly into the results
         structure */
         let hit_list = results.hit_lists_mut()[0]
             .get_or_insert_with(|| Box::from_raw(blast_hit_list_new(params.prelim_hitlist_size)));
-        blast_hit_list_update(&raw mut **hit_list, hsp_list);
+        blast_hit_list_update(&mut **hit_list, hsp_list);
     } else {
         /* Empty HSPList - free it. */
         blast_hsp_list_free(hsp_list);
@@ -151,7 +151,7 @@ pub fn s_score_compare_hsp_with_context(h1: Option<&BlastHSP>, h2: Option<&Blast
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
 pub unsafe fn s_blast_hsp_collector_run_rps(
     data: &mut BlastHSPCollectorData,
-    hsplist_in: *mut BlastHSPList,
+    hsplist_in: Option<&mut BlastHSPList>,
 ) -> i32 {
     let mut index: i32;
     let mut next_index: i32;
@@ -160,26 +160,29 @@ pub unsafe fn s_blast_hsp_collector_run_rps(
     let results: *mut BlastHSPResults = (*col_data).results;
     let params: &BlastHSPCollectorParams = (&(*col_data).params).as_deref().unwrap();
 
-    if hsplist_in.is_null() || (*hsplist_in).hspcnt == 0 {
+    let Some(hsplist_in) = hsplist_in else {
+        return 0;
+    };
+    if hsplist_in.hspcnt == 0 {
         return 0;
     }
 
     /* Check that the query index is in the correct range. */
-    debug_assert!((*hsplist_in).query_index < (*results).num_queries);
+    debug_assert!(hsplist_in.query_index < (*results).num_queries);
 
     /* Check that program is indeed RPS Blast */
     debug_assert!(blast_program_is_rps_blast((*params).program) != 0);
 
     /* If hit list for this query has not yet been allocated, do it here. */
-    hit_list = *(*results).hit_lists_ptr().offset((*hsplist_in).query_index as isize);
+    hit_list = *(*results).hit_lists_ptr().offset(hsplist_in.query_index as isize);
     if hit_list.is_null() {
         hit_list = blast_hit_list_new((*params).prelim_hitlist_size);
-        *(*results).hit_lists_ptr().offset((*hsplist_in).query_index as isize) = hit_list;
+        *(*results).hit_lists_ptr().offset(hsplist_in.query_index as isize) = hit_list;
     }
 
     /* Sort the input HSPList with context (i.e. oid) as the first priority,
     and then score, etc. */
-    qsort_slice((*hsplist_in).hsps_mut(), |a, b| s_score_compare_hsp_with_context(a.as_deref(), b.as_deref()));
+    qsort_slice(hsplist_in.hsps_mut(), |a, b| s_score_compare_hsp_with_context(a.as_deref(), b.as_deref()));
 
     /* Sequentially extract HSPs corresponding to one subject into a new
     HSPList, and save these new HSPLists in a normal way, as in all other
@@ -187,41 +190,41 @@ pub unsafe fn s_blast_hsp_collector_run_rps(
     next_index = 0;
 
     index = 0;
-    while index < (*hsplist_in).hspcnt {
+    while index < hsplist_in.hspcnt {
         let hsp_list: *mut BlastHSPList;
-        let oid: i32 = (**(*hsplist_in).hsps_ptr().offset(index as isize)).context;
+        let oid: i32 = (**hsplist_in.hsps_ptr().offset(index as isize)).context;
         let hspcnt: i32;
         /* Find the first HSP that corresponds to a different subject.
         At the same time, set all HSP contexts to 0, since this is what
         traceback code expects. */
         next_index = index;
-        while next_index < (*hsplist_in).hspcnt {
-            if (**(*hsplist_in).hsps_ptr().offset(next_index as isize)).context != oid {
+        while next_index < hsplist_in.hspcnt {
+            if (**hsplist_in.hsps_ptr().offset(next_index as isize)).context != oid {
                 break;
             }
-            (**(*hsplist_in).hsps_ptr().offset(next_index as isize)).context = 0;
+            (**hsplist_in.hsps_ptr().offset(next_index as isize)).context = 0;
             next_index += 1;
         }
         hspcnt = next_index - index;
         hsp_list = blast_hsp_list_new(hspcnt);
         /* Set the oid field for this HSPList. */
         (*hsp_list).oid = oid;
-        (*hsp_list).query_index = (*hsplist_in).query_index;
+        (*hsp_list).query_index = hsplist_in.query_index;
         /* Save all HSPs corresponding to this subject. */
         while index < next_index {
-            blast_hsp_list_save_hsp(hsp_list, *(*hsplist_in).hsps_ptr().offset(index as isize));
+            blast_hsp_list_save_hsp(&mut *hsp_list, *hsplist_in.hsps_ptr().offset(index as isize));
             index += 1;
         }
         /* Check that HSPs are correctly sorted by score, as they should be. */
-        debug_assert!(blast_hsp_list_is_sorted_by_score(hsp_list) != 0);
+        debug_assert!(blast_hsp_list_is_sorted_by_score(hsp_list.as_ref()) != 0);
         /* Insert this HSPList into this query's hit list. */
-        blast_hit_list_update(hit_list, hsp_list);
+        blast_hit_list_update(&mut *hit_list, hsp_list);
         index = next_index;
     }
 
     /* All HSPs have been moved from the input HSPList to new HSPLists, so
     set the input HSPList's count to 0. */
-    (*hsplist_in).hspcnt = 0;
+    hsplist_in.hspcnt = 0;
     blast_hsp_list_free(hsplist_in);
 
     0
@@ -238,19 +241,19 @@ pub fn s_blast_hsp_collector_new(params: Box<BlastHSPCollectorParams>) -> Box<Bl
 }
 
 /// The following are exported functions to be used by APP
-pub unsafe extern "C-unwind" fn blast_hsp_collector_params_new(
-    hit_options: *const BlastHitSavingOptions,
+pub extern "C-unwind" fn blast_hsp_collector_params_new(
+    hit_options: Option<&BlastHitSavingOptions>,
     composition_based_stats: i32,
     gapped_calculation: Boolean,
 ) -> Option<Box<BlastHSPCollectorParams>> {
-    if hit_options.is_null() {
+    let Some(hit_options) = hit_options else {
         return None;
-    }
+    };
 
     Some(Box::new(BlastHSPCollectorParams {
-        prelim_hitlist_size: get_prelim_hitlist_size((*hit_options).hitlist_size, composition_based_stats, gapped_calculation),
+        prelim_hitlist_size: get_prelim_hitlist_size(hit_options.hitlist_size, composition_based_stats, gapped_calculation),
         hsp_num_max: blast_hsp_num_max(gapped_calculation, hit_options),
-        program: (*hit_options).program_number,
+        program: hit_options.program_number,
     }))
 }
 

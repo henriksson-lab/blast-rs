@@ -87,7 +87,7 @@ pub fn kappa_pos_search_items_new<'a>(
 ///
 /// # Safety
 /// The ideal Karlin-Altschul parameters of `sbp` have to be set.
-pub unsafe fn kappa_compact_search_items_new<'a>(query: &'a [u8], sbp: &BlastScoreBlk) -> Kappa_compactSearchItems<'a> {
+pub fn kappa_compact_search_items_new<'a>(query: &'a [u8], sbp: &BlastScoreBlk) -> Kappa_compactSearchItems<'a> {
     debug_assert!(sbp.alphabet_code as i32 == BLASTAA_SEQ_CODE);
     debug_assert!(sbp.protein_alphabet == TRUE);
     debug_assert!(sbp.alphabet_size as i32 == BLASTAA_SIZE);
@@ -216,7 +216,7 @@ pub unsafe fn impala_scale_matrix(
 
             fill_sfp(pos_matrix, dim1, &compact_search.standard_prob, &mut score_array, &mut return_sfp).then(|| {
                 // Safety: `score_array` has the probabilities
-                unsafe { blast_karlin_lambda_nr(&raw mut return_sfp, initial_lambda_guess) }
+                unsafe { blast_karlin_lambda_nr(&return_sfp, initial_lambda_guess) }
             })
         };
 

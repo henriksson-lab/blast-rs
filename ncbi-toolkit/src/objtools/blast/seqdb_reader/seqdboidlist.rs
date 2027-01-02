@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 pub struct CSeqDBOIDList {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     /// The total number of OIDs represented in the bit set.
     m_num_oids: i32,
     /// An OID bit set covering all volumes.
@@ -33,7 +33,7 @@ pub struct CSeqDBOIDList {
 
 impl CSeqDBOIDList {
     pub fn new(
-        atlas: &'static CSeqDBAtlas,
+        atlas: &Arc<CSeqDBAtlas>,
         volset: &CSeqDBVolSet,
         filters: &CSeqDB_FilterTree,
         gi_list: Option<&Arc<CSeqDBGiList>>,
@@ -41,7 +41,7 @@ impl CSeqDBOIDList {
         lmdb_set: &CSeqDBLMDBSet,
     ) -> Result<Self, CException> {
         debug_assert!(gi_list.is_some() || neg_list.is_some() || filters.has_filter());
-        let mut list = CSeqDBOIDList { m_atlas: atlas, m_num_oids: 0, m_all_bits: CSeqDB_BitSet::new() };
+        let mut list = CSeqDBOIDList { m_atlas: atlas.clone(), m_num_oids: 0, m_all_bits: CSeqDB_BitSet::new() };
         list.x_setup(volset, filters, gi_list, neg_list, lmdb_set)?;
         Ok(list)
     }
@@ -77,7 +77,7 @@ impl CSeqDBOIDList {
 
         // If a volume is specified more than once, its filters are combined.
 
-        let mut gi_list_set = CSeqDBGiListSet::new(self.m_atlas, volset, gi_list, neg_list, lmdb_set)?;
+        let mut gi_list_set = CSeqDBGiListSet::new(&self.m_atlas, volset, gi_list, neg_list, lmdb_set)?;
         let is_v5 = lmdb_set.is_blast_db_version5();
 
         // Then get the list of filenames and offsets to overlay onto it.
@@ -318,8 +318,8 @@ impl CSeqDBOIDList {
     fn x_get_oid_mask(&self, r#fn: &CSeqDB_Path, vol_start: usize, vol_end: usize) -> Result<CSeqDB_BitSet, CException> {
         // Open file and get pointers
 
-        let mut volmask = CSeqDBRawFile::new(self.m_atlas);
-        let lease = CSeqDBFileMemMap::new(self.m_atlas);
+        let mut volmask = CSeqDBRawFile::new(&self.m_atlas);
+        let lease = CSeqDBFileMemMap::new(&self.m_atlas);
         let mut num_oids = 0u32;
 
         volmask.open(r#fn);

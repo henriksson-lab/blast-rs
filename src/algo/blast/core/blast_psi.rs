@@ -384,7 +384,7 @@ pub unsafe fn _psi_create_and_scale_pssm_from_frequency_ratios(
 
 /// # Safety
 /// The Karlin-Altschul parameters of `sbp` for PSI-BLAST have to be set.
-pub unsafe fn s_psi_save_pssm(internal_pssm: &_PSIInternalPssmData, sbp: &BlastScoreBlk, pssm: &mut PSIMatrix) {
+pub fn s_psi_save_pssm(internal_pssm: &_PSIInternalPssmData, sbp: &BlastScoreBlk, pssm: &mut PSIMatrix) {
     let (ncols, nrows) = (pssm.ncols, pssm.nrows);
     _psi_copy_matrix_int(&mut pssm.pssm, &internal_pssm.pssm, ncols, nrows);
 

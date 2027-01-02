@@ -396,10 +396,10 @@ fn scan_range(text: &[u8], min: &mut i32, max: &mut i32) {
 /// @param pattern_blk The initialized structure [out]
 /// @param error_msg Error message, if any.
 /// @return 0 on success, -1 on failure.
-pub unsafe fn sphi_pattern_search_blk_new(
+pub fn sphi_pattern_search_blk_new(
     pattern_in: TextRef,
     is_dna: Boolean,
-    sbp: *const BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     pattern_blk_out: &mut Option<Box<SPHIPatternSearchBlk>>,
     error_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
@@ -450,8 +450,8 @@ pub unsafe fn sphi_pattern_search_blk_new(
 
     let mut prob = [0.0; PHI_ASCII_SIZE as usize];
     {
-        let mut rfp = blast_res_freq_new(&*sbp);
-        blast_res_freq_std_comp(&*sbp, &mut rfp);
+        let mut rfp = blast_res_freq_new(sbp);
+        blast_res_freq_std_comp(sbp, &mut rfp);
         prob[..rfp.prob0.len()].copy_from_slice(&rfp.prob0);
     }
 
@@ -785,23 +785,23 @@ pub unsafe fn sphi_pattern_search_blk_new(
 /// @param array_size Not used.
 /// @return Number of pattern occurrences found.
 pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
-    lookup_wrap: *const LookupTableWrap,
+    lookup_wrap: &LookupTableWrap,
     _query_blk: *const BLAST_SequenceBlk,
-    subject_blk: *const BLAST_SequenceBlk,
-    offset_ptr: *mut i32,
+    subject_blk: &BLAST_SequenceBlk,
+    offset_ptr: &mut i32,
     offset_pairs: *mut BlastOffsetPair,
     _array_size: i32,
 ) -> i32 {
     let mut hit_array = HitArray::new();
-    let k_is_dna: Boolean = ((*lookup_wrap).lut_type == ePhiNaLookupTable) as Boolean;
+    let k_is_dna: Boolean = (lookup_wrap.lut_type == ePhiNaLookupTable) as Boolean;
 
-    debug_assert!((*lookup_wrap).lut_type == ePhiNaLookupTable || (*lookup_wrap).lut_type == ePhiLookupTable);
+    debug_assert!(lookup_wrap.lut_type == ePhiNaLookupTable || lookup_wrap.lut_type == ePhiLookupTable);
 
-    let pattern_blk = &*(*lookup_wrap).lut.cast::<SPHIPatternSearchBlk>();
+    let pattern_blk = &*lookup_wrap.lut.cast::<SPHIPatternSearchBlk>();
 
-    let length = (*subject_blk).length;
+    let length = subject_blk.length;
     let bytes = if k_is_dna != 0 { (length + 3) / 4 } else { length };
-    let subject = core::slice::from_raw_parts((*subject_blk).sequence, bytes as usize);
+    let subject = core::slice::from_raw_parts(subject_blk.sequence, bytes as usize);
     /* It must be guaranteed that all pattern matches for a given
      * subject sequence are processed in one call to this function.
      */

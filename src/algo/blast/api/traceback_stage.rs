@@ -180,7 +180,7 @@ impl CBlastTracebackSearch {
             // to replicate blastpgp's behavior
             if memento.m_ProgramType == eBlastTypePsiBlast {
                 let mut bhp = None;
-                s_blast_hits_parameters_new(memento.m_HitSaveOpts, memento.m_ExtnOpts, memento.m_ScoringOpts, &mut bhp);
+                s_blast_hits_parameters_new(memento.m_HitSaveOpts.as_ref(), memento.m_ExtnOpts.as_ref(), memento.m_ScoringOpts.as_ref(), &mut bhp);
                 (*memento.m_HitSaveOpts).hitlist_size = deref(bhp.as_ref())?.prelim_hitlist_size;
             }
 
@@ -190,14 +190,14 @@ impl CBlastTracebackSearch {
             let progress = deref(internal_data.m_ProgressMonitor.as_ref())?.get();
             let status = catch_thrown(|| blast_run_traceback_search_with_interrupt(
                 memento.m_ProgramType,
-                internal_data.m_Queries,
+                &*internal_data.m_Queries,
                 internal_data.m_QueryInfo,
                 seq_src,
-                memento.m_ScoringOpts,
-                memento.m_ExtnOpts,
-                memento.m_HitSaveOpts,
-                memento.m_EffLenOpts,
-                memento.m_DbOpts,
+                &*memento.m_ScoringOpts,
+                &*memento.m_ExtnOpts,
+                &*memento.m_HitSaveOpts,
+                &*memento.m_EffLenOpts,
+                &*memento.m_DbOpts,
                 memento.m_PSIBlastOpts,
                 score_blk,
                 hsp_stream,

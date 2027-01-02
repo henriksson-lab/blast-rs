@@ -24,12 +24,12 @@ pub enum BlastHSPWriter {
 impl BlastHSPWriter {
     /// # Safety
     /// The results have to be valid as long as the writer is used
-    pub unsafe fn init(&mut self, results: *mut BlastHSPResults) -> i32 {
+    pub fn init(&mut self, results: *mut BlastHSPResults) -> i32 {
         unsafe {
             match self {
                 Self::Collector(data) | Self::CollectorRps(data) => s_blast_hsp_collector_init(data, results),
                 Self::BestHit(data) | Self::BestHitRps(data) => s_blast_hsp_best_hit_init(data, results),
-                Self::Culling(data) => s_blast_hsp_culling_init(data, results),
+                Self::Culling(data) => s_blast_hsp_culling_init(data, &*results),
                 Self::Mapper(data) => s_blast_hsp_mapper_paired_init(data, results),
             }
         }
@@ -37,14 +37,14 @@ impl BlastHSPWriter {
 
     /// # Safety
     /// The list has to be valid; the writer owns it from here on
-    pub unsafe fn run(&mut self, hsp_list: *mut BlastHSPList) -> i32 {
+    pub fn run(&mut self, hsp_list: *mut BlastHSPList) -> i32 {
         unsafe {
             match self {
-                Self::Collector(data) => s_blast_hsp_collector_run(data, hsp_list),
-                Self::CollectorRps(data) => s_blast_hsp_collector_run_rps(data, hsp_list),
-                Self::BestHit(data) => s_blast_hsp_best_hit_run(data, hsp_list),
-                Self::BestHitRps(data) => s_blast_hsp_best_hit_run_rps(data, hsp_list),
-                Self::Culling(data) => s_blast_hsp_culling_run(data, hsp_list),
+                Self::Collector(data) => s_blast_hsp_collector_run(data, hsp_list.as_mut()),
+                Self::CollectorRps(data) => s_blast_hsp_collector_run_rps(data, hsp_list.as_mut()),
+                Self::BestHit(data) => s_blast_hsp_best_hit_run(data, hsp_list.as_mut()),
+                Self::BestHitRps(data) => s_blast_hsp_best_hit_run_rps(data, hsp_list.as_mut()),
+                Self::Culling(data) => s_blast_hsp_culling_run(data, hsp_list.as_mut()),
                 Self::Mapper(data) => s_blast_hsp_mapper_spliced_paired_run(data, hsp_list),
             }
         }
@@ -52,10 +52,10 @@ impl BlastHSPWriter {
 
     /// # Safety
     /// The results have to be those of `init()`
-    pub unsafe fn finalize(&mut self, results: *mut BlastHSPResults) -> i32 {
+    pub fn finalize(&mut self, results: *mut BlastHSPResults) -> i32 {
         unsafe {
             match self {
-                Self::Collector(data) | Self::CollectorRps(data) => s_blast_hsp_collector_final(data, results),
+                Self::Collector(data) | Self::CollectorRps(data) => s_blast_hsp_collector_final(data, &*results),
                 Self::BestHit(data) | Self::BestHitRps(data) => s_blast_hsp_best_hit_final(data, results),
                 Self::Culling(data) => s_blast_hsp_culling_final(data, results),
                 Self::Mapper(_) => panic!("the results of a mapping are BlastMappingResults"),
@@ -67,7 +67,7 @@ impl BlastHSPWriter {
     ///
     /// # Safety
     /// The results have to be valid
-    pub unsafe fn finalize_mapping(&mut self, results: *mut BlastMappingResults) -> i32 {
+    pub fn finalize_mapping(&mut self, results: *mut BlastMappingResults) -> i32 {
         let Self::Mapper(data) = self else { panic!("only a mapping has BlastMappingResults") };
         unsafe { s_blast_hsp_mapper_final(data, results) }
     }
@@ -89,11 +89,11 @@ pub struct BlastHSPPipe {
 impl BlastHSPPipe {
     /// # Safety
     /// The results have to be valid
-    pub unsafe fn run(&mut self, results: *mut BlastHSPResults) -> i32 {
+    pub fn run(&mut self, results: *mut BlastHSPResults) -> i32 {
         unsafe {
             match &mut self.filter {
-                BlastHSPPipeFilter::BestHit(data) => s_blast_hsp_best_hit_pipe_run(data, results),
-                BlastHSPPipeFilter::Culling(data) => s_blast_hsp_culling_pipe_run(data, results),
+                BlastHSPPipeFilter::BestHit(data) => s_blast_hsp_best_hit_pipe_run(data, &mut *results),
+                BlastHSPPipeFilter::Culling(data) => s_blast_hsp_culling_pipe_run(data, &mut *results),
             }
         }
     }

@@ -56,15 +56,15 @@ fn x_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOp
             internal_data.m_Queries,
             internal_data.m_QueryInfo,
             deref(internal_data.m_SeqSrc.as_ref())?.get_pointer(),
-            opts_memento.m_ScoringOpts,
+            &*opts_memento.m_ScoringOpts,
             deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer(),
             deref(internal_data.m_LookupTable.as_ref())?.get_pointer(),
-            opts_memento.m_InitWordOpts,
-            opts_memento.m_ExtnOpts,
-            opts_memento.m_HitSaveOpts,
-            opts_memento.m_EffLenOpts,
-            opts_memento.m_PSIBlastOpts,
-            opts_memento.m_DbOpts,
+            &*opts_memento.m_InitWordOpts,
+            &*opts_memento.m_ExtnOpts,
+            &*opts_memento.m_HitSaveOpts,
+            &*opts_memento.m_EffLenOpts,
+            &*opts_memento.m_PSIBlastOpts,
+            &*opts_memento.m_DbOpts,
             deref(internal_data.m_HspStream.as_ref())?.get_pointer(),
             deref(internal_data.m_Diagnostics.as_ref())?,
             internal_data.m_FnInterrupt,
@@ -364,7 +364,7 @@ impl CBlastPrelimSearch {
             debug_assert!(num_queries > 0);
             let mut removed_hsps: Vec<Boolean> = vec![FALSE; num_queries as usize];
             let mut hit_param = None;
-            s_blast_hits_parameters_new(opts_memento.m_HitSaveOpts, opts_memento.m_ExtnOpts, opts_memento.m_ScoringOpts, &mut hit_param);
+            s_blast_hits_parameters_new(opts_memento.m_HitSaveOpts.as_ref(), opts_memento.m_ExtnOpts.as_ref(), opts_memento.m_ScoringOpts.as_ref(), &mut hit_param);
             let retval = blast_hsp_results_from_hsp_stream_with_limit_ex(stream.get_pointer(), num_queries as u32, hit_param.expect("there are options"), max_num_hsps, removed_hsps.as_mut_ptr());
 
             let mut any_query_hsp_limited = false;
@@ -377,7 +377,7 @@ impl CBlastPrelimSearch {
             }
 
             // applies the fence_hit cutoff
-            blast_hsp_results_sort_by_evalue(retval);
+            blast_hsp_results_sort_by_evalue(retval.as_ref());
             CBlastHSPResults::new(retval)
         }
     }

@@ -224,7 +224,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         f!(side, blast_options::lookup_table_options_new, oracle_blast_options__LookupTableOptionsNew, (_, _))(eBlastTypeBlastp, own(&mut lo));
         f!(side, blast_options::blast_fill_lookup_table_options, oracle_blast_options__BLAST_FillLookupTableOptions, (_, _, _, _, _))(&mut *lo, eBlastTypePsiBlast, 0, 11. * scale, 3);
         let mut lut: *mut BlastAaLookupTable = null_mut();
-        f!(side, blast_aalookup::blast_aa_lookup_table_new, oracle_blast_aalookup__BlastAaLookupTableNew, (_, _))(lo, own(&mut lut));
+        f!(side, blast_aalookup::blast_aa_lookup_table_new, oracle_blast_aalookup__BlastAaLookupTableNew, (_, _))(&*lo, own(&mut lut));
         (*lut).use_pssm = 1;
         let (mut offsets, mut pssm, mut freq, mut karlin) = (vec![0i32], vec![], vec![], vec![]);
         for (k, d) in domains.iter().enumerate() {
@@ -232,7 +232,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             let mut so = null_mut();
             f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, own(&mut so));
             let (mut sbp, mut msg) = (null_mut(), Messages::new(side));
-            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B info, C so, D eBlastTypePsiBlast, E &mut sbp, F 1.0; mut msg; G None));
+            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B &*info, C so, D eBlastTypePsiBlast, E &mut sbp, F 1.0; mut msg; G None));
             assert_eq!(st, 0);
             let p = profile(side, d, 77 + k as u64, 12, From::Msa, sbp, opt);
             karlin.push(p.kappa);

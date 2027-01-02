@@ -125,7 +125,7 @@ pub unsafe fn s_blast_hsp_best_hit_init(data: &mut BlastHSPBestHitData, hsp_resu
 pub unsafe extern "C-unwind" fn s_export_to_hitlist(
     qid: i32,
     bh_data: *mut BlastHSPBestHitData,
-    hit_list: *mut BlastHitList,
+    hit_list: &mut BlastHitList,
 ) -> i32 {
     let bh_data = &mut *bh_data;
     let hsp_num_max = bh_data.params.as_ref().unwrap().hsp_num_max;
@@ -170,14 +170,14 @@ pub unsafe extern "C-unwind" fn s_export_to_hitlist(
 pub unsafe extern "C-unwind" fn s_import_from_hitlist(
     qid: i32,
     bh_data: *mut BlastHSPBestHitData,
-    hit_list: *mut BlastHitList,
+    hit_list: &mut BlastHitList,
 ) -> i32 {
     let bh_data = &mut *bh_data;
     let query_info = &*bh_data.query_info;
     let qlen: i32 = blast_query_info_get_query_length(query_info, bh_data.params.as_ref().unwrap().program, qid);
     let (best_list, num_hsps) = bh_data.best_hits(qid);
 
-    for list in (*hit_list).lists_mut() {
+    for list in hit_list.lists_mut() {
         let mut list = list.take().unwrap();
         let sid = list.oid;
         for hsp in list.hsps_mut() {
@@ -222,18 +222,18 @@ pub unsafe fn s_blast_hsp_best_hit_final(data: &mut BlastHSPBestHitData, hsp_res
             }
             hitlist = blast_hit_list_new(num_hsps);
 
-            s_export_to_hitlist(qid, bh_data, hitlist);
+            s_export_to_hitlist(qid, bh_data, &mut *hitlist);
             /* sort hsplists */
             sid = 0;
             while sid < (*hitlist).hsplist_count {
-                blast_hsp_list_sort_by_score(*(*hitlist).lists_ptr().offset(sid as isize));
+                blast_hsp_list_sort_by_score((*(*hitlist).lists_ptr().offset(sid as isize)).as_mut());
                 sid += 1;
             }
             blast_hit_list_sort_by_evalue(hitlist);
             sid = 0;
             while sid < (*hitlist).hsplist_count {
                 blast_hit_list_update(
-                    *(*results).hit_lists_ptr().offset(qid as isize),
+                    &mut **(*results).hit_lists_ptr().offset(qid as isize),
                     *(*hitlist).lists_ptr().offset(sid as isize),
                 );
                 *(*hitlist).lists_ptr().offset(sid as isize) = null_mut();
@@ -253,20 +253,20 @@ pub unsafe fn s_blast_hsp_best_hit_final(data: &mut BlastHSPBestHitData, hsp_res
 /// Perform writing task, will save best hits to best_list
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list: *mut BlastHSPList) -> i32 {
+pub unsafe fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list: Option<&mut BlastHSPList>) -> i32 {
     let bh_data = data;
     let params: BlastHSPBestHitParams = **bh_data.params.as_ref().unwrap();
     let program: EBlastProgramType = params.program;
     let query_info = &*bh_data.query_info;
 
-    if hsp_list.is_null() {
+    let Some(hsp_list) = hsp_list else {
         return 0;
-    }
+    };
     let param_overhang: f64 = params.overhang;
     let param_s: f64 = 1.0 - params.score_edge;
 
-    let sid: i32 = (*hsp_list).oid;
-    for new_hsp in (*hsp_list).hsps_mut() {
+    let sid: i32 = hsp_list.oid;
+    for new_hsp in hsp_list.hsps_mut() {
         let hsp = new_hsp.as_deref().unwrap();
         let qid: i32 = blast_get_query_index_from_context(hsp.context, program);
         let qlen: i32 = blast_query_info_get_query_length(query_info, program, qid);
@@ -344,8 +344,8 @@ pub unsafe fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list:
         let num_hsps = *num_hsps;
         if num_hsps > bh_data.max_hsps.as_ref().unwrap()[qid as usize] {
             let hitlist: *mut BlastHitList = blast_hit_list_new(num_hsps);
-            s_export_to_hitlist(qid, bh_data, hitlist);
-            s_import_from_hitlist(qid, bh_data, hitlist);
+            s_export_to_hitlist(qid, bh_data, &mut *hitlist);
+            s_import_from_hitlist(qid, bh_data, &mut *hitlist);
             blast_hit_list_free(hitlist);
         }
     }
@@ -359,18 +359,18 @@ pub unsafe fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list:
 /// Perform writing task for RPS blast, will save best hits to best_list
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_best_hit_run_rps(data: &mut BlastHSPBestHitData, hsp_list: *mut BlastHSPList) -> i32 {
+pub unsafe fn s_blast_hsp_best_hit_run_rps(data: &mut BlastHSPBestHitData, hsp_list: Option<&mut BlastHSPList>) -> i32 {
     let bh_data = data;
     let params: BlastHSPBestHitParams = **bh_data.params.as_ref().unwrap();
 
-    if hsp_list.is_null() {
+    let Some(hsp_list) = hsp_list else {
         return 0;
-    }
+    };
     let param_overhang: f64 = params.overhang;
     let param_s: f64 = 1.0 - params.score_edge;
 
-    let qid: i32 = (*hsp_list).query_index;
-    for new_hsp in (*hsp_list).hsps_mut() {
+    let qid: i32 = hsp_list.query_index;
+    for new_hsp in hsp_list.hsps_mut() {
         let hsp = new_hsp.as_deref().unwrap();
         let best_list = &mut bh_data.best_list.as_mut().unwrap()[qid as usize];
         let mut begin: i32 = hsp.query.offset;
@@ -465,33 +465,33 @@ pub fn s_blast_hsp_best_hit_new(params: Box<BlastHSPBestHitParams>, query_info: 
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
 pub unsafe fn s_blast_hsp_best_hit_pipe_run(
     data: &mut BlastHSPBestHitData,
-    results: *mut BlastHSPResults,
+    results: &mut BlastHSPResults,
 ) -> i32 {
     let mut qid: i32;
     let mut sid: i32;
     let mut num_list: i32;
     s_blast_hsp_best_hit_init(data, results);
-    blast_hsp_results_sort_by_evalue(results);
+    blast_hsp_results_sort_by_evalue(Some(results));
     qid = 0;
-    while qid < (*results).num_queries {
-        if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
+    while qid < results.num_queries {
+        if (*results.hit_lists_ptr().offset(qid as isize)).is_null() {
             qid += 1;
             continue;
         }
-        num_list = (**(*results).hit_lists_ptr().offset(qid as isize)).hsplist_count;
+        num_list = (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count;
         sid = 0;
         while sid < num_list {
             s_blast_hsp_best_hit_run(
                 data,
-                *(**(*results).hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize),
+                (*(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize)).as_mut(),
             );
-            *(**(*results).hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize) =
+            *(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize) =
                 null_mut();
             sid += 1;
         }
-        (**(*results).hit_lists_ptr().offset(qid as isize)).hsplist_count = 0;
-        blast_hit_list_free(*(*results).hit_lists_ptr().offset(qid as isize));
-        *(*results).hit_lists_ptr().offset(qid as isize) = null_mut();
+        (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count = 0;
+        blast_hit_list_free(*results.hit_lists_ptr().offset(qid as isize));
+        *results.hit_lists_ptr().offset(qid as isize) = null_mut();
         qid += 1;
     }
     s_blast_hsp_best_hit_final(data, results);
@@ -516,18 +516,18 @@ pub fn s_blast_hsp_best_hit_pipe_new(params: Box<BlastHSPBestHitParams>, query_i
 }
 
 /// The following are exported functions to be used by APP
-pub unsafe extern "C-unwind" fn blast_hsp_best_hit_params_new(
-    hit_options: *const BlastHitSavingOptions,
-    best_hit_opts: *const BlastHSPBestHitOptions,
+pub extern "C-unwind" fn blast_hsp_best_hit_params_new(
+    hit_options: &BlastHitSavingOptions,
+    best_hit_opts: &BlastHSPBestHitOptions,
     composition_based_stats: i32,
     gapped_calculation: Boolean,
 ) -> Box<BlastHSPBestHitParams> {
     Box::new(BlastHSPBestHitParams {
-        prelim_hitlist_size: get_prelim_hitlist_size((*hit_options).hitlist_size, composition_based_stats, gapped_calculation),
+        prelim_hitlist_size: get_prelim_hitlist_size(hit_options.hitlist_size, composition_based_stats, gapped_calculation),
         hsp_num_max: blast_hsp_num_max(gapped_calculation, hit_options),
-        program: (*hit_options).program_number,
-        overhang: (*best_hit_opts).overhang,
-        score_edge: (*best_hit_opts).score_edge,
+        program: hit_options.program_number,
+        overhang: best_hit_opts.overhang,
+        score_edge: best_hit_opts.score_edge,
     })
 }
 

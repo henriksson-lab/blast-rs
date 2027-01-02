@@ -5,6 +5,7 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use std::mem::take;
 use std::slice::from_raw_parts;
+use crate::algo::blast::core::blast_aascan::TAaScanSubjectFunction;
 use crate::algo::blast::core::c_array::{CArray, Zeros, array_ptr, free_array};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc};
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
@@ -143,7 +144,7 @@ pub struct BlastAaLookupTable {
     /// specific
     pub use_pssm: Boolean,
     /// function for scanning subject sequences
-    pub scansub_callback: *mut c_void,
+    pub scansub_callback: TAaScanSubjectFunction,
     /// the number of neighboring words found while
     /// indexing the queries, used for informational/
     /// debugging purposes
@@ -256,7 +257,7 @@ pub struct BlastCompressedAaLookupTable {
     /// scaled version of compress_table
     pub scaled_compress_table: Option<CArray<i32>>,
     /// function for scanning subject sequences
-    pub scansub_callback: *mut c_void,
+    pub scansub_callback: TAaScanSubjectFunction,
     /// the number of neighboring words found while
     /// indexing the queries, used for informational/
     /// debugging purposes
@@ -283,12 +284,12 @@ pub unsafe extern "C-unwind" fn s_compute_compressed_index(
     wordsize: i32,
     word: *const u8,
     compressed_alphabet_size: i32,
-    skip: *mut i32,
-    lookup: *const BlastCompressedAaLookupTable,
+    skip: &mut i32,
+    lookup: &BlastCompressedAaLookupTable,
 ) -> i32 {
     let mut i: i32;
     let mut index: i32 = 0;
-    let scaled_compress_table: *mut i32 = array_ptr(&(*lookup).scaled_compress_table);
+    let scaled_compress_table: *mut i32 = array_ptr(&lookup.scaled_compress_table);
 
     *skip = 0;
     i = 0;
@@ -428,7 +429,7 @@ pub struct NeighborInfo<'a> {
 /// @param lut handle to lookup table [in/modified]
 /// @return 0 if successful, nonzero on failure
 pub unsafe extern "C-unwind" fn rps_lookup_table_new(
-    info: *const BlastRPSInfo,
+    info: &BlastRPSInfo,
     lut: &mut Option<Box<BlastRPSLookupTable>>,
 ) -> i16 {
     let mut i: i32;
@@ -438,10 +439,9 @@ pub unsafe extern "C-unwind" fn rps_lookup_table_new(
     let mut pssm_start: *mut i32;
     let num_pssm_rows: i32;
 
-    debug_assert!(!info.is_null());
 
     /* Fill in the lookup table information. */
-    lookup_header = (*info).lookup_header;
+    lookup_header = info.lookup_header;
     if (*lookup_header).magic_number != RPS_MAGIC_NUM && (*lookup_header).magic_number != RPS_MAGIC_NUM_28 {
         return -1;
     }
@@ -479,7 +479,7 @@ pub unsafe extern "C-unwind" fn rps_lookup_table_new(
     }
 
     /* Fill in the PSSM information */
-    profile_header = (*info).profile_header;
+    profile_header = info.profile_header;
     if (*profile_header).magic_number != RPS_MAGIC_NUM && (*profile_header).magic_number != RPS_MAGIC_NUM_28 {
         return -2;
     }
@@ -495,7 +495,7 @@ pub unsafe extern "C-unwind" fn rps_lookup_table_new(
     let rps_pssm = lookup.rps_pssm.insert(CArray::new(null_mut(), (num_pssm_rows + 1) as usize));
     for row in &mut **rps_pssm {
         *row = pssm_start;
-        pssm_start = pssm_start.offset(lookup.alphabet_size as isize);
+        pssm_start = pssm_start.wrapping_offset(lookup.alphabet_size as isize);
     }
 
     /* divide the concatenated database into regions of size RPS_BUCKET_SIZE.
@@ -511,15 +511,15 @@ pub unsafe extern "C-unwind" fn rps_lookup_table_new(
 /// @param opt pointer to lookup table options structure [in]
 /// @param lut handle to lookup table structure [in/modified]
 /// @return 0 if successful, nonzero on failure
-pub unsafe extern "C-unwind" fn blast_aa_lookup_table_new(
-    opt: *const LookupTableOptions,
+pub extern "C-unwind" fn blast_aa_lookup_table_new(
+    opt: &LookupTableOptions,
     lut: &mut Option<Box<BlastAaLookupTable>>,
 ) -> i32 {
     let mut i: i32;
     let lookup = lut.insert(Box::new(BlastAaLookupTable::default()));
 
     lookup.charsize = ilog2(BLASTAA_SIZE as i64) + 1;
-    lookup.word_length = (*opt).word_size;
+    lookup.word_length = opt.word_size;
 
     i = 0;
     while i < lookup.word_length {
@@ -528,9 +528,9 @@ pub unsafe extern "C-unwind" fn blast_aa_lookup_table_new(
     }
     lookup.backbone_size += 1;
 
-    lookup.mask = (1i32 << (*opt).word_size * lookup.charsize) - 1;
+    lookup.mask = (1i32 << opt.word_size * lookup.charsize) - 1;
     lookup.alphabet_size = BLASTAA_SIZE;
-    lookup.threshold = (*opt).threshold as i32;
+    lookup.threshold = opt.threshold as i32;
     lookup.thin_backbone = Some(CArray::with_defaults(lookup.backbone_size as usize));
     0
 }
@@ -672,14 +672,14 @@ pub unsafe extern "C-unwind" fn blast_aa_lookup_index_query(
         s_add_pssm_neighboring_words(lookup, matrix, query_bias, location);
     } else {
         debug_assert!(!query.is_null());
-        s_add_neighboring_words(lookup, matrix, query, query_bias, location);
+        s_add_neighboring_words(lookup, matrix, &*query, query_bias, location);
     }
 }
 
 pub unsafe extern "C-unwind" fn s_add_neighboring_words(
     lookup: &mut BlastAaLookupTable,
     matrix: *mut *mut i32,
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     query_bias: i32,
     location: Option<&BlastSeqLoc>,
 ) {
@@ -720,7 +720,7 @@ pub unsafe extern "C-unwind" fn s_add_neighboring_words(
     neighboring words for entire lists at a time */
     for offset_list in exact_backbone {
         if !offset_list.is_empty() {
-            s_add_word_hits(lookup, matrix, (*query).sequence, &offset_list, query_bias, &row_max);
+            s_add_word_hits(lookup, matrix, query.sequence, &offset_list, query_bias, &row_max);
         }
     }
 }
@@ -1180,7 +1180,7 @@ pub unsafe extern "C-unwind" fn s_compressed_lookup_add_unencoded(
         lookup.word_length,
         w,
         lookup.compressed_alphabet_size,
-        &raw mut skip,
+        &mut skip,
         lookup,
     );
     if skip == 0 {
@@ -1240,7 +1240,7 @@ pub fn score_difference_sort(a: &LetterAndScoreDifferencePair, b: &LetterAndScor
 
 /// Prepare "score sorted" version of the substitution matrix"
 /// @param info Pointer to the NeighborInfo structure.
-pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: *mut CompressedNeighborInfo) {
+pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: &mut CompressedNeighborInfo) {
     let mut sort_table: [LetterAndScoreDifferencePair; BLASTAA_SIZE as usize] =
         [LetterAndScoreDifferencePair::default(); BLASTAA_SIZE as usize];
     let mut i: i32;
@@ -1250,9 +1250,9 @@ pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: *mut CompressedNeighb
     long_char = 0;
     while long_char < BLASTAA_SIZE {
         short_char = 0;
-        while short_char < (*info).compressed_alphabet_size {
-            sort_table[short_char as usize].diff = (*info).row_max[long_char as usize]
-                - *(*(*info).matrix.offset(long_char as isize)).offset(short_char as isize);
+        while short_char < info.compressed_alphabet_size {
+            sort_table[short_char as usize].diff = info.row_max[long_char as usize]
+                - *(*info.matrix.offset(long_char as isize)).offset(short_char as isize);
             sort_table[short_char as usize].letter = short_char as u8;
             short_char += 1;
         }
@@ -1260,12 +1260,12 @@ pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: *mut CompressedNeighb
         qsort_slice(&mut sort_table[..(*info).compressed_alphabet_size as usize], score_difference_sort);
 
         i = 0;
-        while i < (*info).compressed_alphabet_size {
+        while i < info.compressed_alphabet_size {
             let letter: u8 = sort_table[i as usize].letter;
 
-            (*info).matrix_sorted[long_char as usize][i as usize] =
-                *(*(*info).matrix.offset(long_char as isize)).add(letter as usize);
-            (*info).matrix_sorted_char[long_char as usize][i as usize] = letter;
+            info.matrix_sorted[long_char as usize][i as usize] =
+                *(*info.matrix.offset(long_char as isize)).add(letter as usize);
+            info.matrix_sorted_char[long_char as usize][i as usize] = letter;
             i += 1;
         }
         long_char += 1;
@@ -1277,7 +1277,7 @@ pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: *mut CompressedNeighb
 /// @param score The partial sum of the score.
 /// @param current_pos The current offset.
 pub unsafe extern "C-unwind" fn s_compressed_add_word_hits_core(
-    info: *mut CompressedNeighborInfo,
+    info: &mut CompressedNeighborInfo,
     mut score: i32,
     current_pos: i32,
 ) {
@@ -1333,7 +1333,7 @@ pub unsafe extern "C-unwind" fn s_compressed_add_word_hits_core(
 /// @param query Pointer to the query sequence.
 /// @param query_offset offset where the word occurs in the query
 pub unsafe extern "C-unwind" fn s_compressed_add_word_hits(
-    info: *mut CompressedNeighborInfo,
+    info: &mut CompressedNeighborInfo,
     query: *mut u8,
     query_offset: i32,
 ) {
@@ -1402,7 +1402,7 @@ pub unsafe extern "C-unwind" fn s_compressed_add_word_hits(
 pub unsafe extern "C-unwind" fn s_compressed_add_neighboring_words(
     lookup: &mut BlastCompressedAaLookupTable,
     compressed_matrix: *mut *mut i32,
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
 ) {
     let mut i: i32;
@@ -1434,7 +1434,7 @@ pub unsafe extern "C-unwind" fn s_compressed_add_neighboring_words(
     info.matrix = compressed_matrix;
     info.threshold = lookup.threshold;
 
-    s_load_sorted_matrix(&raw mut info);
+    s_load_sorted_matrix(&mut info);
 
     /* Walk through the query and index all the words */
     loc = location;
@@ -1444,7 +1444,7 @@ pub unsafe extern "C-unwind" fn s_compressed_add_neighboring_words(
 
         offset = from;
         while offset <= to {
-            s_compressed_add_word_hits(&raw mut info, (*query).sequence, offset);
+            s_compressed_add_word_hits(&mut info, query.sequence, offset);
             offset += 1;
         }
         loc = here.next.as_deref();
@@ -1507,14 +1507,14 @@ pub unsafe extern "C-unwind" fn s_compressed_lookup_finalize(lookup: &mut BlastC
 /// @param sbp pointer to score matrix information [in]
 /// @return 0 if successful, nonzero on failure
 pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
     lut: &mut Option<Box<BlastCompressedAaLookupTable>>,
-    opt: *const LookupTableOptions,
-    sbp: *mut BlastScoreBlk,
+    opt: &LookupTableOptions,
+    sbp: &BlastScoreBlk,
 ) -> i32 {
     let k_matrix_scale: f64 = 100.0;
-    let word_size: i32 = (*opt).word_size;
+    let word_size: i32 = opt.word_size;
     let table_scale: i32;
     let lookup = lut.insert(Box::new(BlastCompressedAaLookupTable::default()));
 
@@ -1523,7 +1523,7 @@ pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     /* set word size and threshold information. The reciprocals
     below are 2^32 / (compressed alphabet size) */
     lookup.word_length = word_size;
-    lookup.threshold = (k_matrix_scale * (*opt).threshold) as i32;
+    lookup.threshold = (k_matrix_scale * opt.threshold) as i32;
     lookup.alphabet_size = BLASTAA_SIZE;
     if word_size == 6 || word_size == 5 {
         lookup.compressed_alphabet_size = 15;

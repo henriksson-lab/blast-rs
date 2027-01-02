@@ -81,12 +81,12 @@ pub struct SSeqRange {
 /// @param b second range to compare [in]
 /// @return TRUE if they intersect, otherwise FALSE
 #[inline]
-pub unsafe extern "C-unwind" fn s_seq_range_intersects_with(a: *const SSeqRange, b: *const SSeqRange) -> Boolean {
-    if a.is_null() || b.is_null() {
+pub extern "C-unwind" fn s_seq_range_intersects_with(a: Option<&SSeqRange>, b: Option<&SSeqRange>) -> Boolean {
+    let (Some(a), Some(b)) = (a, b) else {
         return FALSE;
-    }
+    };
 
-    if (*b).right < (*a).left || (*b).left > (*a).right {
+    if b.right < (*a).left || b.left > (*a).right {
         return FALSE;
     }
 

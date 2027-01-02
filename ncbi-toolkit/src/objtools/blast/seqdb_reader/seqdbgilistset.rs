@@ -33,7 +33,7 @@ struct SSeqDB_IndexCountPair {
 struct CSeqDBNodeFileIdList;
 
 impl CSeqDBNodeFileIdList {
-    fn new(atlas: &'static CSeqDBAtlas, fname: &CSeqDB_Path, list_type: EGiListType) -> Result<CSeqDBGiList, CException> {
+    fn new(atlas: &Arc<CSeqDBAtlas>, fname: &CSeqDB_Path, list_type: EGiListType) -> Result<CSeqDBGiList, CException> {
         // Take exclusive access to the lease; it is released when this returns.
         let memlease = CSeqDBFileMemMap::from_filename(atlas, fname.get_path_s())?;
 
@@ -137,7 +137,7 @@ fn s_verify_seqidlist(list_info: &SBlastSeqIdListInfo, volset: &CSeqDBVolSet, lm
 type TNodeListMap = BTreeMap<string, Arc<CSeqDBGiList>>;
 
 pub struct CSeqDBGiListSet {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     m_user_list: Option<Arc<CSeqDBGiList>>,
     /// The lists of alias files, by path
     m_gi_node_list_map: TNodeListMap,
@@ -208,7 +208,7 @@ macro_rules! DEFINE_TRANSLATE_FROM_USER_LIST {
 impl CSeqDBGiListSet {
     /// Resolves the ids of the user's lists to OIDs.
     pub fn new(
-        atlas: &'static CSeqDBAtlas,
+        atlas: &Arc<CSeqDBAtlas>,
         volset: &CSeqDBVolSet,
         user_list: Option<&Arc<CSeqDBGiList>>,
         neg_list: Option<&Arc<CSeqDBNegativeList>>,
@@ -221,7 +221,7 @@ impl CSeqDBGiListSet {
             Self::x_resolve_negative_list(volset, neg_list, lmdb_set)?;
         }
         Ok(CSeqDBGiListSet {
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_user_list: user_list.cloned(),
             m_gi_node_list_map: TNodeListMap::new(),
             m_ti_node_list_map: TNodeListMap::new(),
@@ -359,7 +359,7 @@ impl CSeqDBGiListSet {
         let gilist = match map_ref.get(filename.get_path_s()) {
             Some(l) => l.clone(),
             None => {
-                let gilist = Arc::new(CSeqDBNodeFileIdList::new(self.m_atlas, filename, list_type)?);
+                let gilist = Arc::new(CSeqDBNodeFileIdList::new(&self.m_atlas, filename, list_type)?);
                 if let Some(user_list) = &self.m_user_list {
                     Self::x_translate_from_user_list(user_list, &gilist)?;
                 }

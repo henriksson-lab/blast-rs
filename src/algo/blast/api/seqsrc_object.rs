@@ -112,7 +112,7 @@ impl CSeqSrcArg<'_> {
     /// The ranges must not change or go away before `release_sequence()`.
     pub unsafe fn set_seq_ranges(&mut self, ranges: &mut TSequenceRanges, mask_type: ESubjectMaskingType) -> bool {
         let Some(seq) = &mut self.0.seq else { return false };
-        blast_seq_blk_set_seq_ranges(seq, ranges.get_data().cast(), ranges.size() as u32 + 1, FALSE, mask_type) == 0
+        blast_seq_blk_set_seq_ranges(seq, (ranges.get_data().cast::<SSeqRange>()).as_mut(), ranges.size() as u32 + 1, FALSE, mask_type) == 0
     }
 
     pub fn with_seq<R>(&mut self, f: impl FnOnce(&mut BLAST_SequenceBlk) -> R) -> Option<R> {

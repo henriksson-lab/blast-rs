@@ -1547,7 +1547,7 @@ pub unsafe fn _psi_convert_freq_ratios_to_pssm(
 ///
 /// # Safety
 /// The arrays of Karlin-Altschul parameters of `sbp` have to be set, with null pointers for those that are missing.
-unsafe fn s_has_karlin_blks(sbp: &BlastScoreBlk) -> bool {
+fn s_has_karlin_blks(sbp: &BlastScoreBlk) -> bool {
     sbp.kbp_ideal.is_some() && [&sbp.kbp_psi, &sbp.kbp_gap_std, &sbp.kbp_gap_psi].into_iter().all(|kbp| karlin_blk(kbp, 0).is_some())
 }
 
@@ -1557,7 +1557,7 @@ unsafe fn s_has_karlin_blks(sbp: &BlastScoreBlk) -> bool {
 ///
 /// # Safety
 /// The Karlin-Altschul parameters of `sbp` for PSI-BLAST, and the ideal ones, have to be set.
-pub unsafe fn _psi_scale_matrix(
+pub fn _psi_scale_matrix(
     query: &[u8],
     std_probs: &[f64; BLASTAA_SIZE as usize],
     internal_pssm: &mut _PSIInternalPssmData,
@@ -1776,6 +1776,8 @@ pub fn _psi_compute_score_probabilities(
     for (s, sprob) in (min_score..=max_score).zip(&sprob[..]) {
         freqs.score_avg += s as f64 * *sprob;
     }
+    /* the writes above went through the array itself, so the pointer is taken again */
+    freqs.sprob = sprob.as_mut_ptr().wrapping_offset(-(min_score as isize));
 
     Some(score_freqs)
 }

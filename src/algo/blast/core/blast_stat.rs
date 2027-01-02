@@ -13,7 +13,7 @@ use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, MAX, TRUE};
-use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_dec, post_inc, pre_inc};
+use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_inc, pre_inc};
 use ncbi_toolkit::c_number::{sscanf_int, strtod};
 use ncbi_toolkit::STR;
 use ncbi_toolkit::util::tables::raw_scoremat::{ncbism_get_score, ncbism_get_standard_matrix};
@@ -206,8 +206,8 @@ impl Drop for SPositionMatrix {
 /// # Safety
 /// `sbp` has to be valid.
 #[inline]
-pub unsafe fn pssm_data(sbp: *const BlastScoreBlk) -> *mut *mut i32 {
-    (&(*sbp).psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().data
+pub fn pssm_data(sbp: &BlastScoreBlk) -> *mut *mut i32 {
+    (&sbp.psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().data
 }
 
 /// Lets the PSSM have the scores of somebody else, for RPS searches
@@ -1042,24 +1042,24 @@ pub extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> Box<SPsiB
 /// Check that score blk is valid, returns zero if it is.
 /// @param sbp ScoreBlk to check [in]
 /// @return zero if valid
-pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: *mut BlastScoreBlk) -> i32 {
+pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: Option<&BlastScoreBlk>) -> i32 {
     let mut index: i32 = 0;
     let mut found: Boolean = FALSE;
 
-    if sbp.is_null() {
+    let Some(sbp) = sbp else {
         return -1;
-    }
+    };
 
-    let Some(sfp) = &(*sbp).sfp else {
+    let Some(sfp) = &sbp.sfp else {
         return 1;
     };
-    if (*sbp).kbp.is_null() {
+    if sbp.kbp.is_null() {
         return 1;
     }
 
     index = 0;
-    while index < (*sbp).number_of_contexts {
-        if !(*(*sbp).kbp.offset(index as isize)).is_null() || sfp[index as usize].is_some() {
+    while index < sbp.number_of_contexts {
+        if !(*sbp.kbp.offset(index as isize)).is_null() || sfp[index as usize].is_some() {
             found = TRUE;
             break;
         }
@@ -1167,7 +1167,7 @@ pub fn blast_score_set_ambig_res(sbp: Option<&mut BlastScoreBlk>, ambiguous_res:
 /// and the first four elements of blastna are identical to ncbi2na.
 /// @param sbp the BlastScoreBlk on which reward, penalty, and matrix will be set [in|out]
 /// @return zero on success.
-pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: &BlastScoreBlk) -> i16 {
     let mut index1: i16;
     let mut index2: i16;
     let mut degen: i16;
@@ -1178,14 +1178,13 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: *mut Bla
     /* How many of the first bases are ambiguous (four, of course). */
     let k_number_non_ambig_bp: i32 = 4;
 
-    debug_assert!(!sbp.is_null());
-    debug_assert!((*sbp).alphabet_size as i32 == BLASTNA_SIZE);
-    debug_assert!((*sbp).matrix.is_some());
+    debug_assert!(sbp.alphabet_size as i32 == BLASTNA_SIZE);
+    debug_assert!(sbp.matrix.is_some());
     debug_assert!(score_matrix(sbp).ncols == BLASTNA_SIZE as usize);
     debug_assert!(score_matrix(sbp).nrows == BLASTNA_SIZE as usize);
 
-    reward = (*sbp).reward;
-    penalty = (*sbp).penalty;
+    reward = sbp.reward;
+    penalty = sbp.penalty;
     matrix = score_matrix(sbp).rows_ptr();
 
     index1 = 0;
@@ -1700,7 +1699,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: *mut BlastSco
 /// the matrices in the toolkit (util/tables/raw_scoremat.h).
 /// @param sbp the object containing matrix and name [in|out]
 /// @return 0 on success, 1 if matrix could not be loaded
-pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &BlastScoreBlk) -> i16 {
     let status: i16 = 0;
     let mut matrix: *mut *mut i32 = null_mut();
     let mut i: i32;
@@ -1710,13 +1709,12 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut Bl
     let o_index: i32;
     let c_index: i32;
 
-    debug_assert!(!sbp.is_null());
-    let Some(psm) = ncbism_get_standard_matrix((&(*sbp).name).as_deref().unwrap()) else {
+    let Some(psm) = ncbism_get_standard_matrix((&sbp.name).as_deref().unwrap()) else {
         return 1;
     };
 
-    debug_assert!((*sbp).alphabet_size as i32 == BLASTAA_SIZE);
-    debug_assert!((*sbp).matrix.is_some());
+    debug_assert!(sbp.alphabet_size as i32 == BLASTAA_SIZE);
+    debug_assert!(sbp.matrix.is_some());
     debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
     debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
@@ -1724,9 +1722,9 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut Bl
 
     /* Initialize with BLAST_SCORE_MIN */
     i = 0;
-    while i < (*sbp).alphabet_size as i32 {
+    while i < sbp.alphabet_size as i32 {
         j = 0;
-        while j < (*sbp).alphabet_size as i32 {
+        while j < sbp.alphabet_size as i32 {
             *(*matrix.offset(i as isize)).offset(j as isize) = BLAST_SCORE_MIN;
             j += 1;
         }
@@ -1734,9 +1732,9 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut Bl
     }
 
     i = 0;
-    while i < (*sbp).alphabet_size as i32 {
+    while i < sbp.alphabet_size as i32 {
         j = 0;
-        while j < (*sbp).alphabet_size as i32 {
+        while j < sbp.alphabet_size as i32 {
             /* skip special characters */
             if i == AMINOACID_TO_NCBISTDAA[b'U' as usize] as i32
                 || i == AMINOACID_TO_NCBISTDAA[b'O' as usize] as i32
@@ -1761,7 +1759,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut Bl
     o_index = AMINOACID_TO_NCBISTDAA[b'O' as usize] as i32;
     c_index = AMINOACID_TO_NCBISTDAA[b'C' as usize] as i32;
     i = 0;
-    while i < (*sbp).alphabet_size as i32 {
+    while i < sbp.alphabet_size as i32 {
         *(*matrix.offset(u_index as isize)).offset(i as isize) =
             *(*matrix.offset(c_index as isize)).offset(i as isize);
         *(*matrix.offset(i as isize)).offset(u_index as isize) =
@@ -1802,7 +1800,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
             // Read in custom rmblastn matrix
             matrix_found = FALSE;
         } else {
-            status = blast_score_blk_nucl_matrix_create(sbp);
+            status = blast_score_blk_nucl_matrix_create(&*sbp);
             if status != 0 {
                 return status;
             }
@@ -1810,7 +1808,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
         }
     } else {
         /* Try to get compiled in matrix for proteins. */
-        status = blast_score_blk_protein_matrix_load(sbp);
+        status = blast_score_blk_protein_matrix_load(&*sbp);
         if status == 0 {
             matrix_found = TRUE;
         }
@@ -2144,8 +2142,8 @@ pub extern "C-unwind" fn blast_score_freq_new(score_min: i32, score_max: i32) ->
 /// @param rfp2 letter frequencies for second sequence (database) [in]
 /// @return zero on success
 pub unsafe extern "C-unwind" fn blast_score_freq_calc(
-    sbp: *const BlastScoreBlk,
-    sfp: *mut Blast_ScoreFreq,
+    sbp: Option<&BlastScoreBlk>,
+    sfp: Option<&mut Blast_ScoreFreq>,
     rfp1: &Blast_ResFreq,
     rfp2: &Blast_ResFreq,
 ) -> i16 {
@@ -2160,17 +2158,17 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
     let mut index1: i16;
     let mut index2: i16;
 
-    if sbp.is_null() || sfp.is_null() {
+    let (Some(sbp), Some(sfp)) = (sbp, sfp) else {
+        return 1;
+    };
+
+    if (*sbp).loscore < sfp.score_min || (*sbp).hiscore > sfp.score_max {
         return 1;
     }
 
-    if (*sbp).loscore < (*sfp).score_min || (*sbp).hiscore > (*sfp).score_max {
-        return 1;
-    }
-
-    score = (*sfp).score_min;
-    while score <= (*sfp).score_max {
-        *(*sfp).sprob.offset(score as isize) = 0.0;
+    score = sfp.score_min;
+    while score <= sfp.score_max {
+        *sfp.sprob.wrapping_offset(score as isize) = 0.0;
         score += 1;
     }
 
@@ -2184,7 +2182,7 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
         while index2 < alphabet_end {
             score = *(*matrix.offset(index1 as isize)).offset(index2 as isize);
             if score >= (*sbp).loscore {
-                *(*sfp).sprob.offset(score as isize) +=
+                *sfp.sprob.wrapping_offset(score as isize) +=
                     rfp1.prob0[index1 as usize] * rfp2.prob0[index2 as usize];
             }
             index2 += 1;
@@ -2195,10 +2193,10 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
     score_sum = 0.0;
     obs_max = BLAST_SCORE_MIN;
     obs_min = obs_max;
-    score = (*sfp).score_min;
-    while score <= (*sfp).score_max {
-        if *(*sfp).sprob.offset(score as isize) > 0.0 {
-            score_sum += *(*sfp).sprob.offset(score as isize);
+    score = sfp.score_min;
+    while score <= sfp.score_max {
+        if *sfp.sprob.wrapping_offset(score as isize) > 0.0 {
+            score_sum += *sfp.sprob.wrapping_offset(score as isize);
             obs_max = score;
             if obs_min == BLAST_SCORE_MIN {
                 obs_min = score;
@@ -2206,19 +2204,19 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
         }
         score += 1;
     }
-    (*sfp).obs_min = obs_min;
-    (*sfp).obs_max = obs_max;
+    sfp.obs_min = obs_min;
+    sfp.obs_max = obs_max;
 
     score_avg = 0.0;
     if score_sum > 0.0001 || score_sum < -0.0001 {
         score = obs_min;
         while score <= obs_max {
-            *(*sfp).sprob.offset(score as isize) /= score_sum;
-            score_avg += score as f64 * *(*sfp).sprob.offset(score as isize);
+            *sfp.sprob.wrapping_offset(score as isize) /= score_sum;
+            score_avg += score as f64 * *sfp.sprob.wrapping_offset(score as isize);
             score += 1;
         }
     }
-    (*sfp).score_avg = score_avg;
+    sfp.score_avg = score_avg;
 
     0
 }
@@ -2253,12 +2251,12 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
 /// @param lambda a Karlin-Altschul parameter [in]
 /// @param H a Karlin-Altschul parameter [in]
 /// @return K, another Karlin-Altschul parameter
-pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, mut lambda: f64, h: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: &Blast_ScoreFreq, mut lambda: f64, h: f64) -> f64 {
     /*The next array stores the probabilities of getting each possible
     score in an alignment of fixed length; the array is shifted
     during part of the computation, so that
     entry 0 is for score 0.  */
-    let alignment_score_probabilities: *mut f64;
+    let mut alignment_score_probabilities: Vec<f64>;
     let mut low: i32; /* Lowest score (must be negative) */
     let mut high: i32; /* Highest score (must be positive) */
     let mut range: i32; /* range of scores, computed as high - low*/
@@ -2292,13 +2290,10 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
     let sumlimit: f64;
 
     /*array of score probabilities reindexed so that low is at index 0*/
-    let prob_array_start_low: *mut f64;
+    let prob_array_start_low: &[f64];
 
-    /*pointers used in dynamic program*/
-    let mut ptr_p: *mut f64;
-    let mut ptr1: *mut f64;
-    let mut ptr2: *mut f64;
-    let mut ptr1e: *mut f64;
+    /*indexes used in dynamic program. The original has pointers, one of which goes to before the array*/
+    let mut ptr_p: usize;
     let exp_minus_lambda: f64; /*e^^(-Lambda) */
 
     if lambda <= 0.0 || h <= 0.0 {
@@ -2309,21 +2304,21 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
 
     /*Karlin-Altschul theory works only if the expected score
     is negative*/
-    if (*sfp).score_avg >= 0.0 {
+    if sfp.score_avg >= 0.0 {
         return -1.0;
     }
 
-    low = (*sfp).obs_min;
-    high = (*sfp).obs_max;
+    low = sfp.obs_min;
+    high = sfp.obs_max;
     range = high - low;
 
-    prob_array_start_low = (*sfp).sprob.offset(low as isize);
+    prob_array_start_low = core::slice::from_raw_parts(sfp.sprob.wrapping_offset(low as isize), range as usize + 1);
     /* Look for the greatest common divisor ("delta" in Appendix of PNAS 87 of
     Karlin&Altschul (1990) */
     i = 1;
     divisor = -low;
     while i <= range && divisor > 1 {
-        if *prob_array_start_low.offset(i as isize) != 0.0 {
+        if prob_array_start_low[i as usize] != 0.0 {
             divisor = blast_gcd(divisor, i);
         }
         i += 1;
@@ -2339,17 +2334,17 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
     exp_minus_lambda = exp(-lambda);
 
     if low == -1 && high == 1 {
-        k = (*(*sfp).sprob.offset((low * divisor) as isize)
-            - *(*sfp).sprob.offset((high * divisor) as isize))
-            * (*(*sfp).sprob.offset((low * divisor) as isize)
-                - *(*sfp).sprob.offset((high * divisor) as isize))
-            / *(*sfp).sprob.offset((low * divisor) as isize);
+        k = (*sfp.sprob.wrapping_offset((low * divisor) as isize)
+            - *sfp.sprob.wrapping_offset((high * divisor) as isize))
+            * (*sfp.sprob.wrapping_offset((low * divisor) as isize)
+                - *sfp.sprob.wrapping_offset((high * divisor) as isize))
+            / *sfp.sprob.wrapping_offset((low * divisor) as isize);
         return k;
     }
 
     if low == -1 || high == 1 {
         if high != 1 {
-            score_avg = (*sfp).score_avg / divisor as f64;
+            score_avg = sfp.score_avg / divisor as f64;
             first_term_closed_form = score_avg * score_avg / first_term_closed_form;
         }
         return first_term_closed_form * (1.0 - exp_minus_lambda);
@@ -2358,8 +2353,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
     sumlimit = BLAST_KARLIN_K_SUMLIMIT_DEFAULT;
     iterlimit = BLAST_KARLIN_K_ITER_MAX;
 
-    let mut probabilities = vec![0.0f64; (iterlimit * range + 1) as usize];
-    alignment_score_probabilities = probabilities.as_mut_ptr();
+    alignment_score_probabilities = vec![0.0f64; (iterlimit * range + 1) as usize];
 
     outer_sum = 0.0;
     high_alignment_score = 0;
@@ -2367,7 +2361,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
     oldsum2 = 1.0;
     oldsum = oldsum2;
     inner_sum = oldsum;
-    *alignment_score_probabilities.add(0) = inner_sum;
+    alignment_score_probabilities[0] = inner_sum;
 
     iter_counter = 0;
     while iter_counter < iterlimit && inner_sum > sumlimit {
@@ -2376,36 +2370,35 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
         low_alignment_score += low;
         high_alignment_score += high;
         /*dynamic program to compute P(i,j)*/
-        ptr_p = alignment_score_probabilities.offset((high_alignment_score - low_alignment_score) as isize);
-        while ptr_p >= alignment_score_probabilities {
-            ptr1 = ptr_p.offset(-(first as isize));
-            ptr1e = ptr_p.offset(-(last as isize));
-            ptr2 = prob_array_start_low.offset(first as isize);
+        ptr_p = (high_alignment_score - low_alignment_score) as usize + 1;
+        while ptr_p > 0 {
+            ptr_p -= 1;
             inner_sum = 0.0;
-            while ptr1 >= ptr1e {
-                inner_sum += *ptr1 * *ptr2;
-                ptr1 = ptr1.sub(1);
-                ptr2 = ptr2.add(1);
+            let ptr1 = &alignment_score_probabilities[ptr_p - last as usize..=ptr_p - first as usize];
+            for (x, y) in ptr1.iter().rev().zip(&prob_array_start_low[first as usize..]) {
+                inner_sum += x * y;
             }
             if first != 0 {
                 first -= 1;
             }
-            if (ptr_p.offset_from(alignment_score_probabilities) as i64) <= range as i64 {
+            if ptr_p <= range as usize {
                 last -= 1;
             }
-            *post_dec!(ptr_p) = inner_sum;
+            alignment_score_probabilities[ptr_p] = inner_sum;
         }
         /* Horner's rule */
-        inner_sum = *pre_inc!(ptr_p);
+        inner_sum = alignment_score_probabilities[ptr_p];
         i = low_alignment_score + 1;
         while i < 0 {
-            inner_sum = *pre_inc!(ptr_p) + inner_sum * exp_minus_lambda;
+            ptr_p += 1;
+            inner_sum = alignment_score_probabilities[ptr_p] + inner_sum * exp_minus_lambda;
             i += 1;
         }
         inner_sum *= exp_minus_lambda;
 
         while i <= high_alignment_score {
-            inner_sum += *pre_inc!(ptr_p);
+            ptr_p += 1;
+            inner_sum += alignment_score_probabilities[ptr_p];
             i += 1;
         }
         oldsum2 = oldsum;
@@ -2506,7 +2499,7 @@ pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
     tolx: f64,
     itmax: i32,
     max_newton: i32,
-    itn: *mut i32,
+    itn: &mut i32,
 ) -> f64 {
     let mut k: i32;
     let x0: f64;
@@ -2594,7 +2587,7 @@ pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
 }
 
 /// Calculates the parameter Lambda given an initial guess for its value
-pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq, initial_lambda_guess: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: &Blast_ScoreFreq, initial_lambda_guess: f64) -> f64 {
     let low: i32; /* Lowest score (must be negative)  */
     let high: i32; /* Highest score (must be positive) */
     let mut itn: i32 = 0;
@@ -2603,9 +2596,9 @@ pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq
     let sprob: *mut f64;
     let return_value: f64;
 
-    low = (*sfp).obs_min;
-    high = (*sfp).obs_max;
-    if (*sfp).score_avg >= 0.0 {
+    low = sfp.obs_min;
+    high = sfp.obs_max;
+    if sfp.score_avg >= 0.0 {
         /* Expected score must be negative */
         return -1.0;
     }
@@ -2613,12 +2606,12 @@ pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq
         return -1.0;
     }
 
-    sprob = (*sfp).sprob;
+    sprob = sfp.sprob;
     /* Find greatest common divisor of all scores */
     i = 1;
     d = -low;
     while i <= high - low && d > 1 {
-        if *sprob.offset((i + low) as isize) != 0.0 {
+        if *sprob.wrapping_offset((i + low) as isize) != 0.0 {
             d = blast_gcd(d, i);
         }
         i += 1;
@@ -2632,7 +2625,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq
         BLAST_KARLIN_LAMBDA_ACCURACY_DEFAULT,
         20,
         20 + BLAST_KARLIN_LAMBDA_ITER_DEFAULT,
-        &raw mut itn,
+        &mut itn,
     );
 
     return_value
@@ -2643,16 +2636,16 @@ pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq
 /// @param sfp object containing scoring frequency information [in]
 /// @param lambda a Karlin-Altschul parameter [in]
 /// @return H, a Karlin-Altschul parameter
-pub unsafe extern "C-unwind" fn blast_karlin_lto_h(sfp: *mut Blast_ScoreFreq, lambda: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_lto_h(sfp: &Blast_ScoreFreq, lambda: f64) -> f64 {
     let mut score: i32;
     let h: f64;
     let etonlam: f64;
     let mut sum: f64;
     let scale: f64;
 
-    let probs: *mut f64 = (*sfp).sprob;
-    let low: i32 = (*sfp).obs_min;
-    let high: i32 = (*sfp).obs_max;
+    let probs: *mut f64 = sfp.sprob;
+    let low: i32 = sfp.obs_min;
+    let high: i32 = sfp.obs_max;
 
     if lambda < 0.0 {
         return -1.0;
@@ -2750,19 +2743,19 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_ungapped_calc(
         }
 
         /* Calculate the parameter Lambda */
-        (*kbp).lambda = blast_karlin_lambda_nr(sfp, BLAST_KARLIN_LAMBDA0_DEFAULT);
+        (*kbp).lambda = blast_karlin_lambda_nr(&*sfp, BLAST_KARLIN_LAMBDA0_DEFAULT);
         if (*kbp).lambda < 0.0 {
             break 'err_exit;
         }
 
         /* Calculate H */
-        (*kbp).h = blast_karlin_lto_h(sfp, (*kbp).lambda);
+        (*kbp).h = blast_karlin_lto_h(&*sfp, (*kbp).lambda);
         if (*kbp).h < 0.0 {
             break 'err_exit;
         }
 
         /* Calculate K and log(K) */
-        (*kbp).k = blast_karlin_l_hto_k(sfp, (*kbp).lambda, (*kbp).h);
+        (*kbp).k = blast_karlin_l_hto_k(&*sfp, (*kbp).lambda, (*kbp).h);
         if (*kbp).k < 0.0 {
             break 'err_exit;
         }
@@ -2793,13 +2786,13 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     program: EBlastProgramType,
     sbp: *mut BlastScoreBlk,
     query: *mut u8,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32; /* loop variable. */
     /* As the original, this changes `is_valid` though `query_info` is const. */
-    let contexts: *mut BlastContextInfo = (*query_info).contexts_ptr().cast_mut();
+    let contexts: *mut BlastContextInfo = query_info.contexts_ptr().cast_mut();
     let check_ideal: Boolean = (program == eBlastTypeBlastx
         || program == eBlastTypeTblastx
         || program == eBlastTypeRpsTblastn) as Boolean;
@@ -2817,8 +2810,8 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     blast_res_freq_std_comp(&*sbp, &mut stdrfp);
     let mut rfp = blast_res_freq_new(&*sbp);
 
-    context = (*query_info).first_context;
-    while context <= (*query_info).last_context() {
+    context = query_info.first_context;
+    while context <= query_info.last_context() {
         let context_offset: i32;
         let query_length: i32;
         let buffer: *mut u8; /* holds sequence */
@@ -2837,7 +2830,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
 
         blast_res_freq_string(&*sbp, &mut rfp, core::slice::from_raw_parts(buffer, query_length as usize));
         let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-        blast_score_freq_calc(sbp, ptr_mut(&mut sfp), &rfp, &stdrfp);
+        blast_score_freq_calc(sbp.as_ref(), sfp.as_deref_mut(), &rfp, &stdrfp);
         loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp, ptr_mut(&mut sfp));
         if loop_status != 0 {
             (*contexts.offset(context as isize)).is_valid = FALSE;
@@ -2911,7 +2904,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastSc
     let mut stdrfp = blast_res_freq_new(&*sbp);
     blast_res_freq_std_comp(&*sbp, &mut stdrfp);
     let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-    blast_score_freq_calc(sbp, ptr_mut(&mut sfp), &stdrfp, &stdrfp);
+    blast_score_freq_calc(sbp.as_ref(), sfp.as_deref_mut(), &stdrfp, &stdrfp);
     (*sbp).kbp_ideal = Some(Box::default());
     blast_karlin_blk_ungapped_calc(ptr_mut(&mut (*sbp).kbp_ideal), ptr_mut(&mut sfp));
 
@@ -3225,7 +3218,7 @@ fn report_unsupported(
 ) {
     let name = matrix_name.map_or(&b"(null)"[..], |m| m.get().to_bytes());
     let mut write = |text: Vec<u8>| {
-        blast_message_write(Some(&mut *error_return), eBlastSevError, kBlastMessageNoContext, &CText::within(text, 256));
+        blast_message_write(Some(error_return), eBlastSevError, kBlastMessageNoContext, &CText::within(text, 256));
     };
     if status == 1 {
         write(STR!(name, " is not a supported matrix"));
@@ -3547,9 +3540,9 @@ pub extern "C-unwind" fn blast_get_nucl_alpha_beta(
 /// @param kbp contains Karlin-Altschul parameters [in]
 /// @param searchsp query times database size [in]
 /// @return score
-pub unsafe extern "C-unwind" fn blast_karlin_eto_s_simple(
+pub extern "C-unwind" fn blast_karlin_eto_s_simple(
     mut e: f64,
-    kbp: *const Blast_KarlinBlk,
+    kbp: &Blast_KarlinBlk,
     searchsp: i64,
 ) -> i32 {
     let lambda: f64;
@@ -3560,9 +3553,9 @@ pub unsafe extern "C-unwind" fn blast_karlin_eto_s_simple(
     S = (Int4) (ceil( log((double)(K * searchsp / E)) / Lambda )); below.  */
     let k_small_float: f64 = 1.0e-297;
 
-    lambda = (*kbp).lambda;
-    k = (*kbp).k;
-    h = (*kbp).h;
+    lambda = kbp.lambda;
+    k = kbp.k;
+    h = kbp.h;
     if lambda < 0.0 || k < 0.0 || h < 0.0 {
         return BLAST_SCORE_MIN;
     }
@@ -3591,10 +3584,10 @@ pub extern "C-unwind" fn blast_gap_decay_divisor(decayrate: f64, nsegs: u32) -> 
 
 /// BlastCutoffs
 /// Calculate the cutoff score, S, and the highest expected score.
-pub unsafe extern "C-unwind" fn blast_cutoffs(
-    s: *mut i32,
-    e: *mut f64,
-    kbp: *mut Blast_KarlinBlk,
+pub extern "C-unwind" fn blast_cutoffs(
+    s: &mut i32,
+    e: &mut f64,
+    kbp: &Blast_KarlinBlk,
     searchsp: i64,
     dodecay: Boolean,
     gap_decay_rate: f64,
@@ -3605,7 +3598,7 @@ pub unsafe extern "C-unwind" fn blast_cutoffs(
     let esave: f64;
     let mut s_changed: Boolean = FALSE;
 
-    if (*kbp).lambda == -1.0 || (*kbp).k == -1.0 || (*kbp).h == -1.0 {
+    if kbp.lambda == -1.0 || kbp.k == -1.0 || kbp.h == -1.0 {
         return 1;
     }
 
@@ -3658,19 +3651,19 @@ pub unsafe extern "C-unwind" fn blast_cutoffs(
 /// BlastKarlinStoE() -- given a score, return the associated Expect value
 ///
 /// Error return value is -1.
-pub unsafe extern "C-unwind" fn blast_karlin_sto_e_simple(s: i32, kbp: *mut Blast_KarlinBlk, searchsp: i64) -> f64 {
+pub extern "C-unwind" fn blast_karlin_sto_e_simple(s: i32, kbp: &Blast_KarlinBlk, searchsp: i64) -> f64 {
     let lambda: f64;
     let k: f64;
     let h: f64; /* parameters for Karlin statistics */
 
-    lambda = (*kbp).lambda;
-    k = (*kbp).k;
-    h = (*kbp).h;
+    lambda = kbp.lambda;
+    k = kbp.k;
+    h = kbp.h;
     if lambda < 0.0 || k < 0.0 || h < 0.0 {
         return -1.0;
     }
 
-    searchsp as f64 * exp(-lambda * s as f64 + (*kbp).log_k)
+    searchsp as f64 * exp(-lambda * s as f64 + kbp.log_k)
 }
 
 /// Convert a P-value to an E-value.
@@ -4143,7 +4136,7 @@ pub unsafe extern "C-unwind" fn rps_fill_scores(
     matrix_length: i32,
     query_prob_array: *mut f64,
     score_array: *mut f64,
-    return_sfp: *mut Blast_ScoreFreq,
+    return_sfp: &mut Blast_ScoreFreq,
     _range: i32,
     alphabet_size: i32,
 ) {
@@ -4176,11 +4169,11 @@ pub unsafe extern "C-unwind" fn rps_fill_scores(
         i += 1;
     }
 
-    (*return_sfp).obs_min = min_score;
-    (*return_sfp).obs_max = max_score;
+    return_sfp.obs_min = min_score;
+    return_sfp.obs_max = max_score;
     core::slice::from_raw_parts_mut(score_array, (max_score - min_score + 1) as usize).fill(0.0);
 
-    (*return_sfp).sprob = score_array.offset(-min_score as isize); /*center around 0*/
+    return_sfp.sprob = score_array.offset(-min_score as isize); /*center around 0*/
     recip_length = 1.0 / matrix_length as f64;
     i = 0;
     while i < matrix_length {
@@ -4191,7 +4184,7 @@ pub unsafe extern "C-unwind" fn rps_fill_scores(
                 continue;
             }
             if *(*matrix.offset(i as isize)).offset(j as isize) >= min_score {
-                *(*return_sfp).sprob.offset(*(*matrix.offset(i as isize)).offset(j as isize) as isize) +=
+                *return_sfp.sprob.wrapping_offset(*(*matrix.offset(i as isize)).offset(j as isize) as isize) +=
                     recip_length * *query_prob_array.offset(j as isize);
             }
             j += 1;
@@ -4199,10 +4192,10 @@ pub unsafe extern "C-unwind" fn rps_fill_scores(
         i += 1;
     }
 
-    (*return_sfp).score_avg = 0.0;
+    return_sfp.score_avg = 0.0;
     i = min_score;
     while i <= max_score {
-        (*return_sfp).score_avg += i as f64 * *(*return_sfp).sprob.offset(i as isize);
+        return_sfp.score_avg += i as f64 * *return_sfp.sprob.wrapping_offset(i as isize);
         i += 1;
     }
 }
@@ -4213,7 +4206,7 @@ pub unsafe fn rps_rescale_pssm(
     rps_query_seq: *const u8,
     db_seq_length: i32,
     pos_matrix: *mut *mut i32,
-    sbp: *mut BlastScoreBlk,
+    sbp: &BlastScoreBlk,
 ) -> Option<PssmRows<i32>> {
     let mut return_sfp: Blast_ScoreFreq = core::mem::zeroed(); /*score frequency pointers to compute lambda*/
     let initial_ungapped_lambda: f64;
@@ -4230,7 +4223,7 @@ pub unsafe fn rps_rescale_pssm(
 
     blast_fill_residue_probability(rps_query_seq, rps_query_length, res_prob.as_mut_ptr());
 
-    alphabet_size = (&(*sbp).psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().nrows as i32;
+    alphabet_size = (&sbp.psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().nrows as i32;
     rps_fill_scores(
         pos_matrix,
         db_seq_length,
@@ -4343,18 +4336,18 @@ pub unsafe fn s_build_compressed_translation(
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [in]
 pub unsafe extern "C-unwind" fn s_get_compressed_probs(
-    sbp: *mut BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     compressed_prob: *mut f64,
     compressed_alphabet_size: i32,
     rev_table: *mut [i8; 29],
 ) -> i16 {
     let mut i: i32;
     let mut letter: i32;
-    let mut rfp = blast_res_freq_new(&*sbp);
+    let mut rfp = blast_res_freq_new(sbp);
 
     /* get the normalized background residue frequencies
     for the protein alphabet */
-    blast_res_freq_std_comp(&*sbp, &mut rfp);
+    blast_res_freq_std_comp(sbp, &mut rfp);
 
     i = 0;
     while i < BLASTAA_SIZE {
@@ -4405,14 +4398,14 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [in]
 pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
-    sbp: *mut BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     new_alphabet: &mut SCompressedAlphabet,
     mut matrix_scale_factor: f64,
     rev_table: *mut [i8; 29],
 ) -> i16 {
     let mut compressed_prob: [f64; BLASTAA_SIZE as usize] = [0.0; BLASTAA_SIZE as usize];
     let lambda: f64;
-    let compressed_alphabet_size: i32 = (*new_alphabet).compressed_alphabet_size;
+    let compressed_alphabet_size: i32 = new_alphabet.compressed_alphabet_size;
 
     /* get the ungapped lambda for the protein score matrix */
     lambda = rp_sfind_ungapped_lambda(matrix_name(sbp));
@@ -4433,7 +4426,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
     }
 
     {
-        let new_matrix = (*new_alphabet).matrix.insert(s_blast_score_matrix_new(BLASTAA_SIZE as usize, compressed_alphabet_size as usize));
+        let new_matrix = new_alphabet.matrix.insert(s_blast_score_matrix_new(BLASTAA_SIZE as usize, compressed_alphabet_size as usize));
         let scores: *mut *mut i32 = new_matrix.rows_ptr();
         let mut i: i32;
         let mut q: i32;
@@ -4485,7 +4478,7 @@ pub const s_alphabet15: *const c_char = c"ST IJV LM KR EQZ A G BD P N F Y H C W"
 /// @param scale_factor Score matrix entries are scaled by this value [in]
 /// @return the new alphabet, or NULL on failure
 pub unsafe extern "C-unwind" fn s_compressed_alphabet_new(
-    sbp: *mut BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     compressed_alphabet_size: i32,
     matrix_scale_factor: f64,
 ) -> Option<Box<SCompressedAlphabet>> {
@@ -4550,7 +4543,7 @@ pub unsafe extern "C-unwind" fn s_compressed_alphabet_new(
 ///
 /// @return   0 if length_adjustment is known to be the largest integer less
 ///           than the fixed point of f(ell); 1 otherwise.
-pub unsafe extern "C-unwind" fn blast_compute_length_adjustment(
+pub extern "C-unwind" fn blast_compute_length_adjustment(
     k: f64,
     log_k: f64,
     alpha_d_lambda: f64,
@@ -4558,7 +4551,7 @@ pub unsafe extern "C-unwind" fn blast_compute_length_adjustment(
     query_length: i32,
     db_length: i64,
     db_num_seqs: i32,
-    length_adjustment: *mut i32,
+    length_adjustment: &mut i32,
 ) -> i32 {
     let mut i: i32; /* iteration index */
     let k_max_iterations: i32 = 20; /* maximum allowed iterations */
@@ -4655,28 +4648,28 @@ pub unsafe extern "C-unwind" fn blast_compute_length_adjustment(
 /// using Spouge's FSC
 ///
 /// Error return value is -1.
-pub unsafe extern "C-unwind" fn blast_spouge_sto_e(
+pub extern "C-unwind" fn blast_spouge_sto_e(
     y_: i32,
-    kbp: *mut Blast_KarlinBlk,
-    gbp: *mut Blast_GumbelBlk,
+    kbp: &Blast_KarlinBlk,
+    gbp: &Blast_GumbelBlk,
     m_: i32,
     n_: i32,
 ) -> f64 {
     // the score and lambda may have been rescaled.  We will compute the scaling factor
     // and use it to scale a, alpha, and Sigma similarly.
-    let scale_factor: f64 = (*kbp).lambda / (*gbp).lambda;
+    let scale_factor: f64 = kbp.lambda / gbp.lambda;
 
     // the pair-wise e-value must be scaled back to db-wise e-value
-    let db_scale_factor: f64 = if (*gbp).db_length != 0 { (*gbp).db_length as f64 / n_ as f64 } else { 1.0 };
+    let db_scale_factor: f64 = if gbp.db_length != 0 { gbp.db_length as f64 / n_ as f64 } else { 1.0 };
 
-    let lambda_: f64 = (*kbp).lambda;
-    let k_: f64 = (*kbp).k;
-    let ai_hat_: f64 = (*gbp).a * scale_factor;
-    let bi_hat_: f64 = (*gbp).b;
-    let alphai_hat_: f64 = (*gbp).alpha * scale_factor;
-    let betai_hat_: f64 = (*gbp).beta;
-    let sigma_hat_: f64 = (*gbp).sigma * scale_factor;
-    let tau_hat_: f64 = (*gbp).tau;
+    let lambda_: f64 = kbp.lambda;
+    let k_: f64 = kbp.k;
+    let ai_hat_: f64 = gbp.a * scale_factor;
+    let bi_hat_: f64 = gbp.b;
+    let alphai_hat_: f64 = gbp.alpha * scale_factor;
+    let betai_hat_: f64 = gbp.beta;
+    let sigma_hat_: f64 = gbp.sigma * scale_factor;
+    let tau_hat_: f64 = gbp.tau;
 
     /* here we consider symmetric matrix only */
     let aj_hat_: f64 = ai_hat_;
@@ -4732,10 +4725,10 @@ pub unsafe extern "C-unwind" fn blast_spouge_sto_e(
 /// @param qlen the query length. [in]
 /// @param slen the subject length. [in]
 /// @return the score
-pub unsafe extern "C-unwind" fn blast_spouge_eto_s(
+pub extern "C-unwind" fn blast_spouge_eto_s(
     e0: f64,
-    kbp: *mut Blast_KarlinBlk,
-    gbp: *mut Blast_GumbelBlk,
+    kbp: &Blast_KarlinBlk,
+    gbp: &Blast_GumbelBlk,
     m: i32,
     n: i32,
 ) -> i32 {
@@ -4743,9 +4736,9 @@ pub unsafe extern "C-unwind" fn blast_spouge_eto_s(
     let mut b: i32;
     let mut c: i32;
     let mut e: f64;
-    let db_scale_factor: f64 = if (*gbp).db_length != 0 { (*gbp).db_length as f64 } else { 1.0 };
+    let db_scale_factor: f64 = if gbp.db_length != 0 { gbp.db_length as f64 } else { 1.0 };
 
-    b = MAX((log(db_scale_factor / e0) / (*kbp).lambda) as i32, 2);
+    b = MAX((log(db_scale_factor / e0) / kbp.lambda) as i32, 2);
 
     e = blast_spouge_sto_e(b, kbp, gbp, m, n);
 

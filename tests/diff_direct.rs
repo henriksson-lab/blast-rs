@@ -191,7 +191,7 @@ fn programs_and_ranges() {
             let (a, b) = (g.range(0, 30), g.range(0, 30));
             let r = |g: &mut Rng, x: i32| { let n = g.range(0, 15); k!(s, s_seq_range_new(x, x + n)) };
             let (x, y) = (r(&mut g, a), r(&mut g, b));
-            say!(o, "{} {} {} {} {}", x.left, x.right, y.left, y.right, k!(s, s_seq_range_intersects_with(&x, &y)));
+            say!(o, "{} {} {} {} {}", x.left, x.right, y.left, y.right, k!(s, s_seq_range_intersects_with(Some(&x), Some(&y))));
         }
         let r: Vec<SSeqRange> = (0..20).map(|i| SSeqRange { left: 10 * i, right: 10 * i + 6 }).collect();
         for t in -3..215 { say!(o, "{} {}", k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 20, t)), k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 1, t))) }
@@ -511,7 +511,7 @@ fn matrix_reports() {
             let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
             say!(o, "{i} {}", read_matrix(s, sbp, &f, true));
             if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(sbp).rows_ptr().add(r), 28)) } }
-            say!(o, "{}", k!(s, blast_score_blk_check(sbp)));
+            say!(o, "{}", k!(s, blast_score_blk_check(sbp.as_ref())));
             k!(s, blast_score_blk_free(sbp));
         }
         // And one of nucleotides, as RepeatMasker has them
@@ -535,7 +535,7 @@ fn matrix_reports() {
             k!(s, blast_score_blk_free(sbp));
         }
         std::fs::remove_dir_all(&dir).unwrap();
-        say!(o, "{}", k!(s, blast_score_blk_check(null_mut())));
+        say!(o, "{}", k!(s, blast_score_blk_check(None)));
         let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
         let mut rf = letter_freqs(28, BLASTAA_SEQ_CODE);
         say!(o, "{} {:?}", k!(s, blast_res_freq_clr(&*sbp, &mut rf)), &rf.prob0[..]);
@@ -601,7 +601,7 @@ fn words_and_sequences() {
         let (blk, info) = setup_queries(s, eBlastTypeBlastn, &[vec![1; 90]]);
         let b = &mut *blk;
         let mut r = [SSeqRange { left: 0, right: 20 }, SSeqRange { left: 41, right: 90 }];
-        f!(s, blast_util::blast_seq_blk_set_seq_ranges, oracle_blast_util__BlastSeqBlkSetSeqRanges, (_, _, _, _, _))(b, r.as_mut_ptr(), 2, 1, eSoftSubjMasking);
+        f!(s, blast_util::blast_seq_blk_set_seq_ranges, oracle_blast_util__BlastSeqBlkSetSeqRanges, (_, _, _, _, _))(b, r.as_mut_ptr().as_mut(), 2, 1, eSoftSubjMasking);
         for _ in 0..3 {
             say!(o, "{} {:?}", b.length, [b.sequence.is_null(), b.sequence_start.is_null(), b.sequence_start_nomask.is_null(), b.oof_sequence.is_null(), b.seq_ranges.is_null()]);
             say!(o, "{:?} {}", [b.sequence_allocated, b.sequence_start_allocated, b.nomask_allocated, b.oof_sequence_allocated, b.seq_ranges_allocated], b.num_seq_ranges);
@@ -629,7 +629,7 @@ fn words_and_sequences() {
             blast_rs::algo::blast::core::blast_util::blast_sequence_blk_copy(own(&mut c), &*blk);
         }
         say!(o, "{}", c == first);
-        k!(s, blast_mask_unsupported_aa(blk, 26));
+        k!(s, blast_mask_unsupported_aa(&*blk, 26));
         for b in [blk, c] { say!(o, "{:?} {} {} {}", std::slice::from_raw_parts((*b).sequence, 200), (*b).length, (*b).sequence_allocated, (*b).sequence_start_allocated) }
         free_blk(s, c);
         for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(&mut *info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(&*info, p, i)), (*info).contexts()[0].eff_searchsp) }
@@ -863,7 +863,7 @@ fn diagonal_tables_and_hits() {
         let mut g = Rng(3);
         for _ in 0..300 { let (q, t, n) = (g.range(0, 900), g.range(0, 900), g.range(10, 90)); k!(s, blast_save_init_hsp(&mut *a, q, t, q + 3, t + 3, n, g.range(20, 60))); }
         say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(&mut *a)));
-        k!(s, blast_init_hit_list_sort_by_score(&raw mut *a));
+        k!(s, blast_init_hit_list_sort_by_score(&*a));
         say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(&mut *a)));
         k!(s, blast_init_hit_list_move(&mut *b, &mut *a));
         for i in 0..(*b).total as usize { let h = &*(*b).hsps().add(i); say!(o, "{} {} {}", h.offsets.qs_offsets.q_off, h.offsets.qs_offsets.s_off, h.ungapped().score) }
@@ -983,10 +983,10 @@ fn statistics_tables() {
             k!(s, blast_scoring_options_new(eBlastTypePhiBlastp, own(&mut x.score)));
             x.scores(false, 0, 0, Some(m), open, extend);
             let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 2));
-            say!(o, "{}", k!(s, blast_score_blk_matrix_init(eBlastTypePhiBlastp, x.score, sbp, None)));
+            say!(o, "{}", k!(s, blast_score_blk_matrix_init(eBlastTypePhiBlastp, x.score.as_ref(), sbp, None)));
             if m == c"NOSUCH" || m == c"" { k!(s, blast_score_blk_free(sbp)); x.free(); continue }
             let mut e = Messages::new(s);
-            say!(o, "{m:?} {open} {extend} {}", with_messages!(s, blast_setup::s_phi_score_blk_fill, oracle_blast_setup__s_PHIScoreBlkFill, (A sbp, B x.score; e; C None)));
+            say!(o, "{m:?} {open} {extend} {}", with_messages!(s, blast_setup::s_phi_score_blk_fill, oracle_blast_setup__s_PHIScoreBlkFill, (A sbp, B &*x.score; e; C None)));
             say!(o, "{}", e.text());
             for v in [karlin(&(*sbp).kbp_std), karlin(&(*sbp).kbp_gap_std)] { for i in 0..2 { let k = *v.add(i); if k.is_null() { say!(o, "-") } else { say!(o, "{:?}", [(*k).lambda, (*k).k, (*k).h, (*k).log_k, (*k).param_c].map(hex)) } } }
             k!(s, blast_score_blk_free(sbp)); x.free();
@@ -1087,7 +1087,7 @@ fn very_long_patterns() {
             k!(s, blast_score_blk_matrix_fill(sbp, None));
             k!(s, blast_score_blk_kbp_ideal_calc(sbp));
             let (mut e, mut blk) = (Messages::new(s), None::<Box<SPHIPatternSearchBlk>>);
-            say!(o, "{}", with_messages!(s, phi_lookup::sphi_pattern_search_blk_new, oracle_phi_lookup__SPHIPatternSearchBlkNew, (A text.as_c_str().into(), B 0, C sbp, D &mut blk; e)));
+            say!(o, "{}", with_messages!(s, phi_lookup::sphi_pattern_search_blk_new, oracle_phi_lookup__SPHIPatternSearchBlkNew, (A text.as_c_str().into(), B 0, C &*sbp, D &mut blk; e)));
             say!(o, "{} {}", blk.is_none(), e.text());
             k!(s, blast_score_blk_free(sbp));
             if let Some(blk) = blk {
@@ -1133,7 +1133,7 @@ fn very_long_pattern_in_threads() {
         k!(s, blast_score_blk_matrix_fill(sbp, None));
         k!(s, blast_score_blk_kbp_ideal_calc(sbp));
         let mut blk = None;
-        assert_eq!(blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(c"G-A-C-x(3,30)-H-K-L-Y-x(3,30)-D-R-W".into(), 0, sbp, &mut blk, None), 0);
+        assert_eq!(blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(c"G-A-C-x(3,30)-H-K-L-Y-x(3,30)-D-R-W".into(), 0, &*sbp, &mut blk, None), 0);
         let blk = blk.unwrap();
         let search = |q: &Vec<u8>| {
             let mut v = vec![0i32; 20000];
@@ -1158,7 +1158,7 @@ fn patterns_that_c_cannot_take() {
     unsafe { k!(s, blast_score_blk_matrix_fill(sbp, None)) };
     let make = |pattern: &CStr| {
         let (mut blk, mut e) = (None, vec![]);
-        let status = unsafe { blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(pattern.into(), 0, sbp, &mut blk, Some(&mut e)) };
+        let status = unsafe { blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(pattern.into(), 0, &*sbp, &mut blk, Some(&mut e)) };
         (status, blk.unwrap(), e.len())
     };
     for p in [c"A-x(", c"A-x(3", c"A-x(3,", c"A-x(3,5", c"A(", c"A(3", c"{A", c"{", c"[A", c"A(331)", c"A(200000)", c"A-x(400,401)-A"] {
@@ -1192,7 +1192,7 @@ fn new_score_matrix() {
             let m: *const SPositionMatrix = match side { Side::C => c(ncols, nrows), Side::Rust => (&raw const *owned).cast() };
             say!(o, "{} {} {}", (*m).ncols, (*m).nrows, hex((*m).lambda));
             for i in 0..ncols {
-                say!(o, "{} {:?}", hex(*(*m).freqs.as_ref().unwrap().as_ptr().add(i)), std::slice::from_raw_parts(*(*m).data.add(i), nrows));
+                say!(o, "{} {:?}", hex(*(*m).freqs.as_ref().unwrap().raw().add(i)), std::slice::from_raw_parts(*(*m).data.add(i), nrows));
             }
             if let Side::C = side { free(m.cast_mut()); }
         }

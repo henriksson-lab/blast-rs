@@ -170,3 +170,9 @@ s_BlastHSPListInsertHSPInHeap | calls | the HSP that loses is dropped with its B
 s_BlastHitListInsertHSPListInHeap | calls | the worst list is dropped when its place is taken
 s_TrimResultsByTotalHSPLimitEx | calls | the HSPs beyond the limit are dropped with their Box
 BlastSeqSrcGetSeqLen | signature | gets the OID itself, which C passes as the address of a structure or number that begins with it
+BlastChooseNucleotideScanSubjectAny | signature | the function pointer has its type
+s_BlastNaExtend | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastNaExtendAligned | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastNaExtendDirect | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastSmallNaExtend | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastSmallNaExtendAlignedOneByte | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here

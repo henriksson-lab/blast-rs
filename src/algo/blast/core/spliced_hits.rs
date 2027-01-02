@@ -105,7 +105,7 @@ pub fn hsp_container_dup(inh: Option<&HSPContainer>) -> Option<Box<HSPContainer>
     let mut hi = inh;
     while let Some(h) = hi {
         // Safety: the HSP is valid, and the clone belongs to nobody else
-        let mut new_hsp = Some(unsafe { Box::from_raw(blast_hsp_clone(h.hsp())) });
+        let mut new_hsp = Some(unsafe { Box::from_raw(blast_hsp_clone(Some(h.hsp()))) });
         ho = &mut ho.insert(hsp_container_new(&mut new_hsp)).next;
         hi = h.next.as_deref();
     }
@@ -128,7 +128,7 @@ pub unsafe extern "C-unwind" fn hsp_chain_free(chain_list: *mut HSPChain) -> *mu
     null_mut()
 }
 
-pub unsafe extern "C-unwind" fn hsp_chain_new(context: i32) -> *mut HSPChain {
+pub extern "C-unwind" fn hsp_chain_new(context: i32) -> *mut HSPChain {
     Box::into_raw(Box::new(HSPChain {
         context,
         oid: 0,
@@ -144,24 +144,24 @@ pub unsafe extern "C-unwind" fn hsp_chain_new(context: i32) -> *mut HSPChain {
 }
 
 /// Clone a single HSP chain
-pub unsafe extern "C-unwind" fn clone_chain(chain: *const HSPChain) -> *mut HSPChain {
+pub unsafe extern "C-unwind" fn clone_chain(chain: Option<&HSPChain>) -> *mut HSPChain {
     let mut retval: *mut HSPChain = null_mut();
 
-    if chain.is_null() {
+    let Some(chain) = chain else {
         return null_mut();
-    }
+    };
 
-    retval = hsp_chain_new((*chain).context);
-    (*retval).hsps = hsp_container_dup((&(*chain).hsps).as_deref());
-    (*retval).oid = (*chain).oid;
-    (*retval).score = (*chain).score;
-    (*retval).adapter = (*chain).adapter;
-    (*retval).poly_a = (*chain).poly_a;
+    retval = hsp_chain_new(chain.context);
+    (*retval).hsps = hsp_container_dup((&chain.hsps).as_deref());
+    (*retval).oid = chain.oid;
+    (*retval).score = chain.score;
+    (*retval).adapter = chain.adapter;
+    (*retval).poly_a = chain.poly_a;
 
     retval
 }
 
-pub unsafe extern "C-unwind" fn blast_mapping_results_new() -> *mut BlastMappingResults {
+pub extern "C-unwind" fn blast_mapping_results_new() -> *mut BlastMappingResults {
     Box::into_raw(Box::new(BlastMappingResults { num_queries: 0, chain_array: None }))
 }
 

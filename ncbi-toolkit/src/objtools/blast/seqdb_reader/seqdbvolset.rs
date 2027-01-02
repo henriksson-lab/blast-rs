@@ -48,7 +48,7 @@ pub struct CSeqDBVolSet {
 
 impl CSeqDBVolSet {
     pub fn new(
-        atlas: &'static CSeqDBAtlas,
+        atlas: &Arc<CSeqDBAtlas>,
         vol_names: &[string],
         mut prot_nucl: u8,
         user_gilist: Option<&Arc<CSeqDBGiList>>,
@@ -72,7 +72,7 @@ impl CSeqDBVolSet {
 
     fn x_add_volume(
         &mut self,
-        atlas: &'static CSeqDBAtlas,
+        atlas: &Arc<CSeqDBAtlas>,
         nm: &string,
         pn: u8,
         user_list: Option<&Arc<CSeqDBGiList>>,

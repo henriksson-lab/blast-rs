@@ -1,8 +1,9 @@
 //! Port of `include/algo/blast/core/blast_nalookup.h` and `src/algo/blast/core/blast_nalookup.c` (NCBI BLAST+ 2.17.0).
 
 use std::sync::Arc;
-use core::ffi::c_void;
 use std::iter::successors;
+use crate::algo::blast::core::na_ungapped::TNaExtendFunction;
+use crate::algo::blast::core::blast_nascan::TNaScanSubjectFunction;
 use crate::algo::blast::core::c_array::{CArray, Zeros, array_ptr, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, COMPRESSION_RATIO, end_of, ranges};
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
@@ -48,9 +49,9 @@ pub struct BlastSmallNaLookupTable {
     /// Number of elements in the overflow array
     pub overflow_size: i32,
     /// function for scanning subject sequences
-    pub scansub_callback: *mut c_void,
+    pub scansub_callback: TNaScanSubjectFunction,
     /// function for extending hits
-    pub extend_callback: *mut c_void,
+    pub extend_callback: TNaExtendFunction,
     /// masked locations, only non-NULL for soft-masking.
     pub masked_locations: Option<Box<BlastSeqLoc>>,
 }
@@ -126,9 +127,9 @@ pub struct BlastNaLookupTable {
     /// backbone cell contains hits
     pub pv: Option<CArray<u32>>,
     /// function for scanning subject sequences
-    pub scansub_callback: *mut c_void,
+    pub scansub_callback: TNaScanSubjectFunction,
     /// function for extending hits
-    pub extend_callback: *mut c_void,
+    pub extend_callback: TNaExtendFunction,
     /// masked locations, only non-NULL for soft-masking.
     pub masked_locations: Option<Box<BlastSeqLoc>>,
 }
@@ -228,9 +229,9 @@ pub struct BlastMBLookupTable {
     /// word
     pub longest_chain: i32,
     /// function for scanning subject sequences
-    pub scansub_callback: *mut c_void,
+    pub scansub_callback: TNaScanSubjectFunction,
     /// function for extending hits
-    pub extend_callback: *mut c_void,
+    pub extend_callback: TNaExtendFunction,
     /// Number of positions added to the l.t.
     pub num_unique_pos_added: i32,
     /// Number of words added to the l.t.
@@ -571,9 +572,9 @@ pub struct BlastNaHashLookupTable {
     /// PV_ARRAY_TYPE element in pv array
     pub pv_array_bts: i32,
     /// function for scanning subject sequences
-    pub scansub_callback: *mut c_void,
+    pub scansub_callback: TNaScanSubjectFunction,
     /// hash function to be used for hash table
-    pub hash_callback: *mut c_void,
+    pub hash_callback: TNaLookupHashFunction,
     /// masked locations, only non-NULL for
     /// soft-masking.
     pub masked_locations: Option<Box<BlastSeqLoc>>,
@@ -601,11 +602,11 @@ pub const BITS_PER_NUC: i32 = 2;
 /// @param lut_width The number of nucleotides in one lookup table word [out]
 /// @param query_length Number of letters in the query [in]
 /// @return the lookup table type chosen
-pub unsafe extern "C-unwind" fn blast_choose_na_lookup_table(
-    lookup_options: *const LookupTableOptions,
+pub extern "C-unwind" fn blast_choose_na_lookup_table(
+    lookup_options: &LookupTableOptions,
     approx_table_entries: i32,
     max_q_off: i32,
-    lut_width: *mut i32,
+    lut_width: &mut i32,
 ) -> ELookupTableType {
     let mut lut_type: ELookupTableType;
 
@@ -616,27 +617,27 @@ pub unsafe extern "C-unwind" fn blast_choose_na_lookup_table(
     accesses and allow fewer word extensions) The number of entries
     where one table width becomes better than another is probably
     machine-dependent */
-    debug_assert!((*lookup_options).word_size >= 4);
+    debug_assert!(lookup_options.word_size >= 4);
 
     /* Discontiguous megablast must always use a megablast table */
-    if (*lookup_options).mb_template_length > 0 {
-        *lut_width = (*lookup_options).word_size;
+    if lookup_options.mb_template_length > 0 {
+        *lut_width = lookup_options.word_size;
         return eMBLookupTable;
     }
 
     /* always use megablast lookup table and word size 16 for mapping */
-    if blast_program_is_mapping((*lookup_options).program_number) != 0
-        && (*lookup_options).word_size >= 16
-        && (*lookup_options).db_filter != 0
+    if blast_program_is_mapping(lookup_options.program_number) != 0
+        && lookup_options.word_size >= 16
+        && lookup_options.db_filter != 0
     {
         *lut_width = 16;
         return eNaHashLookupTable;
     }
 
-    match (*lookup_options).word_size {
+    match lookup_options.word_size {
         4 | 5 | 6 => {
             lut_type = eSmallNaLookupTable;
-            *lut_width = (*lookup_options).word_size;
+            *lut_width = lookup_options.word_size;
         }
         7 => {
             lut_type = eSmallNaLookupTable;
@@ -773,7 +774,7 @@ pub unsafe fn s_blast_small_na_lookup_finalize(
 
     /* compute a compressed representation of the query, used
     for computing ungapped extensions */
-    blast_compress_blastna_sequence(query);
+    blast_compress_blastna_sequence(&mut *query);
 
     lookup.longest_chain = longest_chain;
 
@@ -882,13 +883,13 @@ pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
     lut: &mut Option<Box<BlastSmallNaLookupTable>>,
-    opt: *const LookupTableOptions,
-    _query_options: *const QuerySetUpOptions,
+    opt: &LookupTableOptions,
+    _query_options: &QuerySetUpOptions,
     lut_width: i32,
 ) -> i32 {
     let mut lookup = Box::new(BlastSmallNaLookupTable::default());
 
-    lookup.word_length = (*opt).word_size;
+    lookup.word_length = opt.word_size;
     lookup.lut_word_length = lut_width;
     lookup.backbone_size = 1i32 << BITS_PER_NUC * lookup.lut_word_length;
     lookup.mask = lookup.backbone_size - 1;
@@ -901,7 +902,7 @@ pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_new(
         lookup.word_length,
         BITS_PER_NUC,
         lookup.lut_word_length,
-        query,
+        &*query,
         locations,
     );
     if locations.is_some() && lookup.word_length > lookup.lut_word_length {
@@ -985,16 +986,16 @@ pub unsafe fn s_blast_na_lookup_finalize(thin_backbone: Vec<Vec<i32>>, lookup: &
 /// @param lut_width The number of nucleotides in one lookup table word [in]
 /// @return 0 if successful, nonzero on failure
 pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
     lut: &mut Option<Box<BlastNaLookupTable>>,
-    opt: *const LookupTableOptions,
+    opt: &LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     lut_width: i32,
 ) -> i32 {
     let lookup = lut.insert(Box::new(BlastNaLookupTable::default()));
 
-    lookup.word_length = (*opt).word_size;
+    lookup.word_length = opt.word_size;
     lookup.lut_word_length = lut_width;
     lookup.backbone_size = 1i32 << BITS_PER_NUC * lookup.lut_word_length;
     lookup.mask = lookup.backbone_size - 1;
@@ -1014,7 +1015,7 @@ pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
         && lookup.word_length > lookup.lut_word_length
         && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
-        lookup.masked_locations = s_seq_loc_list_invert(locations, (*query).length);
+        lookup.masked_locations = s_seq_loc_list_invert(locations, query.length);
     }
     s_blast_na_lookup_finalize(thin_backbone, lookup);
     0
@@ -1081,16 +1082,16 @@ pub extern "C-unwind" fn s_get_disc_template_type(
 /// @param lookup_options specifies the word_size and template options [in]
 /// @return zero on success, negative number on failure.
 pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
     mb_lt: &mut BlastMBLookupTable,
-    lookup_options: *const LookupTableOptions,
+    lookup_options: &LookupTableOptions,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
     let template_type: EDiscTemplateType;
     let mut second_template_type: EDiscTemplateType = eDiscTemplateContiguous;
     let k_two_templates: Boolean =
-        ((*lookup_options).mb_template_type == eMBWordTwoTemplates as i32) as Boolean;
+        (lookup_options.mb_template_type == eMBWordTwoTemplates as i32) as Boolean;
     let pv_array_bts: i32;
     let mut index: i32;
     let template_length: i32;
@@ -1103,9 +1104,9 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     let mut longest_chain: u32;
     let k_compression_factor: i32 = 2048; /* compress helper_array by this much */
 
-    debug_assert!((*lookup_options).mb_template_length > 0);
+    debug_assert!(lookup_options.mb_template_length > 0);
 
-    mb_lt.next_pos = CArray::zeroed(((*query).length + 1) as usize);
+    mb_lt.next_pos = CArray::zeroed((query.length + 1) as usize);
     if mb_lt.next_pos.is_none() {
         return -1;
     }
@@ -1115,9 +1116,9 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     let mut helper_array2 = vec![]; /* Helps to estimate longest chain. */
 
     template_type = s_get_disc_template_type(
-        (*lookup_options).word_size,
-        (*lookup_options).mb_template_length as u8,
-        (*lookup_options).mb_template_type as EDiscWordType,
+        lookup_options.word_size,
+        lookup_options.mb_template_length as u8,
+        lookup_options.mb_template_type as EDiscWordType,
     );
 
     debug_assert!(template_type != eDiscTemplateContiguous);
@@ -1135,7 +1136,7 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
         second_template_type = mb_lt.second_template_type;
 
         mb_lt.hashtable2 = CArray::zeroed(mb_lt.hashsize as usize);
-        mb_lt.next_pos2 = CArray::zeroed(((*query).length + 1) as usize);
+        mb_lt.next_pos2 = CArray::zeroed((query.length + 1) as usize);
         helper_array2 = vec![0u32; helper_array.len()];
         if mb_lt.hashtable2.is_none() || mb_lt.next_pos2.is_none() {
             return -1;
@@ -1143,8 +1144,8 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     }
 
     mb_lt.discontiguous = TRUE;
-    mb_lt.template_length = (*lookup_options).mb_template_length;
-    template_length = (*lookup_options).mb_template_length;
+    mb_lt.template_length = lookup_options.mb_template_length;
+    template_length = lookup_options.mb_template_length;
     pv_array_bts = mb_lt.pv_array_bts;
     let pv_array: *mut u32 = array_ptr(&mb_lt.pv_array);
     let (Some(hashtable), Some(next_pos)) = (mb_lt.hashtable.as_deref_mut(), mb_lt.next_pos.as_deref_mut()) else {
@@ -1172,7 +1173,7 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
         lookup table indices are 1-based (offset 0 is reserved). */
         from = here.ssr.left - (template_length - 2);
         to = here.ssr.right - (template_length - 2);
-        seq = (*query).sequence_start.offset(here.ssr.left as isize);
+        seq = query.sequence_start.offset(here.ssr.left as isize);
         pos = seq.offset(template_length as isize);
 
         index = from;
@@ -1238,10 +1239,10 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
 }
 
 pub unsafe extern "C-unwind" fn s_fill_pv(
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
     mb_lt: &mut BlastMBLookupTable,
-    _lookup_options: *const LookupTableOptions,
+    _lookup_options: &LookupTableOptions,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
     /* 12-mers (or perhaps 8-mers) are used to build the lookup table
@@ -1279,7 +1280,7 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
             continue;
         }
 
-        seq = (*query).sequence_start.offset(from as isize);
+        seq = query.sequence_start.offset(from as isize);
         pos = seq.offset(k_lut_word_length as isize);
 
         /* Also add 1 to all indices, because lookup table indices count
@@ -1317,7 +1318,7 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
 
 /// Remove words that appear in polyA tails from the lookup table: string of As,
 /// string of Ts, and As and Ts with one error.
-pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: &mut BlastMBLookupTable) -> i16 {
+pub extern "C-unwind" fn s_remove_poly_a_words(mb_lt: &mut BlastMBLookupTable) -> i16 {
     let word_size: i32 = mb_lt.lut_word_length;
     let mut word: i64;
     let mut i: i32;
@@ -1373,10 +1374,10 @@ pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: &mut BlastMBLookupT
 /// @param mb_lt the (already allocated) megablast lookup table structure [in|out]
 /// @return zero on success, negative number on failure.
 pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
     mb_lt: &mut BlastMBLookupTable,
-    lookup_options: *const LookupTableOptions,
+    lookup_options: &LookupTableOptions,
     counts: *mut u8,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
@@ -1398,10 +1399,10 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
     affect the overall performance of the rest of the program. */
     let k_compression_factor: i32 = 2048; /* compress helper_array by this much */
     let longest_chain: u32;
-    let k_db_filter: Boolean = (*lookup_options).db_filter;
+    let k_db_filter: Boolean = lookup_options.db_filter;
 
 
-    mb_lt.next_pos = CArray::zeroed(((*query).length + 1) as usize);
+    mb_lt.next_pos = CArray::zeroed((query.length + 1) as usize);
     let (Some(next_pos), Some(hashtable)) = (mb_lt.next_pos.as_deref_mut(), mb_lt.hashtable.as_deref_mut()) else {
         return -1;
     };
@@ -1429,12 +1430,12 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
         let mut pos: *mut u8;
         let mut seq: *mut u8;
         let mut val: u8;
-        let max_word_count: u8 = (*lookup_options).max_db_word_count;
+        let max_word_count: u8 = lookup_options.max_db_word_count;
         //      int counter = 1; /* collect this many adjacent words */
         let mut shift: i32 = 0;
         let mut pos_shift: i32 = 0;
-        if (*lookup_options).stride > 0 {
-            shift = ((*lookup_options).stride - 1) as i32;
+        if lookup_options.stride > 0 {
+            shift = (lookup_options.stride - 1) as i32;
             pos_shift = k_lut_word_length + 1;
         }
 
@@ -1445,7 +1446,7 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
             continue;
         }
 
-        seq = (*query).sequence_start.offset(from as isize);
+        seq = query.sequence_start.offset(from as isize);
         pos = seq.offset(k_lut_word_length as isize);
 
         /* Also add 1 to all indices, because lookup table indices count
@@ -1517,7 +1518,7 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
         loc = here.next.as_deref();
     }
 
-    if blast_program_is_mapping((*lookup_options).program_number) != 0 {
+    if blast_program_is_mapping(lookup_options.program_number) != 0 {
         s_remove_poly_a_words(mb_lt);
     }
 
@@ -1625,9 +1626,9 @@ pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
         seq_arg.oid = blast_seq_src_iterator_next(seq_src, &mut *itr);
         seq_arg.oid != BLAST_SEQSRC_EOF
     } {
-        blast_seq_src_get_sequence(seq_src, &raw mut seq_arg);
+        blast_seq_src_get_sequence(seq_src, &mut seq_arg);
         s_mb_count_words_in_subject_16_1(ptr_mut(&mut seq_arg.seq), mb_lt, counts, max_word_count);
-        blast_seq_src_release_sequence(seq_src, &raw mut seq_arg);
+        blast_seq_src_release_sequence(seq_src, &mut seq_arg);
     }
 
     0
@@ -1638,7 +1639,7 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
     mb_lt_ptr: &mut Option<Box<BlastMBLookupTable>>,
-    lookup_options: *const LookupTableOptions,
+    lookup_options: &LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     approx_table_entries: i32,
     lut_width: i32,
@@ -1661,9 +1662,9 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     let mut mb_lt = Box::new(BlastMBLookupTable::default());
 
     debug_assert!(lut_width >= 9);
-    mb_lt.word_length = (*lookup_options).word_size;
+    mb_lt.word_length = lookup_options.word_size;
     /*   mb_lt->skip = lookup_options->skip; */
-    mb_lt.stride = ((*lookup_options).stride > 0) as Boolean;
+    mb_lt.stride = (lookup_options.stride > 0) as Boolean;
     mb_lt.lut_word_length = lut_width;
     mb_lt.hashsize = (1u64 << BITS_PER_NUC * mb_lt.lut_word_length) as i64;
 
@@ -1702,7 +1703,7 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
         pv_size = k_target_pv_size * 64 / PV_ARRAY_BYTES;
     }
 
-    if (*lookup_options).db_filter == 0
+    if lookup_options.db_filter == 0
         && (approx_table_entries <= k_small_query_cutoff || approx_table_entries >= k_large_query_cutoff)
     {
         pv_size = pv_size / 2;
@@ -1715,26 +1716,26 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     }
 
     /* allocate word counters, to save memory we are using 4 bits per word */
-    if (*lookup_options).db_filter != 0 {
+    if lookup_options.db_filter != 0 {
         counts = CArray::zeroed((mb_lt.hashsize / 2) as usize);
         if counts.is_none() {
             return -1;
         }
     }
 
-    if (*lookup_options).db_filter != 0 {
-        s_fill_pv(query, location, &mut mb_lt, lookup_options);
-        s_scan_subject_for_word_counts(seqsrc, &mut mb_lt, array_ptr(&counts), (*lookup_options).max_db_word_count);
+    if lookup_options.db_filter != 0 {
+        s_fill_pv(&*query, location, &mut mb_lt, lookup_options);
+        s_scan_subject_for_word_counts(seqsrc, &mut mb_lt, array_ptr(&counts), lookup_options.max_db_word_count);
     }
 
-    if (*lookup_options).mb_template_length > 0 {
+    if lookup_options.mb_template_length > 0 {
         /* discontiguous megablast */
         mb_lt.scan_step = 1;
-        status = s_fill_disc_mb_table(query, location, &mut mb_lt, lookup_options);
+        status = s_fill_disc_mb_table(&*query, location, &mut mb_lt, lookup_options);
     } else {
         /* contiguous megablast */
         mb_lt.scan_step = mb_lt.word_length - mb_lt.lut_word_length + 1;
-        status = s_fill_contig_mb_table(query, location, &mut mb_lt, lookup_options, array_ptr(&counts));
+        status = s_fill_contig_mb_table(&*query, location, &mut mb_lt, lookup_options, array_ptr(&counts));
 
         if status != 0 {
             return -1;
@@ -1770,7 +1771,7 @@ pub unsafe extern "C-unwind" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
 }
 
 pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
     lookup: &mut BlastNaHashLookupTable,
 ) -> i16 {
@@ -1805,9 +1806,9 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
             continue;
         }
 
-        seq = (*query).sequence.offset(from as isize);
+        seq = query.sequence.offset(from as isize);
         pos = seq.offset(lut_word_length as isize).sub(1);
-        end = (*query).sequence.offset(to as isize).add(1);
+        end = query.sequence.offset(to as isize).add(1);
 
         while seq < end {
             base = *seq;
@@ -2189,7 +2190,7 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     0
 }
 
-pub unsafe extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: &mut BlastNaHashLookupTable) -> i16 {
+pub extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: &mut BlastNaHashLookupTable) -> i16 {
     let mut word: i64;
     let word_size: i32;
     let mut i: i32;
@@ -2355,10 +2356,10 @@ pub unsafe fn s_blast_na_hash_lookup_finalize(
 }
 
 pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
     lut: &mut Option<Box<BlastNaHashLookupTable>>,
-    opt: *const LookupTableOptions,
+    opt: &LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     seqsrc: *mut BlastSeqSrc,
     num_threads: u32,
@@ -2368,15 +2369,15 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     let k_num_words: i64 = 1i64 << 32;
     let mut num_hash_bits: i32 = 8;
 
-    if (*opt).db_filter != 0 && seqsrc.is_null() {
+    if opt.db_filter != 0 && seqsrc.is_null() {
         return -1;
     }
 
-    lookup.word_length = (*opt).word_size;
+    lookup.word_length = opt.word_size;
     lookup.lut_word_length = 16;
-    lookup.hash_callback = fnv_hash as *const () as *mut c_void;
+    lookup.hash_callback = Some(fnv_hash);
 
-    if (*opt).db_filter != 0 {
+    if opt.db_filter != 0 {
         /* with database filtering some query words are not put in the lookup
         table and neighboring query words would be missed with larger scan
         step */
@@ -2396,8 +2397,8 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     s_na_hash_lookup_remove_poly_a_words(lookup);
 
     /* count words in the database */
-    if (*opt).db_filter != 0 {
-        s_na_hash_lookup_scan_subject_for_word_counts(seqsrc, lookup, num_threads, (*opt).max_db_word_count);
+    if opt.db_filter != 0 {
+        s_na_hash_lookup_scan_subject_for_word_counts(seqsrc, lookup, num_threads, opt.max_db_word_count);
     }
 
     /* find number of unique query words */
@@ -2428,7 +2429,7 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
         lookup.lut_word_length,
         query,
         locations,
-        core::mem::transmute::<*mut c_void, TNaLookupHashFunction>(lookup.hash_callback),
+        lookup.hash_callback,
         lookup.mask as u32,
         array_ptr(&lookup.pv),
     );

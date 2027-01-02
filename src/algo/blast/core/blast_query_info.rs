@@ -95,7 +95,7 @@ impl BlastQueryInfo {
             return &[];
         };
         // SAFETY: there are as many, which only this module allocates. The tests read those of the original too, whose array has no length
-        unsafe { from_raw_parts(contexts.as_ptr(), (self.last_context + 1) as usize) }
+        unsafe { from_raw_parts(contexts.raw(), (self.last_context + 1) as usize) }
     }
 
     pub fn contexts_mut(&mut self) -> &mut [BlastContextInfo] {
@@ -103,7 +103,7 @@ impl BlastQueryInfo {
             return &mut [];
         };
         // SAFETY: as above
-        unsafe { from_raw_parts_mut(contexts.as_mut_ptr(), (self.last_context + 1) as usize) }
+        unsafe { from_raw_parts_mut(contexts.raw(), (self.last_context + 1) as usize) }
     }
 
     /// The context array without its length
@@ -420,18 +420,18 @@ pub fn offset_array_to_context_offsets(
 pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
     one_query_info_ptr: &mut Option<Box<BlastQueryInfo>>,
     one_query_ptr: &mut Option<Box<BLAST_SequenceBlk>>,
-    query_info: *const BlastQueryInfo,
-    query: *mut BLAST_SequenceBlk,
+    query_info: Option<&BlastQueryInfo>,
+    query: Option<&BLAST_SequenceBlk>,
     query_index: i32,
 ) -> i16 {
     let num_frames: i32;
     let first_context: i32;
     let query_offset: i32;
 
-    if query_info.is_null()
-        || query.is_null()
-        || query_index >= (*query_info).num_queries
-    {
+    let (Some(query_info), Some(query)) = (query_info, query) else {
+        return -1;
+    };
+    if query_index >= (*query_info).num_queries {
         return -1;
     }
 
@@ -468,7 +468,7 @@ pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
 
     /* Fill the sequence block information for this one query. */
     **one_query = BLAST_SequenceBlk::default();
-    one_query.sequence = (*query).sequence.offset(query_offset as isize);
+    one_query.sequence = query.sequence.offset(query_offset as isize);
     let last = &contexts[(num_frames - 1) as usize];
     one_query.length = last.query_offset + last.query_length;
     one_query.sequence_allocated = FALSE;

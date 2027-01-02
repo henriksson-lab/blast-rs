@@ -290,15 +290,15 @@ pub fn s_blast_diag_clear(diag: &mut BLAST_DiagTable) -> i32 {
 /// Description in blast_extend.h
 pub unsafe extern "C-unwind" fn blast_extend_word_new(
     query_length: u32,
-    word_params: *const BlastInitialWordParameters,
+    word_params: &BlastInitialWordParameters,
     ewp_ptr: &mut Option<Box<Blast_ExtendWord>>,
 ) -> i16 {
     let mut ewp = Box::<Blast_ExtendWord>::default();
-    let window_size: i32 = (*(*word_params).options).window_size;
+    let window_size: i32 = (*word_params.options).window_size;
 
     *ewp_ptr = None;
 
-    if (*word_params).container_type == eDiagHash {
+    if word_params.container_type == eDiagHash {
         ewp.hash_table = Some(Box::new(BLAST_DiagHash {
             num_buckets: DIAGHASH_NUM_BUCKETS as u32,
             backbone: Some(CArray::with_defaults(DIAGHASH_NUM_BUCKETS as usize)),
@@ -430,8 +430,8 @@ pub fn score_compare_match(h1: &BlastInitHSP, h2: &BlastInitHSP) -> i32 {
 
 /// Sort array of initial HSPs by score.
 /// @param init_hitlist Initial hit list structure to check. [in]
-pub unsafe extern "C-unwind" fn blast_init_hit_list_sort_by_score(init_hitlist: *mut BlastInitHitList) {
-    qsort_array::<BlastInitHSP>((*init_hitlist).hsps(), (*init_hitlist).total as usize, |a, b| score_compare_match(&*a, &*b));
+pub unsafe extern "C-unwind" fn blast_init_hit_list_sort_by_score(init_hitlist: &BlastInitHitList) {
+    qsort_array::<BlastInitHSP>(init_hitlist.hsps(), init_hitlist.total as usize, |a, b| score_compare_match(&*a, &*b));
 }
 
 /// Check if array of initial HSPs is sorted by score.

@@ -21,7 +21,6 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{seq_db_compare_volume, seq_db_resolve_db_path};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ffi::c_void;
 use core::ptr::null_mut;
 use std::any::Any;
 use std::cmp::Ordering;
@@ -634,12 +633,9 @@ fn indexed_db_set_num_threads(n_threads: usize) {
 /// Set information about unmasked query segments.
 fn indexed_db_set_query_info(lt_wrap: &mut LookupTableWrap, locs_wrap: &Arc<CBlastSeqLocWrap>) {
     let Some(idb) = s_instance() else { return };
-    let get_results: unsafe extern "C-unwind" fn(i32, i32, *mut BlastInitHitList) -> u64 = s_mb_idb_get_results;
-    let check_oid: unsafe extern "C-unwind" fn(i32, *mut i32) -> i32 = s_mb_idb_check_oid;
-    let end_search_indication: unsafe extern "C-unwind" fn(i32) = s_mb_idx_end_search_indication;
-    lt_wrap.read_indexed_db = get_results as *mut c_void;
-    lt_wrap.check_index_oid = check_oid as *mut c_void;
-    lt_wrap.end_search_indication = end_search_indication as *mut c_void;
+    lt_wrap.read_indexed_db = Some(s_mb_idb_get_results);
+    lt_wrap.check_index_oid = Some(s_mb_idb_check_oid);
+    lt_wrap.end_search_indication = Some(s_mb_idx_end_search_indication);
     idb.set_query_info(locs_wrap);
 }
 
@@ -758,9 +754,8 @@ unsafe extern "C-unwind" fn s_mb_idb_check_oid(oid: i32, last_vol_id: *mut i32) 
     idb.check_oid(oid, &mut *last_vol_id).unwrap_or_else(|e| throw(e)) as i32
 }
 
-unsafe extern "C-unwind" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: *mut BlastInitHitList) -> u64 {
+unsafe extern "C-unwind" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: &mut BlastInitHitList) -> u64 {
     debug_assert!(oid_i >= 0);
     debug_assert!(chunk_i >= 0);
-    debug_assert!(!init_hitlist.is_null());
-    s_instance().expect("an index is loaded").get_results(oid_i as TSeqNum, chunk_i as TSeqNum, &mut *init_hitlist)
+    s_instance().expect("an index is loaded").get_results(oid_i as TSeqNum, chunk_i as TSeqNum, init_hitlist)
 }

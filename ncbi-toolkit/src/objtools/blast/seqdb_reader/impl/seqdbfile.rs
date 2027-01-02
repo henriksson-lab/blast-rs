@@ -1,6 +1,7 @@
 //! objtools/blast/seqdb_reader/seqdbfile
 //!
 //! File access objects for the index (.pin/.nin), sequence (.psq/.nsq) and header (.phr/.nhr) files.
+use std::sync::Arc;
 use super::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap, TIndx};
 use super::seqdbgeneral::*;
 use crate::corelib::ncbiexpt::CException;
@@ -16,14 +17,14 @@ pub trait ReadSwapped: Sized {
 
 /// Raw file.
 pub struct CSeqDBRawFile {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     m_file_name: string,
     m_length: TIndx,
 }
 
 impl CSeqDBRawFile {
-    pub fn new(atlas: &'static CSeqDBAtlas) -> Self {
-        CSeqDBRawFile { m_atlas: atlas, m_file_name: string::new(), m_length: 0 }
+    pub fn new(atlas: &Arc<CSeqDBAtlas>) -> Self {
+        CSeqDBRawFile { m_atlas: atlas.clone(), m_file_name: string::new(), m_length: 0 }
     }
 
     /// MMap or Open a file; false if it doesn't exist.
@@ -106,7 +107,7 @@ impl ReadSwapped for string {
 /// Database component file.
 pub struct CSeqDBExtFile {
     #[allow(dead_code)]
-    pub(super) m_atlas: &'static CSeqDBAtlas,
+    pub(super) m_atlas: Arc<CSeqDBAtlas>,
     /// The name of this file.
     pub(super) m_file_name: string,
     /// Either 'p' for protein or 'n' for nucleotide.
@@ -116,9 +117,9 @@ pub struct CSeqDBExtFile {
 }
 
 impl CSeqDBExtFile {
-    pub fn new(atlas: &'static CSeqDBAtlas, dbfilename: string, prot_nucl: u8) -> Result<Self, CException> {
+    pub fn new(atlas: &Arc<CSeqDBAtlas>, dbfilename: string, prot_nucl: u8) -> Result<Self, CException> {
         let mut f = CSeqDBExtFile {
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_file_name: dbfilename,
             m_prot_nucl: 0,
             m_lease: CSeqDBFileMemMap::new(atlas),
@@ -202,7 +203,7 @@ pub struct CSeqDBIdxFile {
 }
 
 impl CSeqDBIdxFile {
-    pub fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
+    pub fn new(atlas: &Arc<CSeqDBAtlas>, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
         let mut f = CSeqDBIdxFile {
             base: CSeqDBExtFile::new(atlas, [&dbname[..], b".-in"].concat(), prot_nucl)?,
             m_title: string::new(),
@@ -411,7 +412,7 @@ macro_rules! DEFINE_SEQDB_DATA_FILE {
         }
 
         impl $name {
-            pub fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
+            pub fn new(atlas: &Arc<CSeqDBAtlas>, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
                 Ok($name { base: CSeqDBExtFile::new(atlas, [&dbname[..], $extn].concat(), prot_nucl)? })
             }
 

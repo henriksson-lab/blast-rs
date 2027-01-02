@@ -24,7 +24,7 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
     sbp: *mut BlastScoreBlk,
     scoring_options: *const BlastScoringOptions,
     program: EBlastProgramType,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut index: i32 = 0;
@@ -53,9 +53,9 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
     /* Allocate and fill values for a gapped Karlin block, given the scoring
     options, then copy it for all the query contexts, as long as they're
     contexts that will be searched (i.e.: valid) */
-    index = (*query_info).first_context;
-    while index <= (*query_info).last_context() {
-        if (*query_info).contexts()[index as usize].is_valid == 0 {
+    index = query_info.first_context;
+    while index <= query_info.last_context() {
+        if query_info.contexts()[index as usize].is_valid == 0 {
             index += 1;
             continue;
         }
@@ -105,7 +105,7 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
 /// @param get_path callback function for matrix path [in]
 pub unsafe fn s_phi_score_blk_fill(
     sbp: *mut BlastScoreBlk,
-    options: *const BlastScoringOptions,
+    options: &BlastScoringOptions,
     blast_message: Option<&mut Vec<Blast_Message>>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
@@ -133,25 +133,25 @@ pub unsafe fn s_phi_score_blk_fill(
         return status;
     }
 
-    let matrix = (&(*options).matrix).as_deref();
+    let matrix = (&options.matrix).as_deref();
     if matrix == Some(c"BLOSUM62") {
         (*kbp).param_c = 0.50;
-        if 11 == (*options).gap_open && 1 == (*options).gap_extend {
+        if 11 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.270;
             (*kbp).k = 0.047;
-        } else if 9 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 9 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.285;
             (*kbp).k = 0.075;
-        } else if 8 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 8 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.265;
             (*kbp).k = 0.046;
-        } else if 7 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 7 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.243;
             (*kbp).k = 0.032;
-        } else if 12 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 12 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.281;
             (*kbp).k = 0.057;
-        } else if 10 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 10 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.250;
             (*kbp).k = 0.033;
         } else {
@@ -159,22 +159,22 @@ pub unsafe fn s_phi_score_blk_fill(
         }
     } else if matrix == Some(c"PAM30") {
         (*kbp).param_c = 0.30;
-        if 9 == (*options).gap_open && 1 == (*options).gap_extend {
+        if 9 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.295;
             (*kbp).k = 0.13;
-        } else if 7 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 7 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.306;
             (*kbp).k = 0.15;
-        } else if 6 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 6 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.292;
             (*kbp).k = 0.13;
-        } else if 5 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 5 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.263;
             (*kbp).k = 0.077;
-        } else if 10 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 10 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.309;
             (*kbp).k = 0.15;
-        } else if 8 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 8 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.270;
             (*kbp).k = 0.070;
         } else {
@@ -182,22 +182,22 @@ pub unsafe fn s_phi_score_blk_fill(
         }
     } else if matrix == Some(c"PAM70") {
         (*kbp).param_c = 0.35;
-        if 10 == (*options).gap_open && 1 == (*options).gap_extend {
+        if 10 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.291;
             (*kbp).k = 0.089;
-        } else if 8 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 8 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.303;
             (*kbp).k = 0.13;
-        } else if 7 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 7 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.287;
             (*kbp).k = 0.095;
-        } else if 6 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 6 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.269;
             (*kbp).k = 0.079;
-        } else if 11 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 11 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.307;
             (*kbp).k = 0.13;
-        } else if 9 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 9 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.269;
             (*kbp).k = 0.058;
         } else {
@@ -205,22 +205,22 @@ pub unsafe fn s_phi_score_blk_fill(
         }
     } else if matrix == Some(c"BLOSUM80") {
         (*kbp).param_c = 0.40;
-        if 10 == (*options).gap_open && 1 == (*options).gap_extend {
+        if 10 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.300;
             (*kbp).k = 0.072;
-        } else if 8 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 8 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.308;
             (*kbp).k = 0.089;
-        } else if 7 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 7 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.295;
             (*kbp).k = 0.077;
-        } else if 6 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 6 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.271;
             (*kbp).k = 0.051;
-        } else if 11 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 11 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.314;
             (*kbp).k = 0.096;
-        } else if 9 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 9 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.277;
             (*kbp).k = 0.046;
         } else {
@@ -228,40 +228,40 @@ pub unsafe fn s_phi_score_blk_fill(
         }
     } else if matrix == Some(c"BLOSUM45") {
         (*kbp).param_c = 0.60;
-        if 14 == (*options).gap_open && 2 == (*options).gap_extend {
+        if 14 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.199;
             (*kbp).k = 0.040;
-        } else if 13 == (*options).gap_open && 3 == (*options).gap_extend {
+        } else if 13 == options.gap_open && 3 == options.gap_extend {
             (*kbp).lambda = 0.209;
             (*kbp).k = 0.057;
-        } else if 12 == (*options).gap_open && 3 == (*options).gap_extend {
+        } else if 12 == options.gap_open && 3 == options.gap_extend {
             (*kbp).lambda = 0.203;
             (*kbp).k = 0.049;
-        } else if 11 == (*options).gap_open && 3 == (*options).gap_extend {
+        } else if 11 == options.gap_open && 3 == options.gap_extend {
             (*kbp).lambda = 0.193;
             (*kbp).k = 0.037;
-        } else if 10 == (*options).gap_open && 3 == (*options).gap_extend {
+        } else if 10 == options.gap_open && 3 == options.gap_extend {
             (*kbp).lambda = 0.182;
             (*kbp).k = 0.029;
-        } else if 15 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 15 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.206;
             (*kbp).k = 0.049;
-        } else if 13 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 13 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.190;
             (*kbp).k = 0.032;
-        } else if 12 == (*options).gap_open && 2 == (*options).gap_extend {
+        } else if 12 == options.gap_open && 2 == options.gap_extend {
             (*kbp).lambda = 0.177;
             (*kbp).k = 0.023;
-        } else if 19 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 19 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.209;
             (*kbp).k = 0.049;
-        } else if 18 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 18 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.202;
             (*kbp).k = 0.041;
-        } else if 17 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 17 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.195;
             (*kbp).k = 0.034;
-        } else if 16 == (*options).gap_open && 1 == (*options).gap_extend {
+        } else if 16 == options.gap_open && 1 == options.gap_extend {
             (*kbp).lambda = 0.183;
             (*kbp).k = 0.024;
         } else {
@@ -274,7 +274,7 @@ pub unsafe fn s_phi_score_blk_fill(
     if status != 0 {
         let matrix = matrix.map_or(&b"(null)"[..], CStr::to_bytes);
         let text = if status == -1 {
-            STR!("The combination ", (*options).gap_open.to_string(), " for gap opening cost and ", (*options).gap_extend.to_string(), " for gap extension is not supported in PHI-BLAST with matrix ", matrix, "\n")
+            STR!("The combination ", options.gap_open.to_string(), " for gap opening cost and ", options.gap_extend.to_string(), " for gap extension is not supported in PHI-BLAST with matrix ", matrix, "\n")
         } else {
             STR!("Matrix ", matrix, " not allowed in PHI-BLAST\n")
         };
@@ -303,13 +303,16 @@ pub unsafe fn s_phi_score_blk_fill(
 /// @param get_path callback function to get matrix path [in]
 pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
     program_number: EBlastProgramType,
-    scoring_options: *const BlastScoringOptions,
+    scoring_options: Option<&BlastScoringOptions>,
     sbp: *mut BlastScoreBlk,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
     let mut status: i16 = 0;
 
-    if sbp.is_null() || scoring_options.is_null() {
+    let Some(scoring_options) = scoring_options else {
+        return 1;
+    };
+    if sbp.is_null() {
         return 1;
     }
 
@@ -329,16 +332,16 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
          * allowed blastn values so that extraneous KA stats can be
          * performed without error. -RMH-
          */
-        if (*scoring_options).penalty == 0 && (*scoring_options).reward == 0 {
+        if scoring_options.penalty == 0 && scoring_options.reward == 0 {
             (*sbp).matrix_only_scoring = TRUE;
             (*sbp).penalty = BLAST_PENALTY;
             (*sbp).reward = BLAST_REWARD;
         } else {
-            (*sbp).penalty = (*scoring_options).penalty as i32;
-            (*sbp).reward = (*scoring_options).reward as i32;
+            (*sbp).penalty = scoring_options.penalty as i32;
+            (*sbp).reward = scoring_options.reward as i32;
         }
 
-        let matrix = &(*scoring_options).matrix;
+        let matrix = &scoring_options.matrix;
         if matrix.as_ref().is_some_and(|m| !m.is_empty()) {
             (*sbp).read_in_matrix = TRUE;
             (*sbp).name = matrix.clone();
@@ -349,7 +352,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
     } else {
         (*sbp).read_in_matrix = TRUE;
         blast_score_set_ambig_res(sbp.as_mut(), b'X');
-        (*sbp).name = blast_str_to_upper((&(*scoring_options).matrix).as_ref().map(CText::as_text));
+        (*sbp).name = blast_str_to_upper((&scoring_options.matrix).as_ref().map(CText::as_text));
     }
     status = blast_score_blk_matrix_fill(sbp, get_path);
     if status != 0 {
@@ -361,7 +364,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
 
 pub unsafe fn s_jumper_score_blk_fill(
     sbp: *mut BlastScoreBlk,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut context: i32;
@@ -373,9 +376,9 @@ pub unsafe fn s_jumper_score_blk_fill(
         return status;
     }
 
-    context = (*query_info).first_context;
-    while context <= (*query_info).last_context() {
-        if (*query_info).contexts()[context as usize].is_valid == 0 {
+    context = query_info.first_context;
+    while context <= query_info.last_context() {
+        if query_info.contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
@@ -387,8 +390,8 @@ pub unsafe fn s_jumper_score_blk_fill(
     (*sbp).kbp = karlin_blks_alias(&mut (*sbp).kbp_std);
 
     /* Create gapped block */
-    context = (*query_info).first_context;
-    while (*query_info).contexts()[context as usize].is_valid == 0 {
+    context = query_info.first_context;
+    while query_info.contexts()[context as usize].is_valid == 0 {
         context += 1;
     }
 
@@ -400,8 +403,8 @@ pub unsafe fn s_jumper_score_blk_fill(
     }
 
     context += 1;
-    while context <= (*query_info).last_context() {
-        if (*query_info).contexts()[context as usize].is_valid == 0 {
+    while context <= query_info.last_context() {
+        if query_info.contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
@@ -425,7 +428,7 @@ pub unsafe fn s_jumper_score_blk_fill(
 /// @param get_path callback function to get matrix path [in]
 pub unsafe fn blast_setup_score_blk_init(
     query_blk: *mut BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     scoring_options: *const BlastScoringOptions,
     program_number: EBlastProgramType,
     sbpp: *mut *mut BlastScoreBlk,
@@ -441,13 +444,13 @@ pub unsafe fn blast_setup_score_blk_init(
     }
 
     if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
-        sbp = blast_score_blk_new(BLASTNA_SEQ_CODE as u8, (*query_info).last_context() + 1);
+        sbp = blast_score_blk_new(BLASTNA_SEQ_CODE as u8, query_info.last_context() + 1);
         /* disable new FSC rules for nucleotide case for now */
         if !sbp.is_null() && (*sbp).gbp.is_some() {
             (*sbp).gbp = None;
         }
     } else {
-        sbp = blast_score_blk_new(BLASTAA_SEQ_CODE as u8, (*query_info).last_context() + 1);
+        sbp = blast_score_blk_new(BLASTAA_SEQ_CODE as u8, query_info.last_context() + 1);
     }
 
     if sbp.is_null() {
@@ -463,7 +466,7 @@ pub unsafe fn blast_setup_score_blk_init(
     the only program using this flag. -RMH- */
     (*sbp).complexity_adjusted_scoring = (*scoring_options).complexity_adjusted_scoring;
 
-    status = blast_score_blk_matrix_init(program_number, scoring_options, sbp, get_path);
+    status = blast_score_blk_matrix_init(program_number, scoring_options.as_ref(), sbp, get_path);
     if status != 0 {
         blast_perror_ex(blast_message, status, Some(c"blast_setup.c"), 500, kBlastMessageNoContext);
         return status;
@@ -471,7 +474,7 @@ pub unsafe fn blast_setup_score_blk_init(
 
     /* Fills in block for gapped blast. */
     if blast_program_is_phi_blast(program_number) != 0 {
-        status = s_phi_score_blk_fill(sbp, scoring_options, Some(blast_message), get_path);
+        status = s_phi_score_blk_fill(sbp, &*scoring_options, Some(blast_message), get_path);
     } else if blast_program_is_mapping(program_number) != 0 {
         /* Create fake score blocks for each query without computing base
         frequencies. We do not compute e-values for mapping, so the
@@ -513,16 +516,15 @@ pub unsafe fn blast_setup_score_blk_init(
 /// NULL)[in]
 /// @return If no valid queries are found, 1 is returned, otherwise 0.
 pub unsafe extern "C-unwind" fn blast_setup_validate(
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     score_blk: *const BlastScoreBlk,
 ) -> i16 {
     let mut index: i32;
     let mut valid_context_found: Boolean = FALSE;
-    debug_assert!(!query_info.is_null());
 
-    index = (*query_info).first_context;
-    while index <= (*query_info).last_context() {
-        if (*query_info).contexts()[index as usize].is_valid != 0 {
+    index = query_info.first_context;
+    while index <= query_info.last_context() {
+        if query_info.contexts()[index as usize].is_valid != 0 {
             valid_context_found = TRUE;
         } else if !score_blk.is_null() {
             debug_assert!((*(*score_blk).kbp.offset(index as isize)).is_null());
@@ -558,10 +560,10 @@ pub unsafe extern "C-unwind" fn blast_setup_validate(
 /// @param get_path callback function to get matrix path [in]
 pub unsafe fn blast_main_set_up(
     program_number: EBlastProgramType,
-    qsup_options: *const QuerySetUpOptions,
+    qsup_options: &QuerySetUpOptions,
     scoring_options: *const BlastScoringOptions,
     query_blk: *mut BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     scale_factor: f64,
     lookup_segments: Option<&mut Option<Box<BlastSeqLoc>>>,
     mut mask: Option<&mut Option<Box<BlastMaskLoc>>>,
@@ -573,7 +575,7 @@ pub unsafe fn blast_main_set_up(
     let mut status: i16 = 0; /* return value */
     let mut filter_maskloc: Option<Box<BlastMaskLoc>> = None; /* Local variable for mask locs. */
 
-    let mut filter_options = (&(*qsup_options).filtering_options).as_deref();
+    let mut filter_options = (&qsup_options.filtering_options).as_deref();
     let mut filter_options_allocated: Option<Box<SBlastFilterOptions>> = None;
 
 
@@ -581,7 +583,7 @@ pub unsafe fn blast_main_set_up(
         *mask = None;
     }
 
-    let filter_string = (&(*qsup_options).filter_string).as_ref();
+    let filter_string = (&qsup_options.filter_string).as_ref();
     if filter_options.is_none() && filter_string.is_some() {
         status = blast_filtering_options_from_string(
             program_number,
@@ -597,7 +599,7 @@ pub unsafe fn blast_main_set_up(
     let filter_options = filter_options.expect("there are filtering options");
 
     status = blast_set_up_get_filtering_locations(
-        query_blk,
+        &*query_blk,
         &*query_info,
         program_number,
         filter_options,
@@ -709,9 +711,9 @@ pub fn s_get_effective_search_space_for_context(
 /// @param blast_message Error message [out]
 pub unsafe fn blast_calc_eff_lengths(
     program_number: EBlastProgramType,
-    scoring_options: *const BlastScoringOptions,
-    eff_len_params: *const BlastEffectiveLengthsParameters,
-    sbp: *const BlastScoreBlk,
+    scoring_options: &BlastScoringOptions,
+    eff_len_params: &BlastEffectiveLengthsParameters,
+    sbp: Option<&BlastScoreBlk>,
     query_info: *mut BlastQueryInfo,
     mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
@@ -721,9 +723,12 @@ pub unsafe fn blast_calc_eff_lengths(
     let db_num_seqs: i32; /* number of sequences in database. */
     let mut db_length: i64; /* total length of database. */
     let kbp_ptr: *mut *mut Blast_KarlinBlk; /* Array of Karlin block pointers */
-    let eff_len_options: *const BlastEffectiveLengthsOptions = (*eff_len_params).options;
+    let eff_len_options: *const BlastEffectiveLengthsOptions = eff_len_params.options;
 
-    if query_info.is_null() || sbp.is_null() {
+    let Some(sbp) = sbp else {
+        return -1;
+    };
+    if query_info.is_null() {
         return -1;
     }
 
@@ -732,7 +737,7 @@ pub unsafe fn blast_calc_eff_lengths(
     if (*eff_len_options).db_length > 0 {
         db_length = (*eff_len_options).db_length;
     } else {
-        db_length = (*eff_len_params).real_db_length;
+        db_length = eff_len_params.real_db_length;
     }
 
     /* If database (subject) length is not available at this stage, and
@@ -752,7 +757,7 @@ pub unsafe fn blast_calc_eff_lengths(
     if (*eff_len_options).dbseq_num > 0 {
         db_num_seqs = (*eff_len_options).dbseq_num;
     } else {
-        db_num_seqs = (*eff_len_params).real_num_seqs;
+        db_num_seqs = eff_len_params.real_num_seqs;
     }
 
     /* Mapping does not need length correction */
@@ -781,7 +786,7 @@ pub unsafe fn blast_calc_eff_lengths(
 
     /* N.B.: the old code used kbp_gap_std instead of the kbp_gap alias (which
      * could be kbp_gap_psi), hence we duplicate that behavior here */
-    kbp_ptr = if (*scoring_options).gapped_calculation != 0 { karlin_blks_ptr(&(*sbp).kbp_gap_std).cast_mut() } else { (*sbp).kbp };
+    kbp_ptr = if scoring_options.gapped_calculation != 0 { karlin_blks_ptr(&sbp.kbp_gap_std).cast_mut() } else { sbp.kbp };
 
     index = (*query_info).first_context;
     while index <= (*query_info).last_context() {
@@ -810,13 +815,13 @@ pub unsafe fn blast_calc_eff_lengths(
                  * that matrix scoring should be used for ungapped and gapped
                  * alignment.  For now reward/penalty are being reset to the
                  * default blastn values to not disturb the KA calcs  -RMH- */
-                if (*scoring_options).reward == 0 && (*scoring_options).penalty == 0 {
-                    blast_get_nucl_alpha_beta(BLAST_REWARD, BLAST_PENALTY, (*scoring_options).gap_open, (*scoring_options).gap_extend, karlin_blk(&(*sbp).kbp_std, index as usize), (*scoring_options).gapped_calculation, &mut alpha, &mut beta);
+                if scoring_options.reward == 0 && scoring_options.penalty == 0 {
+                    blast_get_nucl_alpha_beta(BLAST_REWARD, BLAST_PENALTY, scoring_options.gap_open, scoring_options.gap_extend, karlin_blk(&sbp.kbp_std, index as usize), scoring_options.gapped_calculation, &mut alpha, &mut beta);
                 } else {
-                    blast_get_nucl_alpha_beta((*scoring_options).reward as i32, (*scoring_options).penalty as i32, (*scoring_options).gap_open, (*scoring_options).gap_extend, karlin_blk(&(*sbp).kbp_std, index as usize), (*scoring_options).gapped_calculation, &mut alpha, &mut beta);
+                    blast_get_nucl_alpha_beta(scoring_options.reward as i32, scoring_options.penalty as i32, scoring_options.gap_open, scoring_options.gap_extend, karlin_blk(&sbp.kbp_std, index as usize), scoring_options.gapped_calculation, &mut alpha, &mut beta);
                 }
             } else {
-                blast_get_alpha_beta(matrix_name(sbp), &mut alpha, &mut beta, (*scoring_options).gapped_calculation, (*scoring_options).gap_open, (*scoring_options).gap_extend, karlin_blk(&(*sbp).kbp_std, index as usize));
+                blast_get_alpha_beta(matrix_name(sbp), &mut alpha, &mut beta, scoring_options.gapped_calculation, scoring_options.gap_open, scoring_options.gap_extend, karlin_blk(&sbp.kbp_std, index as usize));
             }
             blast_compute_length_adjustment(
                 (*kbp).k,
@@ -826,7 +831,7 @@ pub unsafe fn blast_calc_eff_lengths(
                 query_length,
                 db_length,
                 db_num_seqs,
-                &raw mut length_adjustment,
+                &mut length_adjustment,
             );
 
             if effective_search_space == 0 {
@@ -860,10 +865,9 @@ pub unsafe fn blast_calc_eff_lengths(
 /// single sequence and returns the length of the first sequence only
 pub unsafe extern "C-unwind" fn blast_get_subject_totals(
     seqsrc: *const BlastSeqSrc,
-    total_length: *mut i64,
-    num_seqs: *mut i32,
+    total_length: &mut i64,
+    num_seqs: &mut i32,
 ) {
-    debug_assert!(!total_length.is_null() && !num_seqs.is_null());
 
     *total_length = -1;
     *num_seqs = -1;
@@ -915,10 +919,10 @@ pub unsafe extern "C-unwind" fn blast_get_subject_totals(
 pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     program_number: EBlastProgramType,
     seq_src: *const BlastSeqSrc,
-    scoring_options: *const BlastScoringOptions,
-    eff_len_options: *const BlastEffectiveLengthsOptions,
-    ext_options: *const BlastExtensionOptions,
-    hit_options: *const BlastHitSavingOptions,
+    scoring_options: &BlastScoringOptions,
+    eff_len_options: &BlastEffectiveLengthsOptions,
+    ext_options: &BlastExtensionOptions,
+    hit_options: &BlastHitSavingOptions,
     query_info: *mut BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
     score_params: &mut Option<Box<BlastScoringParameters>>,
@@ -973,20 +977,20 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     blast_effective_lengths_parameters_new(eff_len_options, total_length, num_seqs, eff_len_params);
     /* Effective lengths are calculated for all programs except PHI BLAST. */
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, ptr(eff_len_params), sbp, query_info, None);
+        blast_calc_eff_lengths(program_number, scoring_options, &*ptr(eff_len_params), sbp.as_ref(), query_info, None);
     if status != 0 {
         *eff_len_params = None;
         return status;
     }
 
-    status = blast_scoring_parameters_new(scoring_options.as_ref(), &*sbp, score_params);
+    status = blast_scoring_parameters_new(Some(scoring_options), &*sbp, score_params);
     if status != 0 {
         *eff_len_params = None;
         *score_params = None;
         return status;
     }
 
-    status = blast_extension_parameters_new(program_number, ext_options, sbp, query_info, ext_params);
+    status = blast_extension_parameters_new(program_number, ext_options, &*sbp, &*query_info, ext_params);
     if status != 0 {
         *eff_len_params = None;
         *score_params = None;
@@ -1010,10 +1014,10 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     status = blast_hit_saving_parameters_new(
         program_number,
         hit_options,
-        sbp,
-        query_info,
+        &*sbp,
+        &*query_info,
         min_subject_length as i32,
-        (*ext_options).composition_based_stats,
+        ext_options.composition_based_stats,
         hit_params,
     );
     if status != 0 {
@@ -1024,7 +1028,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     maximal subject sequence length */
     max_subject_length = blast_seq_src_get_max_seq_len(seq_src) as u32;
 
-    status = blast_gap_align_struct_new(ptr(score_params), ptr(ext_params), max_subject_length, sbp, gap_align);
+    status = blast_gap_align_struct_new(score_params.as_deref(), ext_params.as_deref(), max_subject_length, sbp, gap_align);
     if status != 0 {
         return status;
     }
@@ -1049,23 +1053,23 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
 pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     program_number: EBlastProgramType,
     subject_length: u32,
-    scoring_options: *const BlastScoringOptions,
+    scoring_options: &BlastScoringOptions,
     query_info: *mut BlastQueryInfo,
-    sbp: *const BlastScoreBlk,
-    hit_params: *mut BlastHitSavingParameters,
+    sbp: &BlastScoreBlk,
+    hit_params: &mut BlastHitSavingParameters,
     word_params: *mut BlastInitialWordParameters,
-    eff_len_params: *mut BlastEffectiveLengthsParameters,
+    eff_len_params: &mut BlastEffectiveLengthsParameters,
 ) -> i16 {
     let mut status: i16 = 0;
-    (*eff_len_params).real_db_length = subject_length as i64;
+    eff_len_params.real_db_length = subject_length as i64;
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, eff_len_params, sbp, query_info, None);
+        blast_calc_eff_lengths(program_number, scoring_options, &*eff_len_params, Some(sbp), query_info, None);
     if status != 0 {
         return status;
     }
     /* Update cutoff scores in hit saving parameters */
     /* FIXME */
-    blast_hit_saving_parameters_update(program_number, sbp, query_info, subject_length as i32, 0, &mut *hit_params);
+    blast_hit_saving_parameters_update(program_number, sbp, &*query_info, subject_length as i32, 0, hit_params);
 
     if !word_params.is_null() {
         /* Update cutoff scores in initial word parameters */
@@ -1073,12 +1077,12 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
             program_number,
             &*hit_params,
             sbp,
-            query_info,
+            &*query_info,
             subject_length,
             &mut *word_params,
         );
         /* Update the parameters for linking HSPs, if necessary. */
-        blast_link_hsp_parameters_update(&*word_params, &mut *hit_params, (*scoring_options).gapped_calculation);
+        blast_link_hsp_parameters_update(&*word_params, hit_params, scoring_options.gapped_calculation);
     }
     status
 }
@@ -1131,7 +1135,7 @@ pub extern "C-unwind" fn blast_seq_loc_restrict_to_interval(
 pub unsafe fn blast_set_phi_pattern_info(
     program: EBlastProgramType,
     pattern_blk: *const SPHIPatternSearchBlk,
-    query: *const BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     lookup_segments: Option<&BlastSeqLoc>,
     query_info: *mut BlastQueryInfo,
     blast_message: Option<&mut Vec<Blast_Message>>,

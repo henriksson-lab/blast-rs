@@ -36,7 +36,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
     mut b_size: i32,
     gap_open: i32,
     gap_extend: i32,
-    gap_align: *mut BlastGapAlignStruct,
+    gap_align: &mut BlastGapAlignStruct,
 ) -> i32 {
     let mut i: i32;
     let mut j: i32;
@@ -49,12 +49,12 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
     let mut row_score: i32;
     let scores: *mut BlastGapDP;
 
-    let is_pssm: Boolean = (*gap_align).position_based;
+    let is_pssm: Boolean = gap_align.position_based;
     let gap_open_extend: i32 = gap_open + gap_extend;
 
     /* choose the score matrix */
     if is_pssm != 0 {
-        matrix = pssm_data((*gap_align).sbp);
+        matrix = pssm_data(&*gap_align.sbp);
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -73,11 +73,11 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix((*gap_align).sbp).rows_ptr();
+        matrix = score_matrix(gap_align.sbp).rows_ptr();
     }
 
     /* allocate space for scratch structures */
-    let dp_mem = &mut (*gap_align).dp_mem;
+    let dp_mem = &mut gap_align.dp_mem;
     if b_size + 1 > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(b_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
@@ -161,7 +161,7 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
     a_size: i32,
     gap_open: i32,
     gap_extend: i32,
-    gap_align: *mut BlastGapAlignStruct,
+    gap_align: &mut BlastGapAlignStruct,
 ) -> i32 {
     let mut i: i32;
     let mut j: i32;
@@ -178,9 +178,9 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
 
     /* position-specific scoring is not allowed, because
     the loops below assume the score matrix is symmetric */
-    matrix = score_matrix((*gap_align).sbp).rows_ptr();
+    matrix = score_matrix(gap_align.sbp).rows_ptr();
 
-    let dp_mem = &mut (*gap_align).dp_mem;
+    let dp_mem = &mut gap_align.dp_mem;
     if a_size + 1 > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(a_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
@@ -287,15 +287,15 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     b_size: i32,
     gap_open: i32,
     gap_extend: i32,
-    gap_align: *mut BlastGapAlignStruct,
+    gap_align: &mut BlastGapAlignStruct,
     mut a_end: i32,
     mut b_end: i32,
     best_score: i32,
-    hsp_list: *mut BlastHSPList,
+    hsp_list: &mut BlastHSPList,
     swapped: Boolean,
-    template_hsp: *mut BlastHSP,
-    score_options: *const BlastScoringOptions,
-    hit_options: *const BlastHitSavingOptions,
+    template_hsp: &BlastHSP,
+    score_options: &BlastScoringOptions,
+    hit_options: &BlastHitSavingOptions,
     start_shift: i32,
 ) {
     let mut i: i32;
@@ -307,8 +307,8 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     let mut b_start: i32;
     let matrix: *mut *mut i32;
     let mut curr_score: i32 = -best_score;
-    let is_pssm: Boolean = (*gap_align).position_based;
-    let prelim_tback = &mut (*gap_align).fwd_prelim_tback;
+    let is_pssm: Boolean = gap_align.position_based;
+    let prelim_tback = &mut gap_align.fwd_prelim_tback;
     let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
 
     i = a_end;
@@ -318,9 +318,9 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     gap_prelim_edit_block_reset(prelim_tback);
 
     if is_pssm != 0 {
-        matrix = pssm_data((*gap_align).sbp);
+        matrix = pssm_data(&*gap_align.sbp);
     } else {
-        matrix = score_matrix((*gap_align).sbp).rows_ptr();
+        matrix = score_matrix(gap_align.sbp).rows_ptr();
     }
 
     /* Only the start point of the alignment is unknown, but
@@ -345,7 +345,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
 
                 i -= 1;
                 j -= 1;
-                traceback_row = traceback_row.offset(-((b_size + 1) as isize));
+                traceback_row = traceback_row.wrapping_offset(-((b_size + 1) as isize));
                 script = (*traceback_row.offset(j as isize) as i32 & EDIT_OP_MASK) as u8;
             }
             EDIT_GAP_IN_A => {
@@ -358,7 +358,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
             }
             EDIT_GAP_IN_B => {
                 i -= 1;
-                traceback_row = traceback_row.offset(-((b_size + 1) as isize));
+                traceback_row = traceback_row.wrapping_offset(-((b_size + 1) as isize));
                 if next_action as i32 & EDIT_START_GAP_B != 0 {
                     script = (*traceback_row.offset(j as isize) as i32 & EDIT_OP_MASK) as u8;
                     curr_score -= gap_open;
@@ -417,18 +417,18 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
         b_end,
         a_start,
         b_start,
-        (*template_hsp).context,
-        (*template_hsp).query.frame,
-        (*template_hsp).subject.frame,
+        template_hsp.context,
+        template_hsp.query.frame,
+        template_hsp.subject.frame,
         best_score,
         Some(&mut final_tback),
         &raw mut new_hsp,
     );
 
-    if blast_hsp_test_identity_and_length(program_number, new_hsp, a, b, score_options, hit_options) != 0 {
-        blast_hsp_free(new_hsp);
+    if blast_hsp_test_identity_and_length(program_number, &mut *new_hsp, a, b, score_options, hit_options) != 0 {
+        blast_hsp_free(new_hsp.as_mut());
     } else {
-        blast_hsp_adjust_subject_offset(new_hsp, start_shift);
+        blast_hsp_adjust_subject_offset(&mut *new_hsp, start_shift);
         blast_hsp_list_save_hsp(hsp_list, new_hsp);
     }
 }
@@ -461,11 +461,11 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
     mut a_size: i32,
     mut b: *const u8,
     mut b_size: i32,
-    template_hsp: *mut BlastHSP,
-    hsp_list: *mut BlastHSPList,
-    score_params: *const BlastScoringParameters,
-    hit_params: *const BlastHitSavingParameters,
-    gap_align: *mut BlastGapAlignStruct,
+    template_hsp: &BlastHSP,
+    hsp_list: &mut BlastHSPList,
+    score_params: &BlastScoringParameters,
+    hit_params: &BlastHitSavingParameters,
+    gap_align: &mut BlastGapAlignStruct,
     start_shift: i32,
     cutoff: i32,
 ) {
@@ -486,9 +486,9 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
     let mut new_path_stop_j: i32;
     let scores: *mut BlastGapSW;
 
-    let is_pssm: Boolean = (*gap_align).position_based;
-    let gap_open: i32 = (*score_params).gap_open;
-    let gap_extend: i32 = (*score_params).gap_extend;
+    let is_pssm: Boolean = gap_align.position_based;
+    let gap_open: i32 = score_params.gap_open;
+    let gap_extend: i32 = score_params.gap_extend;
     let gap_open_extend: i32 = gap_open + gap_extend;
 
     let traceback_array: *mut u8;
@@ -497,7 +497,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
 
     /* choose the score matrix */
     if is_pssm != 0 {
-        matrix = pssm_data((*gap_align).sbp);
+        matrix = pssm_data(&*gap_align.sbp);
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -517,7 +517,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix((*gap_align).sbp).rows_ptr();
+        matrix = score_matrix(gap_align.sbp).rows_ptr();
     }
 
     /* allocate space for scratch structures */
@@ -628,8 +628,8 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                         hsp_list,
                         swapped,
                         template_hsp,
-                        (*score_params).options,
-                        (*hit_params).options,
+                        &*score_params.options,
+                        &*hit_params.options,
                         start_shift,
                     );
                 }
@@ -683,8 +683,8 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                 hsp_list,
                 swapped,
                 template_hsp,
-                (*score_params).options,
-                (*hit_params).options,
+                &*score_params.options,
+                &*hit_params.options,
                 start_shift,
             );
         }
@@ -712,8 +712,8 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                 hsp_list,
                 swapped,
                 template_hsp,
-                (*score_params).options,
-                (*hit_params).options,
+                &*score_params.options,
+                &*hit_params.options,
                 start_shift,
             );
         }
@@ -724,53 +724,50 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
 /// See blast_sw.h for details
 pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     program_number: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
-    subject: *mut BLAST_SequenceBlk,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
-    ext_params: *const BlastExtensionParameters,
-    hit_params: *const BlastHitSavingParameters,
-    _word_params: *const BlastInitialWordParameters,
-    init_hitlist: *mut BlastInitHitList,
+    query: Option<&BLAST_SequenceBlk>,
+    query_info: &BlastQueryInfo,
+    subject: Option<&BLAST_SequenceBlk>,
+    gap_align: Option<&mut BlastGapAlignStruct>,
+    score_params: Option<&BlastScoringParameters>,
+    ext_params: Option<&BlastExtensionParameters>,
+    hit_params: Option<&BlastHitSavingParameters>,
+    _word_params: &BlastInitialWordParameters,
+    init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: *mut *mut BlastHSPList,
     _gapped_stats: *mut BlastGappedStats,
     _fence_hit: *mut Boolean,
 ) -> i16 {
     let is_prot: Boolean;
     let mut hsp_list: *mut BlastHSPList = null_mut();
-    let hit_options: *const BlastHitSavingOptions = (*hit_params).options;
     let mut cutoff_score: i32 = 0;
     let mut context: i32;
     /* Pointer to concatenated PSSMs in
     RPS-BLAST database */
     let mut rpsblast_pssms: *mut *mut i32 = null_mut();
-    let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, hit_options);
 
-    if query.is_null()
-        || subject.is_null()
-        || gap_align.is_null()
-        || score_params.is_null()
-        || ext_params.is_null()
-        || hit_params.is_null()
-        || init_hitlist.is_null()
-        || hsp_list_ptr.is_null()
-    {
+    let (Some(query), Some(subject), Some(gap_align), Some(score_params), Some(_), Some(hit_params), Some(_)) =
+        (query, subject, gap_align, score_params, ext_params, hit_params, init_hitlist)
+    else {
+        return 1;
+    };
+    if hsp_list_ptr.is_null() {
         return 1;
     }
+    let hit_options: *const BlastHitSavingOptions = hit_params.options;
+    let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, &*hit_options);
 
     is_prot = (program_number != eBlastTypeBlastn
         && program_number != eBlastTypePhiBlastn
         && program_number != eBlastTypeMapping) as Boolean;
 
     if blast_program_is_rps_blast(program_number) != 0 {
-        let mut rps_context: i32 = (*subject).oid;
-        rpsblast_pssms = pssm_data((*gap_align).sbp);
+        let mut rps_context: i32 = subject.oid;
+        rpsblast_pssms = pssm_data(&*gap_align.sbp);
         if program_number == eBlastTypeRpsTblastn {
-            rps_context = rps_context * NUM_FRAMES + blast_frame_to_context((*subject).frame, program_number);
+            rps_context = rps_context * NUM_FRAMES + blast_frame_to_context(subject.frame, program_number);
         }
         /* only one cutoff applies to an RPS search */
-        cutoff_score = (&(*hit_params).cutoffs)[rps_context as usize].cutoff_score;
+        cutoff_score = (&hit_params.cutoffs)[rps_context as usize].cutoff_score;
     }
 
     if (*hsp_list_ptr).is_null() {
@@ -783,9 +780,9 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     /* ignore any initial ungapped alignments; just search
     all contexts against the subject sequence, one context
     at a time */
-    context = (*query_info).first_context;
-    while context <= (*query_info).last_context() {
-        let curr_ctx: &BlastContextInfo = &(*query_info).contexts()[context as usize];
+    context = query_info.first_context;
+    while context <= query_info.last_context() {
+        let curr_ctx: &BlastContextInfo = &query_info.contexts()[context as usize];
         let score: i32;
         let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
 
@@ -795,29 +792,29 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
         }
 
         if !rpsblast_pssms.is_null() {
-            lend_pssm_data((*gap_align).sbp, rpsblast_pssms.offset(curr_ctx.query_offset as isize));
+            lend_pssm_data(gap_align.sbp, rpsblast_pssms.offset(curr_ctx.query_offset as isize));
         } else {
-            cutoff_score = (&(*hit_params).cutoffs)[context as usize].cutoff_score;
+            cutoff_score = (&hit_params.cutoffs)[context as usize].cutoff_score;
         }
 
         if is_prot != 0 {
             score = s_smith_waterman_score_only(
                 (*query).sequence.offset(curr_ctx.query_offset as isize),
                 curr_ctx.query_length,
-                (*subject).sequence,
-                (*subject).length,
-                (*score_params).gap_open,
-                (*score_params).gap_extend,
+                subject.sequence,
+                subject.length,
+                score_params.gap_open,
+                score_params.gap_extend,
                 gap_align,
             );
         } else {
             score = s_nucl_smith_waterman(
-                (*subject).sequence,
-                (*subject).length,
+                subject.sequence,
+                subject.length,
                 (*query).sequence.offset(curr_ctx.query_offset as isize),
                 curr_ctx.query_length,
-                (*score_params).gap_open,
-                (*score_params).gap_extend,
+                score_params.gap_open,
+                score_params.gap_extend,
                 gap_align,
             );
         }
@@ -830,23 +827,23 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
                 0,
                 curr_ctx.query_length,
                 0,
-                (*subject).length,
+                subject.length,
                 0,
                 0,
                 context,
                 curr_ctx.frame as i16,
-                (*subject).frame,
+                subject.frame,
                 score,
                 None,
                 &raw mut new_hsp,
             );
-            blast_hsp_list_save_hsp(hsp_list, new_hsp);
+            blast_hsp_list_save_hsp(&mut *hsp_list, new_hsp);
         }
         context += 1;
     }
 
     if !rpsblast_pssms.is_null() {
-        lend_pssm_data((*gap_align).sbp, rpsblast_pssms);
+        lend_pssm_data(gap_align.sbp, rpsblast_pssms);
     }
 
     *hsp_list_ptr = hsp_list;

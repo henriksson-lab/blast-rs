@@ -136,11 +136,11 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
 
     if let Some(sort_by_score) = (&(*hsp_stream).sort_by_score).as_deref() {
         if sort_by_score.sort_on_read != 0 {
-            blast_hsp_results_reverse_sort((*hsp_stream).results);
+            blast_hsp_results_reverse_sort(&*(*hsp_stream).results);
         } else {
             /* Reverse the order of HSP lists, because they will be returned
             starting from end, for the sake of convenience */
-            blast_hsp_results_reverse_order((*hsp_stream).results);
+            blast_hsp_results_reverse_order(&*(*hsp_stream).results);
         }
         (*hsp_stream).results_sorted = TRUE;
         (*hsp_stream).x_lock = mt_lock_delete((*hsp_stream).x_lock);
@@ -197,7 +197,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
 /// @param results The results [in] [out]
 pub unsafe extern "C-unwind" fn blast_hsp_stream_mapping_close(
     hsp_stream: *mut BlastHSPStream,
-    results: *mut BlastMappingResults,
+    results: &mut BlastMappingResults,
 ) {
     if hsp_stream.is_null() {
         return;
@@ -235,9 +235,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_simple_close(hsp_stream: *mut B
 /// @param results The traceback results [in] [out]
 pub unsafe extern "C-unwind" fn blast_hsp_stream_t_back_close(
     hsp_stream: *mut BlastHSPStream,
-    results: *mut BlastHSPResults,
+    results: Option<&mut BlastHSPResults>,
 ) {
-    if hsp_stream.is_null() || results.is_null() {
+    let Some(results) = results else {
+        return;
+    };
+    if hsp_stream.is_null() {
         return;
     }
 
@@ -511,7 +514,7 @@ pub unsafe fn blast_hsp_stream_merge(
 
         j = 0;
         while j < (*hitlist).hsplist_count {
-            blast_hsp_list_sort_by_score(*(*hitlist).lists_ptr().offset(j as isize));
+            blast_hsp_list_sort_by_score((*(*hitlist).lists_ptr().offset(j as isize)).as_mut());
             j += 1;
         }
         i += 1;
@@ -586,9 +589,9 @@ pub unsafe fn blast_hsp_stream_result_batch_reset(batch: &mut BlastHSPStreamResu
     }
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_stream_new(
+pub extern "C-unwind" fn blast_hsp_stream_new(
     program: EBlastProgramType,
-    extn_opts: *const BlastExtensionOptions,
+    extn_opts: &BlastExtensionOptions,
     sort_on_read: Boolean,
     num_queries: i32,
     writer: Option<Box<BlastHSPWriter>>,
@@ -607,7 +610,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_new(
         /* This is needed to meet a pre-condition of the composition-based
          * statistics code */
         sort_by_score: if (blast_query_is_protein(program) != 0 || blast_query_is_pssm(program) != 0)
-            && (*extn_opts).composition_based_stats != 0
+            && extn_opts.composition_based_stats != 0
         {
             Some(Box::new(SSortByScoreStruct { sort_on_read, first_query_index: 0 }))
         } else {
@@ -674,11 +677,11 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_register_pipe(
     0
 }
 
-pub unsafe extern "C-unwind" fn s_trim_hit_list(hitlist: *mut BlastHitList, count: i32) {
-    for hsp_list in (*hitlist).lists_mut().iter_mut().skip(count as usize) {
+pub extern "C-unwind" fn s_trim_hit_list(hitlist: &mut BlastHitList, count: i32) {
+    for hsp_list in hitlist.lists_mut().iter_mut().skip(count as usize) {
         *hsp_list = None;
     }
-    (*hitlist).hsplist_count = count;
+    hitlist.hsplist_count = count;
 }
 
 pub unsafe extern "C-unwind" fn blast_hspcbs_stream_close(hsp_stream: *mut BlastHSPStream, hitlist_size: i32) {
@@ -725,7 +728,7 @@ pub unsafe extern "C-unwind" fn blast_hspcbs_stream_close(hsp_stream: *mut Blast
                     if (**(*hit_list).lists_ptr().offset(i as isize)).best_evalue != 0.0
                         && evalue_limit < (**(*hit_list).lists_ptr().offset(i as isize)).best_evalue
                     {
-                        s_trim_hit_list(hit_list, i);
+                        s_trim_hit_list(&mut *hit_list, i);
                         break;
                     }
                     i += 100;

@@ -1,4 +1,5 @@
 //! objtools/blast/seqdb_reader/seqdbgimask: masking data stored by GI, for all volumes together.
+use std::sync::Arc;
 use super::r#impl::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap, TIndx};
 use super::r#impl::seqdbfile::CSeqDBRawFile;
 use super::r#impl::seqdbgeneral::CSeqDB_Path;
@@ -14,7 +15,7 @@ use std::ops::Range;
 const kStringFmt: EStringFormat = EStringFormat::eSizeVar;
 
 pub struct CSeqDBGiMask {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     /// The names (types) of all available masks.
     m_mask_names: Vec<string>,
     m_index_lease: CSeqDBFileMemMap,
@@ -88,9 +89,9 @@ fn s_binary_search(keys: &[u8], n: i32, key: u32, idx: &mut i32) -> bool {
 }
 
 impl CSeqDBGiMask {
-    pub fn new(atlas: &'static CSeqDBAtlas, mask_name: &[string]) -> Self {
+    pub fn new(atlas: &Arc<CSeqDBAtlas>, mask_name: &[string]) -> Self {
         CSeqDBGiMask {
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_mask_names: mask_name.to_vec(),
             m_index_lease: CSeqDBFileMemMap::new(atlas),
             m_offset_lease: CSeqDBFileMemMap::new(atlas),
@@ -243,8 +244,8 @@ impl CSeqDBGiMask {
         self.x_read_fields()?;
 
         for vol in 0..self.m_num_vols {
-            self.m_data_file.push(CSeqDBRawFile::new(self.m_atlas));
-            self.m_data_lease.push(CSeqDBFileMemMap::new(self.m_atlas));
+            self.m_data_file.push(CSeqDBRawFile::new(&self.m_atlas));
+            self.m_data_lease.push(CSeqDBFileMemMap::new(&self.m_atlas));
             let fnd = if self.m_num_vols == 1 { STR!(name, ext_d) } else { STR!(name, format!(".{}{}", vol / 10, vol % 10), ext_d) };
             let r#fn = CSeqDB_Path::new(&seq_db_resolve_db_path(&fnd)?);
 

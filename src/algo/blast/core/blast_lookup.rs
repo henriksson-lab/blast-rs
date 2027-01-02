@@ -119,7 +119,7 @@ pub unsafe fn blast_lookup_index_query_exact_matches(
     word_length: i32,
     charsize: i32,
     lut_word_length: i32,
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
 ) {
     let mut loc: Option<&BlastSeqLoc>;
@@ -143,7 +143,7 @@ pub unsafe fn blast_lookup_index_query_exact_matches(
         /* Indexing proceeds from the start point to the last offset
         such that a full lookup table word can be created. word_target
         points to the letter beyond which indexing is allowed */
-        seq = (*query).sequence.offset(from as isize);
+        seq = query.sequence.offset(from as isize);
         word_target = seq.offset(lut_word_length as isize);
 
         offset = from;
@@ -284,7 +284,7 @@ pub unsafe fn blast_hash_lookup_index_query_exact_matches(
     word_length: i32,
     charsize: i32,
     lut_word_length: i32,
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
     hash_func: TNaLookupHashFunction,
     mask: u32,
@@ -311,7 +311,7 @@ pub unsafe fn blast_hash_lookup_index_query_exact_matches(
         /* Indexing proceeds from the start point to the last offset
         such that a full lookup table word can be created. word_target
         points to the letter beyond which indexing is allowed */
-        seq = (*query).sequence.offset(from as isize);
+        seq = query.sequence.offset(from as isize);
         word_target = seq.offset(lut_word_length as isize);
 
         offset = from;

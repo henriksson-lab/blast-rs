@@ -643,7 +643,7 @@ pub extern "C-unwind" fn s_phi_blast_add_pattern_hit(
 ///       indicate the nubmer of pattern occurrences found.
 pub unsafe fn phi_get_pattern_occurrences(
     pattern_blk: &SPHIPatternSearchBlk,
-    query: *const BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
     is_dna: Boolean,
     query_info: *mut BlastQueryInfo,
@@ -652,7 +652,7 @@ pub unsafe fn phi_get_pattern_occurrences(
     let program: EBlastProgramType =
         (if is_dna != 0 { eBlastTypePhiBlastn as i32 } else { eBlastTypePhiBlastp as i32 })
             as EBlastProgramType;
-    let mut hit_array = vec![0i32; 2 * (*query).length as usize];
+    let mut hit_array = vec![0i32; 2 * query.length as usize];
 
     loc = location;
     while let Some(here) = loc {
@@ -660,7 +660,7 @@ pub unsafe fn phi_get_pattern_occurrences(
         let to: i32 = here.ssr.right;
         let loc_length: i32 = to - from + 1;
         let bytes = if is_dna != 0 { (loc_length + 3) / 4 } else { loc_length };
-        let sequence = core::slice::from_raw_parts((*query).sequence.offset(from as isize), bytes as usize);
+        let sequence = core::slice::from_raw_parts(query.sequence.offset(from as isize), bytes as usize);
 
         let twice_num_hits = find_pattern_hits(&mut hit_array, sequence, loc_length, is_dna, pattern_blk);
 

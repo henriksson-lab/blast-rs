@@ -36,7 +36,7 @@ struct CSeqDBGiIndex {
 }
 
 impl CSeqDBGiIndex {
-    fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
+    fn new(atlas: &Arc<CSeqDBAtlas>, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
         let mut g = CSeqDBGiIndex { m_lease: CSeqDBFileMemMap::new(atlas), m_size: 0, m_num_oids: 0 };
         g.m_lease.init(&STR!(dbname, ".", [prot_nucl], "og"))?;
         // The original reads these at the first lookup.
@@ -146,7 +146,7 @@ struct SVolData {
 
 /// One volume of a database. Several can be used together, by a `CSeqDBVolSet`.
 pub struct CSeqDBVol {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     m_is_aa: bool,
     m_vol_name: string,
     m_has_gis: Cell<bool>,
@@ -697,7 +697,7 @@ impl CSeqDBVol {
     /// Opens the volume's index file; the others are opened when needed. `prot_nucl` is 'p', 'n',
     /// or '-' to try both.
     pub fn new(
-        atlas: &'static CSeqDBAtlas,
+        atlas: &Arc<CSeqDBAtlas>,
         name: &string,
         prot_nucl: u8,
         user_list: Option<&Arc<CSeqDBGiList>>,
@@ -708,7 +708,7 @@ impl CSeqDBVol {
         let m_idx = CSeqDBIdxFile::new(atlas, name, prot_nucl)?;
         // ISAM files must be opened as needed.
         Ok(CSeqDBVol {
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_is_aa: prot_nucl == b'p',
             m_vol_name: name.clone(),
             m_has_gis: Cell::new(true),
@@ -755,7 +755,7 @@ impl CSeqDBVol {
     fn x_open_seq_file(&self) -> Result<(), CException> {
         let _guard = self.m_mtx_seq.lock().unwrap_or_else(|e| e.into_inner());
         if self.m_seq.get().is_none() {
-            let file = if self.m_idx.get_num_oids() != 0 { Some(CSeqDBSeqFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
+            let file = if self.m_idx.get_num_oids() != 0 { Some(CSeqDBSeqFile::new(&self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
             let _ = self.m_seq.set(file);
         }
         Ok(())
@@ -776,7 +776,7 @@ impl CSeqDBVol {
     fn x_open_hdr_file(&self) -> Result<(), CException> {
         let _guard = self.m_mtx_hdr.lock().unwrap_or_else(|e| e.into_inner());
         if self.m_hdr.get().is_none() {
-            let file = if self.m_idx.get_num_oids() != 0 { Some(CSeqDBHdrFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
+            let file = if self.m_idx.get_num_oids() != 0 { Some(CSeqDBHdrFile::new(&self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
             let _ = self.m_hdr.set(file);
         }
         Ok(())
@@ -785,7 +785,7 @@ impl CSeqDBVol {
     /// Opens an ISAM file if there is one.
     fn x_new_isam(&self, file_ext_char: u8, ident_type: ESeqDBIdType) -> Result<Option<Arc<CSeqDBIsam>>, CException> {
         if CSeqDBIsam::index_exists(&self.m_vol_name, self.x_prot_nucl(), file_ext_char)? && self.m_idx.get_num_oids() != 0 {
-            return Ok(Some(Arc::new(CSeqDBIsam::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl(), file_ext_char, ident_type)?)));
+            return Ok(Some(Arc::new(CSeqDBIsam::new(&self.m_atlas, &self.m_vol_name, self.x_prot_nucl(), file_ext_char, ident_type)?)));
         }
         Ok(None)
     }
@@ -795,7 +795,7 @@ impl CSeqDBVol {
     DEFINE_ISAM_FILE!(x_open_ti_file, x_unlease_ti_file, m_isam_ti, |s| s.x_new_isam(b't', eTiId)?);
     DEFINE_ISAM_FILE!(x_open_gi_file, x_unlease_gi_file, m_isam_gi, |s| {
         if s.m_idx.get_num_oids() != 0 && s.m_has_gis.get() {
-            match CSeqDBIsam::new(s.m_atlas, &s.m_vol_name, s.x_prot_nucl(), b'n', eGiId) {
+            match CSeqDBIsam::new(&s.m_atlas, &s.m_vol_name, s.x_prot_nucl(), b'n', eGiId) {
                 Ok(isam) => Some(Arc::new(isam)),
                 Err(_) => {
                     s.m_has_gis.set(false);
@@ -821,7 +821,7 @@ impl CSeqDBVol {
         let _guard = MTX.lock().unwrap_or_else(|e| e.into_inner());
         if self.m_gi_index.get().is_none() {
             let has_index = CSeqDBGiIndex::index_exists(&self.m_vol_name, self.x_prot_nucl()) && self.m_idx.get_num_oids() != 0;
-            let file = if has_index { Some(CSeqDBGiIndex::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
+            let file = if has_index { Some(CSeqDBGiIndex::new(&self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
             let _ = self.m_gi_index.set(file);
         }
         Ok(())
@@ -2242,9 +2242,9 @@ impl CSeqDBVol {
             let ed = [pn, alpha, b'b'];
             let ed2 = [pn, alpha, b'c'];
 
-            if CSeqDBColumn::column_exists(&self.m_vol_name, &ei, self.m_atlas) {
-                let big = CSeqDBColumn::column_exists(&self.m_vol_name, &ed, self.m_atlas);
-                let small = CSeqDBColumn::column_exists(&self.m_vol_name, &ed2, self.m_atlas);
+            if CSeqDBColumn::column_exists(&self.m_vol_name, &ei, &self.m_atlas) {
+                let big = CSeqDBColumn::column_exists(&self.m_vol_name, &ed, &self.m_atlas);
+                let small = CSeqDBColumn::column_exists(&self.m_vol_name, &ed2, &self.m_atlas);
 
                 if !(big || small) {
                     continue;

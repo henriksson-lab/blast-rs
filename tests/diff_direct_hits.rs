@@ -39,7 +39,7 @@ unsafe fn list(s: Side, oid: i32, query: i32, hits: &[*mut BlastHSP]) -> *mut Bl
     unsafe {
         let l = k!(s, blast_hsp_list_new(0));
         (*l).oid = oid; (*l).query_index = query;
-        for &h in hits { k!(s, blast_hsp_list_save_hsp(l, h)); }
+        for &h in hits { k!(s, blast_hsp_list_save_hsp(&mut *l, h)); }
         (*l).best_evalue = hits.iter().map(|&h| (*h).evalue).fold(f64::INFINITY, f64::min);
         l
     }
@@ -59,7 +59,7 @@ unsafe fn results(s: Side, seed: u64, queries: i32, contexts: i32, subjects: i32
         for q in 0..queries { for oid in 0..subjects {
             let v = some_hits(s, &mut g, q, contexts);
             if v.is_empty() { continue }
-            k!(s, blast_hsp_results_insert_hsp_list(r, list(s, oid, q, &v), size));
+            k!(s, blast_hsp_results_insert_hsp_list(&*r, list(s, oid, q, &v).as_mut(), size));
         } }
         r
     }
@@ -81,7 +81,7 @@ unsafe fn setup(s: Side, p: EBlastProgramType, queries: usize, len: usize) -> Se
 unsafe fn stream(s: Side, t: &Setup, queries: i32) -> *mut blast_rs::algo::blast::core::blast_hspstream::BlastHSPStream {
     unsafe {
         let w = common::search::collector(s, t.x.hit, 0, 1, t.info, t.blk);
-        k!(s, blast_hsp_stream_new(t.x.program, t.x.ext, 1, queries, Some(w)))
+        k!(s, blast_hsp_stream_new(t.x.program, &*t.x.ext, 1, queries, Some(w)))
     }
 }
 
@@ -93,15 +93,15 @@ fn single_alignments() {
             let h = hit(s, 0, g.range(20, 90), g.range(0, 60), g.range(0, 60), g.range(5, 60), 0.1);
             (*h).query.frame = g.range(-3, 3) as i16;
             (*h).subject.frame = if n % 4 == 0 { (*h).query.frame } else { g.range(-3, 3) as i16 };
-            say!(o, "{} {}", k!(s, s_hsp_start_diag(h)), k!(s, s_hsp_end_diag(h)));
+            say!(o, "{} {}", k!(s, s_hsp_start_diag(&*h)), k!(s, s_hsp_end_diag(&*h)));
             for _ in 0..2 {
                 let (mut l, mut a, mut b) = (0, 0, 0);
-                k!(s, blast_hsp_calc_length_and_gaps(h, &mut l, &mut a, &mut b));
+                k!(s, blast_hsp_calc_length_and_gaps(&*h, &mut l, &mut a, &mut b));
                 say!(o, "{l} {a} {b}");
                 for p in [eBlastTypeBlastp, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeTblastn, eBlastTypeTblastx] {
                     let mut v = [0; 4];
                     let v2 = v.as_mut_ptr();
-                    k!(s, blast_hsp_get_adjusted_offsets(p, h, 400, 500, v2, v2.add(1), v2.add(2), v2.add(3)));
+                    k!(s, blast_hsp_get_adjusted_offsets(p, &*h, 400, 500, &mut *v2, &mut *v2.add(1), &mut *v2.add(2), &mut *v2.add(3)));
                     say!(o, "{v:?}");
                 }
                 if (*h).gap_info.is_none() {
@@ -112,10 +112,10 @@ fn single_alignments() {
                 }
             }
             if n % 2 == 0 { (*h).pat_info = Some(Box::new(SPHIHspInfo { index: n, length: 0 })) }
-            let c = k!(s, s_blast_hsp_copy(h));
+            let c = k!(s, s_blast_hsp_copy(&*h));
             show_hsp(o, c);
             say!(o, "{}", (&(*c).pat_info).as_ref().map_or(-1, |p| p.index));
-            k!(s, blast_hsp_free(c)); k!(s, blast_hsp_free(h));
+            k!(s, blast_hsp_free(c.as_mut())); k!(s, blast_hsp_free(h.as_mut()));
         }
     });
     both("comparators and merging", |s, o| unsafe {
@@ -131,9 +131,9 @@ fn single_alignments() {
             (l.hspcnt, m.hspcnt) = (g.range(1, 3), g.range(1, 3));
             let (lp, mp) = (&raw mut l, &raw mut m);
             say!(o, "{}", k!(s, s_compare_hsplist_hspcnt((&raw const lp).cast(), (&raw const mp).cast())));
-            say!(o, "{}", k!(s, s_blast_merge_two_hs_ps(a, b, (g.below(2)) as u8)));
+            say!(o, "{}", k!(s, s_blast_merge_two_hs_ps(&mut *a, &mut *b, (g.below(2)) as u8)));
             show_hsp(o, a);
-            k!(s, blast_hsp_free(a)); k!(s, blast_hsp_free(b));
+            k!(s, blast_hsp_free(a.as_mut())); k!(s, blast_hsp_free(b.as_mut()));
         }
     });
     both("partial translation", |s, o| unsafe {
@@ -151,11 +151,11 @@ fn single_alignments() {
             let h = hit(s, 0, 50, 0, at, 50, 0.);
             (*h).subject.frame = [1, 2, 3, -1, -2, -3][n % 6];
             let (mut buf, mut sub, mut l, mut sh) = (None, null_mut(), 0, 0);
-            say!(o, "{}", k!(s, blast_hsp_get_partial_subject_translation(&mut b, h, oof as u8, code.as_ptr(), &mut buf, &mut sub, &mut l, &mut sh)));
-            say!(o, "{l} {sh} {} {:?}", sub.offset_from(buf.as_ref().unwrap().as_ptr()), std::slice::from_raw_parts(sub, l as usize - if oof { 2 } else { 0 }));
+            say!(o, "{}", k!(s, blast_hsp_get_partial_subject_translation(&mut b, &mut *h, oof as u8, code.as_ptr(), &mut buf, &mut sub, &mut l, &mut sh)));
+            say!(o, "{l} {sh} {} {:?}", sub.offset_from(buf.as_ref().unwrap().raw()), std::slice::from_raw_parts(sub, l as usize - if oof { 2 } else { 0 }));
             show_hsp(o, h);
-            if s == Side::C { let buf = std::mem::ManuallyDrop::new(buf); libc::free(buf.as_ref().unwrap().as_ptr().cast_mut().cast()) }
-            k!(s, blast_hsp_free(h));
+            if s == Side::C { let buf = std::mem::ManuallyDrop::new(buf); libc::free(buf.as_ref().unwrap().raw().cast()) }
+            k!(s, blast_hsp_free(h.as_mut()));
         }
     });
 }
@@ -174,14 +174,14 @@ fn lists_of_hits() {
                 if s == Side::C { crate::c_fn!(oracle_blast_hits__s_BlastHSPListInsertHSPInHeap: unsafe extern "C-unwind" fn(*mut BlastHSPList, *mut *mut BlastHSP))(l, &mut h) } else { s_blast_hsp_list_insert_hsp_in_heap(&mut *l, Box::from_raw(h)) }
                 show_list(o, l)
             }
-            for c in [0, 62, 65, 99] { (*t.x.hit).cutoff_score = c; say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(l, t.x.hit))); show_list(o, l) }
+            for c in [0, 62, 65, 99] { (*t.x.hit).cutoff_score = c; say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(l.as_mut(), &*t.x.hit))); show_list(o, l) }
             k!(s, blast_hsp_list_free(l));
         }
-        say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(null_mut(), t.x.hit)));
+        say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(None, &*t.x.hit)));
         let mut b = None;
         for gapped in [0, 1] { for comp in [0, 2] {
             (*t.x.score).gapped_calculation = gapped; (*t.x.ext).composition_based_stats = comp;
-            say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit, t.x.ext, t.x.score, &mut b)));
+            say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit.as_ref(), t.x.ext.as_ref(), t.x.score.as_ref(), &mut b)));
             say!(o, "{:?}", b.as_ref().map(|b| (b.prelim_hitlist_size, b.hsp_num_max)));
             give_back(s, blast_oracle::generated::oracle_blast_hits__SBlastHitsParametersFree as _, b.take());
         } }
@@ -189,12 +189,12 @@ fn lists_of_hits() {
     both("limits on the number of hits", |s, o| unsafe {
         for limit in [0, 1, 7, 20, 60, 100, 100000] {
             let r = results(s, 8, 3, 1, 25, 100);
-            say!(o, "{}", k!(s, s_trim_results_by_total_hsp_limit(r, limit)));
+            say!(o, "{}", k!(s, s_trim_results_by_total_hsp_limit(&*r, limit)));
             show_results(o, r);
             k!(s, blast_hsp_results_free(r));
             let r = results(s, 8, 3, 1, 25, 100);
             let mut over = [0u8; 3];
-            say!(o, "{}", k!(s, s_trim_results_by_total_hsp_limit_ex(r, if limit == 0 { 5 } else { limit }, over.as_mut_ptr())));
+            say!(o, "{}", k!(s, s_trim_results_by_total_hsp_limit_ex(&*r, if limit == 0 { 5 } else { limit }, over.as_mut_ptr())));
             say!(o, "{over:?}");
             show_results(o, r);
             k!(s, blast_hsp_results_free(r));
@@ -206,7 +206,7 @@ fn lists_of_hits() {
             let t = setup(s, p, 3, 300);
             for i in 0..3 * n { (*t.info).contexts_mut()[i as usize].frame = if n == 2 && i % 2 == 1 { -1 } else { n as i8 - 1 } as _ }
             let r = results(s, 9, 3, n, 25, 100);
-            say!(o, "{}", k!(s, blast_hsp_results_apply_masklevel(r, t.info, level, 2000)));
+            say!(o, "{}", k!(s, blast_hsp_results_apply_masklevel(&*r, &*t.info, level, 2000)));
             show_results(o, r);
             k!(s, blast_hsp_results_free(r));
         } }
@@ -218,12 +218,12 @@ fn lists_of_hits() {
         let mut kept = vec![];
         for _ in 0..400 {
             let h = hit(s, g.range(0, 2), g.range(20, 90), g.range(0, 200), g.range(0, 300), g.range(5, 95), 0.);
-            say!(o, "{}", k!(s, blast_interval_tree_num_redundant(tree, h, t.info)));
-            say!(o, "{}", k!(s, blast_interval_tree_add_hsp(h, tree, t.info, eQueryOnly)));
+            say!(o, "{}", k!(s, blast_interval_tree_num_redundant(&*tree, h, &*t.info)));
+            say!(o, "{}", k!(s, blast_interval_tree_add_hsp(h, &mut *tree, &*t.info, eQueryOnly)));
             kept.push(h);
         }
         give_back(s, blast_oracle::generated::oracle_blast_itree__Blast_IntervalTreeFree as _, own(&mut tree).take());
-        for h in kept { k!(s, blast_hsp_free(h)); }
+        for h in kept { k!(s, blast_hsp_free(h.as_mut())); }
     });
     both("patterns apart", |s, o| unsafe {
         let r = results(s, 12, 1, 1, 30, 100);
@@ -231,12 +231,12 @@ fn lists_of_hits() {
         let mut n = 0;
         for i in 0..l.hsplist_count as usize { let h = &**l.lists_ptr().add(i); for j in 0..h.hspcnt as usize { (**h.hsps_ptr().add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
         let mut q: SPHIQueryInfo = *blast_rs::algo::blast::core::pattern::sphi_query_info_new();
-        say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_none(), k!(s, phi_blast_hsp_results_split(r, &q)).is_none());
+        say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, None)).is_none(), k!(s, phi_blast_hsp_results_split(r, Some(&q))).is_none());
         q.num_patterns = 5;
-        let v = k!(s, phi_blast_hsp_results_split(r, &q)).unwrap().into_raw();
+        let v = k!(s, phi_blast_hsp_results_split(r, Some(&q))).unwrap().into_raw();
         for i in 0..5 { let p = *v.add(i); if p.is_null() { say!(o, "{i} none") } else { show_results(o, p); k!(s, blast_hsp_results_free(p)); } }
         if s == Side::C { libc::free(v.cast()) } else { drop(CArray::from_raw(v)) }
-        let v = k!(s, phi_blast_hsp_results_split(null(), &q)).unwrap().into_raw();
+        let v = k!(s, phi_blast_hsp_results_split(null(), Some(&q))).unwrap().into_raw();
         say!(o, "{}", (0..5).all(|i| (*v.add(i)).is_null()));
         if s == Side::C { libc::free(v.cast()) } else { drop(CArray::from_raw(v)) }
         k!(s, blast_hsp_results_free(r));
@@ -261,7 +261,7 @@ fn streams() {
         let mut b = None;
         for limit in [0, 1, 40, 100000] { for ex in [false, true] {
             let t = setup(s, eBlastTypeBlastp, 3, 300);
-            say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit, t.x.ext, t.x.score, &mut b)));
+            say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit.as_ref(), t.x.ext.as_ref(), t.x.score.as_ref(), &mut b)));
             let st = stream(s, &t, 3);
             say!(o, "{} {}", k!(s, blast_hsp_stream_register_mt_lock(st, null_mut())), k!(s, blast_hsp_stream_register_mt_lock(null_mut(), null_mut())));
             let mut g = Rng(30);
@@ -453,13 +453,13 @@ fn mapped_chains() {
         for pos in [1, 1005, 1010, 1039, 1040, 1041, 2015, 2031, 2060, 2100, 3020, 3044, 3050, 5000] { for close in [false, true] {
             let mk = || chain(s, 0, 4, &[mapped(s, q, 10, 1000, 40, &[4, 9]), mapped(s, q, 50, 2000, 60, &[31]), mapped(s, q, if close { 100 } else { 110 }, 3000, if close { 10 } else { 50 }, &[5])]);
             let c = mk();
-            say!(o, "{pos} {}", k!(s, s_find_fragment_start(c)));
+            say!(o, "{pos} {}", k!(s, s_find_fragment_start(&*c)));
             (*c).first_mut().query.frame = -1;
-            say!(o, "{}", k!(s, s_find_fragment_start(c)));
-            if pos > 1000 { say!(o, "{}", k!(s, s_trim_chain_end_to_subj_pos(c, pos, -4, -4, -4, t.blk, t.info))); show_chain(o, c) }
+            say!(o, "{}", k!(s, s_find_fragment_start(&*c)));
+            if pos > 1000 { say!(o, "{}", k!(s, s_trim_chain_end_to_subj_pos(c.as_mut(), pos, -4, -4, -4, t.blk.as_ref(), t.info.as_ref()))); show_chain(o, c) }
             k!(s, hsp_chain_free(c));
             let c = mk();
-            if pos < 3040 && !(close && pos > 3000) { say!(o, "{}", k!(s, s_trim_chain_start_to_subj_pos(c, pos, -4, -4, -4, t.blk, t.info))); show_chain(o, c) }
+            if pos < 3040 && !(close && pos > 3000) { say!(o, "{}", k!(s, s_trim_chain_start_to_subj_pos(c.as_mut(), pos, -4, -4, -4, &*t.blk, &*t.info))); show_chain(o, c) }
             k!(s, hsp_chain_free(c));
         } }
     });
@@ -502,7 +502,7 @@ fn mapped_chains() {
             say!(o, "{}", k!(s, s_compare_pairs((&raw const a).cast(), (&raw const b).cast())));
         }
         let t = setup(s, eBlastTypeMapping, 1, 100);
-        let p = ManuallyDrop::new(k!(s, blast_hsp_mapper_params_new(t.x.hit, t.x.score)).unwrap());
+        let p = ManuallyDrop::new(k!(s, blast_hsp_mapper_params_new(t.x.hit.as_ref(), &*t.x.score)).unwrap());
         say!(o, "{} {} {} {} {} {:?} {}", p.hitlist_size, p.paired, p.splice, p.longest_intron, p.cutoff_score, p.cutoff_score_fun, p.cutoff_edit_dist);
     });
 }
@@ -517,7 +517,7 @@ unsafe fn show_best(o: &mut String, d: &BlastHSPBestHitData) {
 fn best_hits_of_profiles() {
     both("writer for profile searches", |s, o| unsafe {
         let run_c = c_fn!(oracle_hspfilter_besthit__s_BlastHSPBestHitRun_RPS: unsafe extern "C-unwind" fn(&mut BlastHSPBestHitData, *mut BlastHSPList) -> i32);
-        let run = |d: &mut BlastHSPBestHitData, l: *mut BlastHSPList| if s == Side::C { run_c(d, l) } else { s_blast_hsp_best_hit_run_rps(d, l) };
+        let run = |d: &mut BlastHSPBestHitData, l: *mut BlastHSPList| if s == Side::C { run_c(d, l) } else { s_blast_hsp_best_hit_run_rps(d, l.as_mut()) };
         for (overhang, edge) in [(0.1, 0.1), (0.25, 0.05), (0.4, 0.3)] {
             let t = setup(s, eBlastTypeRpsBlast, 2, 300);
             let p = BlastHSPBestHitParams { program: eBlastTypeRpsBlast, prelim_hitlist_size: 500, hsp_num_max: 100, overhang, score_edge: edge };
@@ -537,15 +537,15 @@ fn best_hits_of_profiles() {
         // The one of C has its own nodes, so it can't be dropped
         let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: t.info, best_list: Some(CArray::with_defaults(2)), num_hsps: Some(CArray::new(0, 2)), max_hsps: Some(CArray::new(0, 2)) });
         let r = results(s, 61, 2, 1, 20, 100);
-        for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut *d, *(*r).hit_lists_ptr().add(q as usize)))) }
+        for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut *d, &mut **(*r).hit_lists_ptr().add(q as usize)))) }
         say!(o, "{:?} {:?}", d.num_hsps.as_deref(), d.max_hsps.as_deref());
         show_best(o, &d);
         let t = setup(s, eBlastTypeBlastp, 2, 300);
         let b = BlastHSPBestHitOptions { overhang: 0.1, score_edge: 0.2 };
-        let p = ManuallyDrop::new(k!(s, blast_hsp_best_hit_params_new(t.x.hit, &b, 0, 1)));
+        let p = ManuallyDrop::new(k!(s, blast_hsp_best_hit_params_new(&*t.x.hit, &b, 0, 1)));
         say!(o, "{} {} {} {} {}", p.program, p.prelim_hitlist_size, p.hsp_num_max, p.overhang, p.score_edge);
         let c = BlastHSPCullingOptions { max_hits: 4 };
-        let p = ManuallyDrop::new(k!(s, blast_hsp_culling_params_new(t.x.hit, &c, 0, 1)));
+        let p = ManuallyDrop::new(k!(s, blast_hsp_culling_params_new(&*t.x.hit, &c, 0, 1)));
         say!(o, "{} {} {} {}", p.program, p.prelim_hitlist_size, p.hsp_num_max, p.culling_max);
     });
 }
@@ -585,8 +585,8 @@ fn jumper_extensions() {
             for right in [true, false] {
                 (a, b, id, un) = (0, 0, 0, 0);
                 let j = jumper_default.as_ptr().cast_mut();
-                macro_rules! extend { ($e:expr, $right:expr, $left:expr) => { if right { $right(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, (n % 2) as u8, &mut un, j) }
-                    else { $left(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, j) } } }
+                macro_rules! extend { ($e:expr, $right:expr, $left:expr) => { if right { $right(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, (n % 2) as u8, &mut un, &mut *j) }
+                    else { $left(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, &mut *j) } } }
                 let (r, ops) = if s == Side::C {
                     let e = c_fn!(oracle_jumper__JumperPrelimEditBlockNew: gaps::NewJumper)(200);
                     let r = extend!(e, c_fn!(oracle_jumper__JumperExtendRightCompressedWithTraceback: PackedRight), c_fn!(oracle_jumper__JumperExtendLeftCompressedWithTraceback: PackedLeft));
@@ -632,7 +632,7 @@ fn word_counts() {
         lt.pv_array = Some(CArray::from_raw(pv.raw()));
         let mut l = null_mut();
         for (a, b) in [(0, 1500), (1600, 1610), (1700, 3999), (4001, 8000)] { add_range(s, &mut l, a, b); }
-        say!(o, "{}", k!(s, s_fill_pv(blk, l.as_ref(), &mut lt, null())));
+        say!(o, "{}", k!(s, s_fill_pv(&*blk, l.as_ref(), &mut lt, &std::mem::zeroed())));
         say!(o, "{}", pv.iter().map(|x| x.count_ones()).sum::<u32>());
         let mut counts = vec![0u8; 1 << 31];
         let mut db = Db { seqs, protein: false, side: s, source: Source::Plain };
@@ -652,15 +652,15 @@ fn unreachable_scanner() {
         t.x.blastn().lookup(false, 0., 9);
         let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
         (*t.x.qsup).filter_string = Some(c"F".into());
-        say!(o, "{}", with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B t.x.qsup, C t.x.score, D t.blk, E t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J None)));
-        say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B t.x.lut, C t.x.qsup, D segs.as_deref(), E sbp, F own(&mut lut), G null(); msg; H null_mut())));
+        say!(o, "{}", with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B &*t.x.qsup, C t.x.score, D t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J None)));
+        say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
         give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
         give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
         let m = &mut *(*lut).lut.cast::<BlastMBLookupTable>();
         say!(o, "{} {} {} {}", (*lut).lut_type, m.lut_word_length, m.scan_step, m.longest_chain);
-        k!(s, blast_choose_nucleotide_scan_subject(lut));
+        k!(s, blast_choose_nucleotide_scan_subject(&*lut));
         let any = if let Side::C = s { blast_oracle::generated::oracle_blast_nascan__s_MBScanSubject_Any } else { s_mb_scan_subject_any as *const () as *const c_void };
-        assert!(std::ptr::eq(m.scansub_callback, any));
+        assert!(m.scansub_callback.is_some_and(|f| std::ptr::eq(f as *const c_void, any)));
         let packed: Vec<u8> = (0..600).map(|_| g.below(256) as u8).collect();
         let mut b: BLAST_SequenceBlk = std::mem::zeroed();
         (b.sequence, b.length) = (packed.as_ptr().cast_mut(), 2360);
@@ -671,7 +671,7 @@ fn unreachable_scanner() {
             let max = m.longest_chain + if n % 2 == 0 { 5000 } else { g.range(0, 50) };
             let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + m.longest_chain + 9) as usize];
             loop {
-                let k = k!(s, s_mb_scan_subject_9_1(lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr()));
+                let k = k!(s, s_mb_scan_subject_9_1(&*lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr()));
                 say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
                 total += k;
                 if k == 0 || range[0] > range[1] { break }
@@ -684,7 +684,6 @@ fn unreachable_scanner() {
 #[test]
 fn all_nucleotide_scanners() {
     use blast_rs::algo::blast::core::lookup_wrap::*;
-    type Scan = unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
     let mut kinds = std::collections::BTreeSet::new();
     for (len, lower) in [(150, None), (600, None), (1500, None), (4000, None), (12000, None), (28000, None), (100000, None), (42000, Some((1000, 40999)))] {
         for word in 4..=20 { for template in [0, 16, 18, 21] {
@@ -699,11 +698,11 @@ fn all_nucleotide_scanners() {
                     if let Some((a, b)) = lower { let m = Box::into_raw(k!(s, blast_mask_loc_new(2))); for i in 0..2 { add_range(s, slot(m, i), a, b); } ((*t.blk).lcase_mask, (*t.blk).lcase_mask_allocated) = (m, 1) }
                     let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
                     (*t.x.qsup).filter_string = Some(c"F".into());
-                    with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B t.x.qsup, C t.x.score, D t.blk, E t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J None));
-                    say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B t.x.lut, C t.x.qsup, D segs.as_deref(), E sbp, F own(&mut lut), G null(); msg; H null_mut())));
+                    with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B &*t.x.qsup, C t.x.score, D t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J None));
+                    say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
                     give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
                     give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
-                    k!(s, blast_choose_nucleotide_scan_subject(lut));
+                    k!(s, blast_choose_nucleotide_scan_subject(&*lut));
                     let (chosen, step, width, chain) = match (*lut).lut_type {
                         eMBLookupTable => { let l = &*(*lut).lut.cast::<BlastMBLookupTable>(); (l.scansub_callback, l.scan_step, if l.discontiguous != 0 { l.template_length } else { l.lut_word_length }, l.longest_chain) }
                         eSmallNaLookupTable => { let l = &*(*lut).lut.cast::<BlastSmallNaLookupTable>(); (l.scansub_callback, l.scan_step, l.lut_word_length, l.longest_chain) }
@@ -719,17 +718,17 @@ fn all_nucleotide_scanners() {
                     packed.extend([0; 16]);
                     let mut b: BLAST_SequenceBlk = std::mem::zeroed();
                     (b.sequence, b.length) = (packed.as_mut_ptr(), bases as i32);
-                    let any = k!(s, blast_choose_nucleotide_scan_subject_any(lut));
+                    let any = k!(s, blast_choose_nucleotide_scan_subject_any(&*lut));
                     for f in [chosen, any] {
-                        let f: Scan = std::mem::transmute(f);
+                        let f = f.unwrap();
                         for n in 0..14 {
                             // Scans start at multiples of the step, as the engine's do.
-                            let start = if n == 0 { 0 } else { g.range(0, 900) * if f as usize == any as usize { 1 } else { step } } % 5000;
+                            let start = if n == 0 { 0 } else { g.range(0, 900) * if f as usize == any.unwrap() as usize { 1 } else { step } } % 5000;
                             let mut range = [start, g.range(start, bases as i32 - width)];
                             let max = chain + if n % 2 == 0 { 3000 } else { g.range(0, 90) };
                             let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + chain + 9) as usize];
                             for _ in 0..400 {
-                                let k = f(lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr());
+                                let k = f(&*lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr());
                                 say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
                                 if k == 0 || range[0] > range[1] { break }
                             }
@@ -776,22 +775,22 @@ fn freed_hit_lists() {
             let n = (*hits).hsplist_count as usize;
             say!(o, "{n} {} {}", (*hits).hsplist_current, (*hits).hsplist_max);
             for i in (q..n).step_by(q + 2) { *lists.add(i) = k!(s, blast_hsp_list_free(*lists.add(i))); }
-            say!(o, "{}", k!(s, blast_hit_list_purge_null_hsp_lists(hits)));
+            say!(o, "{}", k!(s, blast_hit_list_purge_null_hsp_lists(hits.as_mut())));
             let n = (*hits).hsplist_count as usize;
             for i in 0..n { show_list(o, *lists.add(i)) }
             for i in n - q..n {
                 let l = *lists.add(i);
-                for j in 0..(*l).hspcnt as usize { let h = (*l).hsps_ptr().add(j); *h = k!(s, blast_hsp_free(*h)); }
+                for j in 0..(*l).hspcnt as usize { let h = (*l).hsps_ptr().add(j); *h = k!(s, blast_hsp_free((*h).as_mut())); }
                 (*l).hspcnt = 0;
             }
-            k!(s, s_blast_hit_list_purge(hits));
+            k!(s, s_blast_hit_list_purge(hits.as_mut()));
             say!(o, "{n} {}", (*hits).hsplist_count);
-            if q % 2 == 1 { say!(o, "{} {} {}", k!(s, blast_hit_list_hsp_lists_free(hits)), (*hits).hsplist_count, (*hits).lists_ptr().is_null()) }
+            if q % 2 == 1 { say!(o, "{} {} {}", k!(s, blast_hit_list_hsp_lists_free(hits.as_mut())), (*hits).hsplist_count, (*hits).lists_ptr().is_null()) }
             say!(o, "{}", k!(s, blast_hit_list_free(hits)).is_null());
         }
         say!(o, "{}", k!(s, blast_hsp_results_free(r)).is_null());
         say!(o, "{} {} {}", k!(s, blast_hit_list_free(null_mut())).is_null(), k!(s, blast_hsp_list_free(null_mut())).is_null(), k!(s, blast_hsp_results_free(null_mut())).is_null());
-        say!(o, "{} {}", k!(s, blast_hit_list_hsp_lists_free(null_mut())), k!(s, blast_hit_list_purge_null_hsp_lists(null_mut())));
+        say!(o, "{} {}", k!(s, blast_hit_list_hsp_lists_free(None)), k!(s, blast_hit_list_purge_null_hsp_lists(None)));
     });
 }
 

@@ -2,6 +2,7 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use crate::algo::blast::core::mb_indexed_lookup::{T_MB_IdbCheckOid, T_MB_IdbGetResults, T_MB_IdxEndSearchIndication};
 use crate::algo::blast::core::c_array::free_box;
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, EBoneType, blast_aa_lookup_finalize, blast_aa_lookup_index_query, blast_aa_lookup_table_new, blast_compressed_aa_lookup_table_new, eBackbone, eSmallbone, rps_lookup_table_new};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc};
@@ -30,18 +31,18 @@ pub struct LookupTableWrap {
     pub lut: *mut c_void,
     /// function used to retrieve hits
     /// from an indexed database
-    pub read_indexed_db: *mut c_void,
+    pub read_indexed_db: T_MB_IdbGetResults,
     /// function used to check if seeds
     /// for a given oid are present
-    pub check_index_oid: *mut c_void,
+    pub check_index_oid: T_MB_IdbCheckOid,
     /// function used to report that
     /// a thread is done iterating over
     /// the database in preliminary
     /// search
-    pub end_search_indication: *mut c_void,
+    pub end_search_indication: T_MB_IdxEndSearchIndication,
     /// function used to look up an
     /// index->q_off pair
-    pub lookup_callback: *mut c_void,
+    pub lookup_callback: T_Lookup_Callback,
 }
 
 impl LookupTableWrap {
@@ -52,7 +53,7 @@ impl LookupTableWrap {
 }
 
 /// Function pointer type to check the presence of index->q_off pair
-pub type T_Lookup_Callback = Option<unsafe extern "C-unwind" fn(*const LookupTableWrap, i32, i32) -> Boolean>;
+pub type T_Lookup_Callback = Option<unsafe extern "C-unwind" fn(&LookupTableWrap, i32, i32) -> Boolean>;
 
 /// Default size of offset arrays filled in a single ScanSubject call.
 pub const OFFSET_ARRAY_SIZE: i32 = 4096;
@@ -70,10 +71,10 @@ pub const OFFSET_ARRAY_SIZE: i32 = 4096;
 /// @param seqsrc Database sequences [in]
 pub unsafe fn lookup_table_wrap_init(
     query: *mut BLAST_SequenceBlk,
-    lookup_options: *const LookupTableOptions,
+    lookup_options: &LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     lookup_segments: Option<&BlastSeqLoc>,
-    sbp: *mut BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     lookup_wrap_ptr: &mut Option<Box<LookupTableWrap>>,
     rps_info: *const BlastRPSInfo,
     error_msg: Option<&mut Vec<Blast_Message>>,
@@ -108,10 +109,10 @@ pub unsafe fn lookup_table_wrap_init(
 /// @param num_threads Number of threads to use [in]
 pub unsafe fn lookup_table_wrap_init_mt(
     query: *mut BLAST_SequenceBlk,
-    lookup_options: *const LookupTableOptions,
+    lookup_options: &LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     lookup_segments: Option<&BlastSeqLoc>,
-    sbp: *mut BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     lookup_wrap_ptr: &mut Option<Box<LookupTableWrap>>,
     rps_info: *const BlastRPSInfo,
     mut error_msg: Option<&mut Vec<Blast_Message>>,
@@ -134,7 +135,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
             {
                 let mut matrix: *mut *mut i32 = null_mut();
                 let mut has_pssm: Boolean = FALSE;
-                if (&(*sbp).psi_matrix).as_ref().is_some_and(|m| m.pssm.is_some()) {
+                if (&sbp.psi_matrix).as_ref().is_some_and(|m| m.pssm.is_some()) {
                     matrix = pssm_data(sbp);
                     has_pssm = TRUE;
                 } else {
@@ -156,7 +157,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
         eCompressedAaLookupTable => {
             /* C ignores the status, and crashes with the unfinished table */
             let mut lut = None;
-            status = blast_compressed_aa_lookup_table_new(query, lookup_segments, &mut lut, lookup_options, sbp) as i16;
+            status = blast_compressed_aa_lookup_table_new(&*query, lookup_segments, &mut lut, lookup_options, sbp) as i16;
             lookup_wrap.set_table(lut);
             if status != 0 {
                 blast_message_write(
@@ -178,12 +179,12 @@ pub unsafe fn lookup_table_wrap_init_mt(
                 let mut max_q_off: i32 = 0;
                 let num_table_entries: i32;
 
-                num_table_entries = estimate_num_table_entries(lookup_segments, &raw mut max_q_off);
+                num_table_entries = estimate_num_table_entries(lookup_segments, &mut max_q_off);
                 lookup_wrap.lut_type = blast_choose_na_lookup_table(
                     lookup_options,
                     num_table_entries,
                     max_q_off,
-                    &raw mut lut_width,
+                    &mut lut_width,
                 );
 
                 if lookup_wrap.lut_type == eMBLookupTable {
@@ -211,7 +212,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                         lookup_segments,
                         &mut lut,
                         lookup_options,
-                        query_options,
+                        &*query_options,
                         lut_width,
                     ) as i16;
                     lookup_wrap.set_table(lut);
@@ -219,7 +220,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                         lookup_wrap.lut_type = eNaLookupTable;
                         let mut lut = None;
                         status = blast_na_lookup_table_new(
-                            query,
+                            &*query,
                             lookup_segments,
                             &mut lut,
                             lookup_options,
@@ -231,7 +232,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                 } else if lookup_wrap.lut_type == eNaHashLookupTable {
                     let mut lut = None;
                     status = blast_na_hash_lookup_table_new(
-                        query,
+                        &*query,
                         lookup_segments,
                         &mut lut,
                         lookup_options,
@@ -243,7 +244,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                 } else {
                     let mut lut = None;
                     blast_na_lookup_table_new(
-                        query,
+                        &*query,
                         lookup_segments,
                         &mut lut,
                         lookup_options,
@@ -270,14 +271,14 @@ pub unsafe fn lookup_table_wrap_init_mt(
         eRPSLookupTable => {
             {
                 let mut lut = None;
-                rps_lookup_table_new(rps_info, &mut lut);
+                rps_lookup_table_new(&*rps_info, &mut lut);
 
                 /* if the alphabet size from the RPS database is too
                 small, mask all unsupported query letters */
                 let alphabet_size: i32 = lut.as_deref().map_or(0, |lookup| lookup.alphabet_size);
                 lookup_wrap.set_table(lut);
                 if alphabet_size < BLASTAA_SIZE {
-                    blast_mask_unsupported_aa(query, alphabet_size as u8);
+                    blast_mask_unsupported_aa(&*query, alphabet_size as u8);
                 }
             }
         }
@@ -309,33 +310,33 @@ impl Drop for LookupTableWrap {
 
 /// Determine the size of the offsets arrays to be filled by
 /// the ScanSubject function.
-pub unsafe extern "C-unwind" fn get_offset_array_size(lookup: *mut LookupTableWrap) -> i32 {
+pub unsafe extern "C-unwind" fn get_offset_array_size(lookup: &LookupTableWrap) -> i32 {
     let offset_array_size: i32;
 
-    match (*lookup).lut_type {
+    match lookup.lut_type {
         eMBLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*(*lookup).lut.cast::<BlastMBLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastMBLookupTable>()).longest_chain;
         }
         eAaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*(*lookup).lut.cast::<BlastAaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastAaLookupTable>()).longest_chain;
         }
         eCompressedAaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*(*lookup).lut.cast::<BlastCompressedAaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastCompressedAaLookupTable>()).longest_chain;
         }
         eSmallNaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*(*lookup).lut.cast::<BlastSmallNaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastSmallNaLookupTable>()).longest_chain;
         }
         eNaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*(*lookup).lut.cast::<BlastNaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastNaLookupTable>()).longest_chain;
         }
         eNaHashLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*(*lookup).lut.cast::<BlastNaHashLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastNaHashLookupTable>()).longest_chain;
         }
         _ => {
             offset_array_size = OFFSET_ARRAY_SIZE;

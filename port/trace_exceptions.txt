@@ -92,3 +92,5 @@ s_Heapify | base? | a place in the slice
 s_Heapify | lim? | a place in the slice
 s_Heapify | last? | a place in the slice
 s_Heapify | base | a place in the slice
+s_Blast_HSPGetNumIdentitiesAndPositives | hsp | its counters are separate variables in the port, which the caller puts into the HSP afterwards; num_ident_ptr and the HSP of the caller are compared
+s_Blast_HSPGetOOFNumIdentitiesAndPositives | hsp | its counters are separate variables in the port, which the caller puts into the HSP afterwards; num_ident_ptr and the HSP of the caller are compared

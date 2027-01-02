@@ -185,8 +185,8 @@ pub unsafe extern "C-unwind" fn blast_seq_src_get_supports_partial_fetching(seq_
 }
 
 /// Setting the ranges for partial fetching
-pub unsafe extern "C-unwind" fn blast_seq_src_set_seq_ranges(seq_src: *const BlastSeqSrc, arg: *mut BlastSeqSrcSetRangesArg) {
-    (*seq_src.cast_mut()).get_mut().set_seq_range(&mut *arg);
+pub unsafe extern "C-unwind" fn blast_seq_src_set_seq_ranges(seq_src: *const BlastSeqSrc, arg: &mut BlastSeqSrcSetRangesArg) {
+    (*seq_src.cast_mut()).get_mut().set_seq_range(arg);
 }
 
 /// Retrieve an individual sequence.
@@ -194,8 +194,8 @@ pub unsafe extern "C-unwind" fn blast_seq_src_set_seq_ranges(seq_src: *const Bla
 /// @param getseq_arg arguments to aid retrieval of sequence data from the
 /// BlastSeqSrc [in|out]
 /// @return one of the BLAST_SEQSRC_* defined in blast_seqsrc.h
-pub unsafe extern "C-unwind" fn blast_seq_src_get_sequence(seq_src: *const BlastSeqSrc, getseq_arg: *mut BlastSeqSrcGetSeqArg) -> i16 {
-    (*seq_src.cast_mut()).get_mut().get_sequence(&mut *getseq_arg)
+pub unsafe extern "C-unwind" fn blast_seq_src_get_sequence(seq_src: *const BlastSeqSrc, getseq_arg: &mut BlastSeqSrcGetSeqArg) -> i16 {
+    (*seq_src.cast_mut()).get_mut().get_sequence(getseq_arg)
 }
 
 /// Retrieve sequence length (number of residues/bases)
@@ -208,8 +208,8 @@ pub unsafe extern "C-unwind" fn blast_seq_src_get_seq_len(seq_src: *const BlastS
 /// Deallocate individual sequence.
 /// @param seq_src the BLAST sequence source [in]
 /// @param getseq_arg contains sequence to deallocate [in|out]
-pub unsafe extern "C-unwind" fn blast_seq_src_release_sequence(seq_src: *const BlastSeqSrc, getseq_arg: *mut BlastSeqSrcGetSeqArg) {
-    (*seq_src.cast_mut()).get_mut().release_sequence(&mut *getseq_arg);
+pub unsafe extern "C-unwind" fn blast_seq_src_release_sequence(seq_src: *const BlastSeqSrc, getseq_arg: &mut BlastSeqSrcGetSeqArg) {
+    (*seq_src.cast_mut()).get_mut().release_sequence(getseq_arg);
 }
 
 /// BlastSeqSrcIterator API
@@ -238,8 +238,8 @@ pub extern "C-unwind" fn blast_seq_src_iterator_new_ex(mut chunk_sz: u32) -> Box
 /// @param itr the BlastSeqSrcIterator to increment.
 /// @param seq_src the underlying BlastSeqSrc
 /// @return one of the BLAST_SEQSRC_* defined in blast_seqsrc.h
-pub unsafe extern "C-unwind" fn blast_seq_src_iterator_next(seq_src: *const BlastSeqSrc, itr: *mut BlastSeqSrcIterator) -> i32 {
-    (*seq_src.cast_mut()).get_mut().iter_next(&mut *itr)
+pub unsafe extern "C-unwind" fn blast_seq_src_iterator_next(seq_src: *const BlastSeqSrc, itr: &mut BlastSeqSrcIterator) -> i32 {
+    (*seq_src.cast_mut()).get_mut().iter_next(itr)
 }
 
 /// Reset the internal "bookmark" of the last chunk for iteration provided by

@@ -1016,7 +1016,7 @@ pub extern "C-unwind" fn blast_seq_loc_reverse(masks: Option<&mut BlastSeqLoc>, 
 /// @param blast_message any error or warning messages [out]
 /// @return zero on success
 pub unsafe fn s_get_filtering_locations_for_one_context(
-    query_blk: *mut BLAST_SequenceBlk,
+    query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     context: i32,
     program_number: EBlastProgramType,
@@ -1032,14 +1032,14 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
 
-    context_offset = (*query_info).contexts()[context as usize].query_offset;
-    buffer = (*query_blk).sequence.offset(context_offset as isize);
+    context_offset = query_info.contexts()[context as usize].query_offset;
+    buffer = query_blk.sequence.offset(context_offset as isize);
 
-    if (*query_info).contexts()[context as usize].is_valid == FALSE {
+    if query_info.contexts()[context as usize].is_valid == FALSE {
         return 0;
     }
 
-    query_length = (*query_info).contexts()[context as usize].query_length;
+    query_length = query_info.contexts()[context as usize].query_length;
 
     status = blast_set_up_filter(
         program_number,
@@ -1069,7 +1069,7 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
         /* Auxiliary locations for lower-case masking or any other masking
          * which occurred outside of CORE BLAST */
         let mut lcase_mask_slp = None;
-        if let Some(lcase_mask) = (*query_blk).lcase_mask.as_mut()
+        if let Some(lcase_mask) = query_blk.lcase_mask.as_mut()
             && let Some(seqloc_array) = lcase_mask.seqloc_array.as_deref_mut()
         {
             debug_assert!(context < lcase_mask.total_size);
@@ -1096,7 +1096,7 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
 /// @param filter_out resulting locations for filtered region. [out]
 /// @param blast_message message that needs to be sent back to user.
 pub unsafe fn blast_set_up_get_filtering_locations(
-    query_blk: *mut BLAST_SequenceBlk,
+    query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     program_number: EBlastProgramType,
     filter_options: &SBlastFilterOptions,
@@ -1105,18 +1105,17 @@ pub unsafe fn blast_set_up_get_filtering_locations(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32 = 0; /* loop variable. */
-    let k_num_contexts: i32 = (*query_info).last_context() + 1;
+    let k_num_contexts: i32 = query_info.last_context() + 1;
 
-    debug_assert!(!query_blk.is_null());
 
     debug_assert!(
         k_num_contexts as u32
-            == (*query_info).num_queries as u32 * blast_get_number_of_contexts(program_number)
+            == query_info.num_queries as u32 * blast_get_number_of_contexts(program_number)
     );
     let filter_maskloc = filter_maskloc.insert(blast_mask_loc_new(k_num_contexts));
 
-    context = (*query_info).first_context;
-    while context <= (*query_info).last_context() {
+    context = query_info.first_context;
+    while context <= query_info.last_context() {
         let mut filter_per_context: Option<Box<BlastSeqLoc>> = None;
         status = s_get_filtering_locations_for_one_context(
             query_blk,
@@ -1125,7 +1124,7 @@ pub unsafe fn blast_set_up_get_filtering_locations(
             program_number,
             filter_options,
             &mut filter_per_context,
-            Some(&mut *blast_message),
+            Some(blast_message),
         );
         if status != 0 {
             blast_message_write(Some(blast_message), eBlastSevError, context, c"Failure at filtering");
@@ -1198,9 +1197,9 @@ pub unsafe extern "C-unwind" fn blast_mask_the_residues(
 /// @param min_invalid The first ncbistdaa value that is considered invalid.
 ///            All sequence letters with numerical value >= this number
 ///            are masked [in]
-pub unsafe extern "C-unwind" fn blast_mask_unsupported_aa(seq: *mut BLAST_SequenceBlk, min_invalid: u8) {
-    let sequence: *mut u8 = (*seq).sequence;
-    let length: i32 = (*seq).length;
+pub unsafe extern "C-unwind" fn blast_mask_unsupported_aa(seq: &BLAST_SequenceBlk, min_invalid: u8) {
+    let sequence: *mut u8 = seq.sequence;
+    let length: i32 = seq.length;
     let mut i: i32;
 
     i = 0;
@@ -1235,26 +1234,26 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
         return;
     }
 
-    total_length = (*query_info).contexts()[(*query_info).last_context() as usize].query_offset
-        + (*query_info).contexts()[(*query_info).last_context() as usize].query_length
+    total_length = query_info.contexts()[query_info.last_context() as usize].query_offset
+        + query_info.contexts()[query_info.last_context() as usize].query_length
         + 2;
     let nomask = CArray::from(core::slice::from_raw_parts((*query_blk).sequence_start, total_length as usize));
     (*query_blk).own_nomask(nomask);
 
-    context = (*query_info).first_context;
-    while context <= (*query_info).last_context() {
+    context = query_info.first_context;
+    while context <= query_info.last_context() {
         let mut query_length: i32 = 0;
         let mut context_offset: i32 = 0;
         let mut buffer: *mut u8 = null_mut(); /* holds sequence */
 
-        if (*query_info).contexts()[context as usize].is_valid == FALSE {
+        if query_info.contexts()[context as usize].is_valid == FALSE {
             context += 1;
             continue;
         }
 
-        query_length = (*query_info).contexts()[context as usize].query_length;
+        query_length = query_info.contexts()[context as usize].query_length;
 
-        context_offset = (*query_info).contexts()[context as usize].query_offset;
+        context_offset = query_info.contexts()[context as usize].query_offset;
         buffer = (*query_blk).sequence.offset(context_offset as isize);
         debug_assert!(!buffer.is_null());
 

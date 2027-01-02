@@ -4,6 +4,7 @@
 
 pub const HUGE_VAL: f64 = f64::INFINITY;
 
+#[cfg(not(miri))]
 unsafe extern "C" {
     // The system math library, so results are the same bits C gets.
     pub safe fn exp(x: f64) -> f64;
@@ -19,6 +20,23 @@ unsafe extern "C" {
     #[link_name = "erfc"]
     pub safe fn libm_erfc(x: f64) -> f64;
 }
+
+/// Miri doesn't know all of them under these names
+#[cfg(miri)]
+mod miri_math {
+    macro_rules! methods {
+        ($($name:ident = $method:ident($($y:ident)?);)*) => { $(pub fn $name(x: f64 $(, $y: f64)?) -> f64 { x.$method($($y)?) })* };
+    }
+    methods!(exp = exp(); log = ln(); sin = sin(); pow = powf(y); log10 = log10(); acos = acos(););
+    unsafe extern "C" {
+        #[link_name = "erf"]
+        pub safe fn libm_erf(x: f64) -> f64;
+        #[link_name = "erfc"]
+        pub safe fn libm_erfc(x: f64) -> f64;
+    }
+}
+#[cfg(miri)]
+pub use miri_math::*;
 
 /// C's `++` and `--` inside a larger expression, for integers and pointers.
 pub trait Step: Copy {

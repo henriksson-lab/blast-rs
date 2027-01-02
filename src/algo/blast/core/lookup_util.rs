@@ -151,7 +151,7 @@ pub fn debruijn(n: i32, k: i32, output: &mut [u8], alphabet: Option<&[u8]>) {
 /// @param max_off upper bound on the largest query offset
 ///               to be indexed [out]
 /// @return The approximate number of lookup table entries
-pub unsafe extern "C-unwind" fn estimate_num_table_entries(location: Option<&BlastSeqLoc>, max_off: *mut i32) -> i32 {
+pub extern "C-unwind" fn estimate_num_table_entries(location: Option<&BlastSeqLoc>, max_off: &mut i32) -> i32 {
     let mut num_entries: i32 = 0;
     let mut curr_max: i32 = 0;
     let mut loc = location;

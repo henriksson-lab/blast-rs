@@ -107,7 +107,7 @@ impl CCoreMut<'_, BlastHSPResults> {
     pub fn split(&self, pattern_info: CCoreRef<SPHIQueryInfo>) -> Vec<CBlastHSPResults> {
         // Safety: the function returns an array with its own copies
         unsafe {
-            let phi_results = phi_blast_hsp_results_split(self.0, pattern_info.0);
+            let phi_results = phi_blast_hsp_results_split(self.0, Some(pattern_info.0));
             phi_results.iter().flat_map(|results| results.iter()).map(|&results| CBlastHSPResults::new(results)).collect()
         }
     }
@@ -142,13 +142,13 @@ impl CCoreMut<'_, BlastHSPList> {
     /// `Blast_HSPListSortByEvalue()`
     pub fn sort_by_evalue(&mut self) {
         // Safety: it reorders the array
-        unsafe { blast_hsp_list_sort_by_evalue(self.0) }
+        blast_hsp_list_sort_by_evalue(Some(self.0))
     }
 
     /// `Blast_HSPListGetBitScores()`
     pub fn get_bit_scores(&mut self, gapped_calculation: bool, sbp: CCoreRef<BlastScoreBlk>) {
         // Safety: it sets the bit scores of the HSPs
-        unsafe { blast_hsp_list_get_bit_scores(self.0, gapped_calculation as Boolean, sbp.0) };
+        unsafe { blast_hsp_list_get_bit_scores(Some(self.0), gapped_calculation as Boolean, sbp.0) };
     }
 }
 
@@ -263,7 +263,7 @@ impl<'a> CCoreRef<'a, BlastHSP> {
     /// `Blast_HSPGetQueryCoverage()`
     pub fn query_coverage(self, query_length: i32) -> f64 {
         // Safety: it only reads the structure
-        unsafe { blast_hsp_get_query_coverage(self.0, query_length) }
+        blast_hsp_get_query_coverage(self.0, query_length)
     }
 }
 

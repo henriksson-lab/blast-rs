@@ -204,13 +204,15 @@ impl ISeqSrc for TSeqDBData {
         }
 
         // The tables of the search have nothing for other values, and the original reads outside them.
-        let residues = match &copy {
-            Some(copy) => &copy[has_sentinel_byte as usize..][..len as usize],
-            // Safety: the database gave a sequence of this length
-            None => unsafe { core::slice::from_raw_parts(lent, len as usize) },
-        };
-        if datap.isProtein && residues.iter().fold(0, |m, &r| r.max(m)) >= BLASTAA_SIZE as u8 {
-            NCBI_THROW!(CSeqDBException, eFileErr, "Error: the database is damaged, a sequence has unknown residues");
+        if datap.isProtein {
+            let residues = match &copy {
+                Some(copy) => &copy[has_sentinel_byte as usize..][..len as usize],
+                // Safety: the database gave a sequence of this length
+                None => unsafe { core::slice::from_raw_parts(lent, len as usize) },
+            };
+            if residues.iter().fold(0, |m, &r| r.max(m)) >= BLASTAA_SIZE as u8 {
+                NCBI_THROW!(CSeqDBException, eFileErr, "Error: the database is damaged, a sequence has unknown residues");
+            }
         }
 
         // Safety: the database keeps the buffer until it's given back in `release_sequence()`, and a copy is the structure's

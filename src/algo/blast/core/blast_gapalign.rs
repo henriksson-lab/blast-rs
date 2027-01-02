@@ -226,11 +226,6 @@ pub fn s_blast_greedy_align_mem_alloc(
 
         gamp.last_seq2_off_rows = vec![0; ((max_d + max_d + 6) * 2) as usize];
         gamp.last_seq2_off = vec![null_mut(); (max_d + 2) as usize];
-        for (row, memory) in
-            gamp.last_seq2_off.iter_mut().zip(gamp.last_seq2_off_rows.chunks_mut((max_d + max_d + 6) as usize))
-        {
-            *row = memory.as_mut_ptr();
-        }
     } else {
         mis_cost = reward + penalty;
         ge_cost = gap_extend + reward / 2;
@@ -243,14 +238,8 @@ pub fn s_blast_greedy_align_mem_alloc(
         gamp.last_seq2_off_affine_rows =
             vec![SGreedyOffset::default(); (2 * max_d_1 + 6) as usize * (max_cost + 1) as usize];
         gamp.last_seq2_off_affine = vec![null_mut(); (MAX(max_d, max_cost) + 2) as usize];
-        for (row, memory) in gamp
-            .last_seq2_off_affine
-            .iter_mut()
-            .zip(gamp.last_seq2_off_affine_rows.chunks_mut((2 * max_d_1 + 6) as usize))
-        {
-            *row = memory.as_mut_ptr();
-        }
     }
+    gamp.set_rows();
     gamp.max_score = vec![0; (max_d + 1 + d_diff) as usize];
 
     gamp.space.push(mb_space_new(0));
@@ -272,8 +261,8 @@ pub unsafe extern "C-unwind" fn blast_gap_align_struct_free(
 
 /// Documented in blast_gapalign.h
 pub unsafe extern "C-unwind" fn blast_gap_align_struct_new(
-    score_params: *const BlastScoringParameters,
-    ext_params: *const BlastExtensionParameters,
+    score_params: Option<&BlastScoringParameters>,
+    ext_params: Option<&BlastExtensionParameters>,
     mut max_subject_length: u32,
     sbp: *mut BlastScoreBlk,
     gap_align_ptr: *mut *mut BlastGapAlignStruct,
@@ -281,7 +270,10 @@ pub unsafe extern "C-unwind" fn blast_gap_align_struct_new(
     let status: i16 = 0;
     let mut gap_align: *mut BlastGapAlignStruct;
 
-    if gap_align_ptr.is_null() || sbp.is_null() || score_params.is_null() || ext_params.is_null() {
+    let (Some(score_params), Some(ext_params)) = (score_params, ext_params) else {
+        return -1;
+    };
+    if gap_align_ptr.is_null() || sbp.is_null() {
         return -1;
     }
 
@@ -291,13 +283,13 @@ pub unsafe extern "C-unwind" fn blast_gap_align_struct_new(
 
     (*gap_align).sbp = sbp;
 
-    (*gap_align).gap_x_dropoff = (*ext_params).gap_x_dropoff;
-    (*gap_align).max_mismatches = (*(*ext_params).options).max_mismatches;
-    (*gap_align).mismatch_window = (*(*ext_params).options).mismatch_window;
+    (*gap_align).gap_x_dropoff = ext_params.gap_x_dropoff;
+    (*gap_align).max_mismatches = (*ext_params.options).max_mismatches;
+    (*gap_align).mismatch_window = (*ext_params.options).mismatch_window;
 
     /* allocate memory either for dynamic programming or jumper */
-    if (*(*ext_params).options).e_prelim_gap_ext != eJumperWithTraceback {
-        if (*(*ext_params).options).e_prelim_gap_ext == eDynProgScoreOnly {
+    if (*ext_params.options).e_prelim_gap_ext != eJumperWithTraceback {
+        if (*ext_params.options).e_prelim_gap_ext == eDynProgScoreOnly {
             /* allocate structures for ordinary dynamic programming */
             (*gap_align).dp_mem = vec![BlastGapDP::default(); 1000];
         } else {
@@ -306,14 +298,14 @@ pub unsafe extern "C-unwind" fn blast_gap_align_struct_new(
             max_subject_length =
                 MIN(GREEDY_MAX_COST as u32, max_subject_length / GREEDY_MAX_COST_FRACTION as u32 + 1);
             (*gap_align).greedy_align_mem =
-                s_blast_greedy_align_mem_alloc(&*score_params, Some(&*ext_params), max_subject_length as i32, 0);
+                s_blast_greedy_align_mem_alloc(&*score_params, Some(ext_params), max_subject_length as i32, 0);
             if (*gap_align).greedy_align_mem.is_none() {
                 gap_align = blast_gap_align_struct_free(gap_align);
             }
         }
     } else {
         (*gap_align).jumper = Some(jumper_gap_align_new(200));
-        if (*ext_params).gap_x_dropoff == 0 {
+        if ext_params.gap_x_dropoff == 0 {
             (*gap_align).gap_x_dropoff = 3 * MAX(
                 -((*score_params).penalty as i32),
                 (*score_params).gap_open + (*score_params).gap_extend,
@@ -321,7 +313,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_struct_new(
         }
     }
 
-    if (*(*ext_params).options).chaining != 0 {
+    if (*ext_params.options).chaining != 0 {
         (*gap_align).chaining = Some(Box::new(ChainingStruct { nodes: Vec::with_capacity(100) }));
     }
 
@@ -352,11 +344,11 @@ pub unsafe fn align_ex(
     b: *const u8,
     m: i32,
     n: i32,
-    a_offset: *mut i32,
-    b_offset: *mut i32,
+    a_offset: &mut i32,
+    b_offset: &mut i32,
     edit_block: &mut GapPrelimEditBlock,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
     query_offset: i32,
     reversed: Boolean,
     reverse_sequence: Boolean,
@@ -402,17 +394,17 @@ pub unsafe fn align_ex(
     let mut script_col: u8;
     let num_extra_cells: i32;
     'done: {
-        matrix = score_matrix((*gap_align).sbp).rows_ptr();
-        if (*gap_align).position_based != 0 {
-            pssm = pssm_data((*gap_align).sbp);
+        matrix = score_matrix(gap_align.sbp).rows_ptr();
+        if gap_align.position_based != 0 {
+            pssm = pssm_data(&*gap_align.sbp);
         }
 
         *a_offset = 0;
         *b_offset = 0;
-        gap_open = (*score_params).gap_open;
-        gap_extend = (*score_params).gap_extend;
+        gap_open = score_params.gap_open;
+        gap_extend = score_params.gap_extend;
         gap_open_extend = gap_open + gap_extend;
-        x_dropoff = (*gap_align).gap_x_dropoff;
+        x_dropoff = gap_align.gap_x_dropoff;
 
         if x_dropoff < gap_open_extend {
             x_dropoff = gap_open_extend;
@@ -425,7 +417,7 @@ pub unsafe fn align_ex(
         /* Initialize traceback information. edit_script[] is
         a 2-D array which is filled in row by row as the
         dynamic programming takes place */
-        s_gap_purge_state(&mut (*gap_align).state_struct);
+        s_gap_purge_state(&mut gap_align.state_struct);
 
         /* Conceptually, traceback requires a byte array of size
         MxN. To save on memory, each row of the array is allocated
@@ -434,7 +426,7 @@ pub unsafe fn align_ex(
         the B sequence corresponding to element 0 of edit_script[i].
 
         Also make the number of edit script rows grow dynamically */
-        edit_script = &mut (*gap_align).edit_script_rows;
+        edit_script = &mut gap_align.edit_script_rows;
         edit_script.clear();
 
         /* allocate storage for the first row of the traceback
@@ -447,12 +439,12 @@ pub unsafe fn align_ex(
             num_extra_cells = n + 3;
         }
 
-        let dp_mem = &mut (*gap_align).dp_mem;
+        let dp_mem = &mut gap_align.dp_mem;
         if num_extra_cells > dp_mem.len() as i32 {
             *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
         }
 
-        state_struct = s_gap_get_state(&mut (*gap_align).state_struct, num_extra_cells);
+        state_struct = s_gap_get_state(&mut gap_align.state_struct, num_extra_cells);
 
         edit_script_row = state_struct.state_array.as_mut_ptr();
         edit_script.push((edit_script_row, 0));
@@ -471,7 +463,7 @@ pub unsafe fn align_ex(
             (*score_array.offset(i as isize)).best = score;
             (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
             score -= gap_extend;
-            *edit_script_row.offset(i as isize) = SCRIPT_GAP_IN_A as u8;
+            *edit_script_row.wrapping_offset(i as isize) = SCRIPT_GAP_IN_A as u8;
             i += 1;
         }
         state_struct.used = i + 1;
@@ -500,11 +492,11 @@ pub unsafe fn align_ex(
             most num_extra_cells beyond that before failing the test */
             if gap_extend > 0 {
                 state_struct = s_gap_get_state(
-                    &mut (*gap_align).state_struct,
+                    &mut gap_align.state_struct,
                     b_size - first_b_index + num_extra_cells,
                 );
             } else {
-                state_struct = s_gap_get_state(&mut (*gap_align).state_struct, n + 3 - first_b_index);
+                state_struct = s_gap_get_state(&mut gap_align.state_struct, n + 3 - first_b_index);
             }
 
             edit_script_row = state_struct.state_array.as_mut_ptr().offset(state_struct.used as isize).add(1);
@@ -512,10 +504,10 @@ pub unsafe fn align_ex(
 
             /* the inner loop assumes the current traceback
             row begins at offset zero of B */
-            edit_script_row = edit_script_row.offset(-(first_b_index as isize));
+            edit_script_row = edit_script_row.wrapping_offset(-(first_b_index as isize));
             orig_b_index = first_b_index;
 
-            if (*gap_align).position_based == 0 {
+            if gap_align.position_based == 0 {
                 if reverse_sequence != 0 {
                     matrix_row = *matrix.add(*a.offset((m - a_index) as isize) as usize);
                 } else {
@@ -610,7 +602,7 @@ pub unsafe fn align_ex(
                 }
 
                 score = next_score;
-                *edit_script_row.offset(b_index as isize) = script;
+                *edit_script_row.wrapping_offset(b_index as isize) = script;
                 b_index += 1;
             }
 
@@ -630,7 +622,7 @@ pub unsafe fn align_ex(
                     (*score_array.offset(b_size as isize)).best = score_gap_row;
                     (*score_array.offset(b_size as isize)).best_gap = score_gap_row - gap_open_extend;
                     score_gap_row -= gap_extend;
-                    *edit_script_row.offset(b_size as isize) = SCRIPT_GAP_IN_A as u8;
+                    *edit_script_row.wrapping_offset(b_size as isize) = SCRIPT_GAP_IN_A as u8;
                     b_size += 1;
                 }
             }
@@ -703,11 +695,11 @@ pub unsafe fn blast_semi_gapped_align(
     b: *const u8,
     m: i32,
     n: i32,
-    a_offset: *mut i32,
-    b_offset: *mut i32,
+    a_offset: &mut i32,
+    b_offset: &mut i32,
     edit_block: Option<&mut GapPrelimEditBlock>,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
     query_offset: i32,
     reversed: Boolean,
     reverse_sequence: Boolean,
@@ -759,16 +751,16 @@ pub unsafe fn blast_semi_gapped_align(
     }
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix((*gap_align).sbp).rows_ptr();
-    if (*gap_align).position_based != 0 {
-        pssm = pssm_data((*gap_align).sbp);
+    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    if gap_align.position_based != 0 {
+        pssm = pssm_data(&*gap_align.sbp);
     }
     *a_offset = 0;
     *b_offset = 0;
-    gap_open = (*score_params).gap_open;
-    gap_extend = (*score_params).gap_extend;
+    gap_open = score_params.gap_open;
+    gap_extend = score_params.gap_extend;
     gap_open_extend = gap_open + gap_extend;
-    x_dropoff = (*gap_align).gap_x_dropoff;
+    x_dropoff = gap_align.gap_x_dropoff;
 
     if x_dropoff < gap_open_extend {
         x_dropoff = gap_open_extend;
@@ -789,7 +781,7 @@ pub unsafe fn blast_semi_gapped_align(
         num_extra_cells = n + 3;
     }
 
-    let dp_mem = &mut (*gap_align).dp_mem;
+    let dp_mem = &mut gap_align.dp_mem;
     if num_extra_cells > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
     }
@@ -826,7 +818,7 @@ pub unsafe fn blast_semi_gapped_align(
     while a_index <= m {
         /* pick out the row of the score matrix
         appropriate for A[a_index] */
-        if (*gap_align).position_based == 0 {
+        if gap_align.position_based == 0 {
             if reverse_sequence != 0 {
                 matrix_row = *matrix.add(*a.offset((m - a_index) as isize) as usize);
             } else {
@@ -975,10 +967,10 @@ pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
     b: *const u8,
     m: i32,
     n: i32,
-    a_offset: *mut i32,
-    b_offset: *mut i32,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    a_offset: &mut i32,
+    b_offset: &mut i32,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
     query_offset: i32,
     reverse_sequence: Boolean,
 ) -> i32 {
@@ -1011,16 +1003,16 @@ pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
     let mut best_score: i32;
     let num_extra_cells: i32;
 
-    matrix = score_matrix((*gap_align).sbp).rows_ptr();
-    if (*gap_align).position_based != 0 {
-        pssm = pssm_data((*gap_align).sbp);
+    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    if gap_align.position_based != 0 {
+        pssm = pssm_data(&*gap_align.sbp);
     }
     *a_offset = 0;
     *b_offset = 0;
-    gap_open = (*score_params).gap_open;
-    gap_extend = (*score_params).gap_extend;
+    gap_open = score_params.gap_open;
+    gap_extend = score_params.gap_extend;
     gap_open_extend = gap_open + gap_extend;
-    x_dropoff = (*gap_align).gap_x_dropoff;
+    x_dropoff = gap_align.gap_x_dropoff;
 
     if x_dropoff < gap_open_extend {
         x_dropoff = gap_open_extend;
@@ -1036,7 +1028,7 @@ pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
         num_extra_cells = n + 3;
     }
 
-    let dp_mem = &mut (*gap_align).dp_mem;
+    let dp_mem = &mut gap_align.dp_mem;
     if num_extra_cells > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
     }
@@ -1070,7 +1062,7 @@ pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
 
     a_index = 1;
     while a_index <= m {
-        if (*gap_align).position_based == 0 {
+        if gap_align.position_based == 0 {
             if reverse_sequence != 0 {
                 matrix_row = *matrix.add(*a.offset((m - a_index) as isize) as usize);
             } else {
@@ -1316,11 +1308,11 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     mut b: *const u8,
     m: i32,
     n: i32,
-    a_offset: *mut i32,
-    b_offset: *mut i32,
+    a_offset: &mut i32,
+    b_offset: &mut i32,
     edit_block: &mut GapPrelimEditBlock,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
     query_offset: i32,
     reversed: Boolean,
 ) -> i32 {
@@ -1366,17 +1358,17 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     let num_extra_cells: i32;
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix((*gap_align).sbp).rows_ptr();
-    if (*gap_align).position_based != 0 {
-        pssm = pssm_data((*gap_align).sbp);
+    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    if gap_align.position_based != 0 {
+        pssm = pssm_data(&*gap_align.sbp);
     }
     *a_offset = 0;
     *b_offset = -2;
-    gap_open = (*score_params).gap_open;
-    gap_extend = (*score_params).gap_extend;
+    gap_open = score_params.gap_open;
+    gap_extend = score_params.gap_extend;
     gap_open_extend = gap_open + gap_extend;
-    shift_penalty = (*score_params).shift_pen;
-    x_dropoff = (*gap_align).gap_x_dropoff;
+    shift_penalty = score_params.shift_pen;
+    x_dropoff = gap_align.gap_x_dropoff;
 
     if x_dropoff < gap_open_extend {
         x_dropoff = gap_open_extend;
@@ -1389,7 +1381,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     /* Initialize traceback information. edit_script[] is
     a 2-D array which is filled in row by row as the
     dynamic programming takes place */
-    s_gap_purge_state(&mut (*gap_align).state_struct);
+    s_gap_purge_state(&mut gap_align.state_struct);
 
     /* Conceptually, traceback requires a byte array of size
     MxN. To save on memory, each row of the array is allocated
@@ -1398,7 +1390,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     the B sequence corresponding to element 0 of edit_script[i]
 
     Also make the number of edit script rows grow dynamically */
-    edit_script = &mut (*gap_align).edit_script_rows;
+    edit_script = &mut gap_align.edit_script_rows;
     edit_script.clear();
 
     /* allocate storage for the first row of the traceback
@@ -1412,12 +1404,12 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         num_extra_cells = n + 5;
     }
 
-    let dp_mem = &mut (*gap_align).dp_mem;
+    let dp_mem = &mut gap_align.dp_mem;
     if num_extra_cells > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
     }
 
-    state_struct = s_gap_get_state(&mut (*gap_align).state_struct, num_extra_cells);
+    state_struct = s_gap_get_state(&mut gap_align.state_struct, num_extra_cells);
 
     edit_script_row = state_struct.state_array.as_mut_ptr();
     edit_script.push((edit_script_row, 0));
@@ -1431,15 +1423,15 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     while i <= n + 2 {
         (*score_array.offset(i as isize)).best = score;
         (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
-        *edit_script_row.offset(i as isize) = SCRIPT_GAP_IN_B as u8;
+        *edit_script_row.wrapping_offset(i as isize) = SCRIPT_GAP_IN_B as u8;
 
         (*score_array.offset((i - 1) as isize)).best = MININT;
         (*score_array.offset((i - 1) as isize)).best_gap = MININT;
-        *edit_script_row.offset((i - 1) as isize) = SCRIPT_GAP_IN_B as u8;
+        *edit_script_row.wrapping_offset((i - 1) as isize) = SCRIPT_GAP_IN_B as u8;
 
         (*score_array.offset((i - 2) as isize)).best = MININT;
         (*score_array.offset((i - 2) as isize)).best_gap = MININT;
-        *edit_script_row.offset((i - 2) as isize) = SCRIPT_GAP_IN_B as u8;
+        *edit_script_row.wrapping_offset((i - 2) as isize) = SCRIPT_GAP_IN_B as u8;
 
         if score < -x_dropoff {
             break;
@@ -1480,9 +1472,9 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         most num_extra_cells beyond that before failing the test */
         if gap_extend > 0 {
             state_struct =
-                s_gap_get_state(&mut (*gap_align).state_struct, b_size - first_b_index + num_extra_cells);
+                s_gap_get_state(&mut gap_align.state_struct, b_size - first_b_index + num_extra_cells);
         } else {
-            state_struct = s_gap_get_state(&mut (*gap_align).state_struct, n + 5 - first_b_index);
+            state_struct = s_gap_get_state(&mut gap_align.state_struct, n + 5 - first_b_index);
         }
 
         edit_script_row = state_struct.state_array.as_mut_ptr().offset(state_struct.used as isize).add(1);
@@ -1490,10 +1482,10 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
 
         /* the inner loop assumes the current traceback
         row begins at offset zero of B */
-        edit_script_row = edit_script_row.offset(-(first_b_index as isize));
+        edit_script_row = edit_script_row.wrapping_offset(-(first_b_index as isize));
         orig_b_index = first_b_index;
 
-        if (*gap_align).position_based == 0 {
+        if gap_align.position_based == 0 {
             matrix_row = *matrix.add(*a.offset((a_index * increment) as isize) as usize);
         } else {
             if reversed != 0 {
@@ -1598,7 +1590,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                 }
             }
 
-            *edit_script_row.offset(post_inc!(b_index) as isize) = script as u8;
+            *edit_script_row.wrapping_offset(post_inc!(b_index) as isize) = script as u8;
             if b_index >= b_size {
                 score = score_row1;
                 score_row1 = score_row2;
@@ -1683,7 +1675,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                 }
             }
 
-            *edit_script_row.offset(post_inc!(b_index) as isize) = script as u8;
+            *edit_script_row.wrapping_offset(post_inc!(b_index) as isize) = script as u8;
             if b_index >= b_size {
                 score = score_row2;
                 score_row2 = score_row1;
@@ -1768,7 +1760,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     }
                 }
             }
-            *edit_script_row.offset(post_inc!(b_index) as isize) = script as u8;
+            *edit_script_row.wrapping_offset(post_inc!(b_index) as isize) = script as u8;
         }
 
         /* Finish aligning if the best scores for all positions
@@ -1803,18 +1795,18 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                 (*score_array.offset(b_size as isize)).best = score_row1;
                 (*score_array.offset(b_size as isize)).best_gap = score_row1 - gap_open_extend;
                 score_row1 -= gap_extend;
-                *edit_script_row.offset(b_size as isize) = (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
+                *edit_script_row.wrapping_offset(b_size as isize) = (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
 
                 (*score_array.offset((b_size + 1) as isize)).best = score_row2;
                 (*score_array.offset((b_size + 1) as isize)).best_gap = score_row2 - gap_open_extend;
                 score_row2 -= gap_extend;
-                *edit_script_row.offset((b_size + 1) as isize) =
+                *edit_script_row.wrapping_offset((b_size + 1) as isize) =
                     (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
 
                 (*score_array.offset((b_size + 2) as isize)).best = score_row3;
                 (*score_array.offset((b_size + 2) as isize)).best_gap = score_row3 - gap_open_extend;
                 score_row3 -= gap_extend;
-                *edit_script_row.offset((b_size + 2) as isize) =
+                *edit_script_row.wrapping_offset((b_size + 2) as isize) =
                     (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
                 b_size += 3;
                 score -= gap_extend;
@@ -1905,11 +1897,11 @@ pub unsafe fn s_out_of_frame_gapped_align(
     mut b: *const u8,
     m: i32,
     n: i32,
-    a_offset: *mut i32,
-    b_offset: *mut i32,
+    a_offset: &mut i32,
+    b_offset: &mut i32,
     edit_block: Option<&mut GapPrelimEditBlock>,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
     query_offset: i32,
     reversed: Boolean,
 ) -> i32 {
@@ -1963,17 +1955,17 @@ pub unsafe fn s_out_of_frame_gapped_align(
     }
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix((*gap_align).sbp).rows_ptr();
-    if (*gap_align).position_based != 0 {
-        pssm = pssm_data((*gap_align).sbp);
+    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    if gap_align.position_based != 0 {
+        pssm = pssm_data(&*gap_align.sbp);
     }
     *a_offset = 0;
     *b_offset = -2;
-    gap_open = (*score_params).gap_open;
-    gap_extend = (*score_params).gap_extend;
+    gap_open = score_params.gap_open;
+    gap_extend = score_params.gap_extend;
     gap_open_extend = gap_open + gap_extend;
-    shift_penalty = (*score_params).shift_pen;
-    x_dropoff = (*gap_align).gap_x_dropoff;
+    shift_penalty = score_params.shift_pen;
+    x_dropoff = gap_align.gap_x_dropoff;
 
     if x_dropoff < gap_open_extend {
         x_dropoff = gap_open_extend;
@@ -1994,7 +1986,7 @@ pub unsafe fn s_out_of_frame_gapped_align(
         num_extra_cells = n + 5;
     }
 
-    let dp_mem = &mut (*gap_align).dp_mem;
+    let dp_mem = &mut gap_align.dp_mem;
     if num_extra_cells > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
     }
@@ -2039,7 +2031,7 @@ pub unsafe fn s_out_of_frame_gapped_align(
     while a_index <= m {
         /* pick out the row of the score matrix
         appropriate for A[a_index] */
-        if (*gap_align).position_based == 0 {
+        if gap_align.position_based == 0 {
             matrix_row = *matrix.add(*a.offset((a_index * increment) as isize) as usize);
         } else {
             if reversed != 0 {
@@ -2312,10 +2304,10 @@ pub unsafe fn s_out_of_frame_gapped_align(
 /// @param init_hsp Initial HSP [in]
 #[inline]
 pub unsafe extern "C-unwind" fn s_get_ungapped_hsp_context(
-    query_info: *const BlastQueryInfo,
-    init_hsp: *const BlastInitHSP,
+    query_info: &BlastQueryInfo,
+    init_hsp: &BlastInitHSP,
 ) -> i32 {
-    b_search_context_info((*init_hsp).offsets.qs_offsets.q_off as i32, &*query_info)
+    b_search_context_info(init_hsp.offsets.qs_offsets.q_off as i32, query_info)
 }
 
 /// Adjust the HSP offsets in the initial ungapped HSP structure given the
@@ -2324,12 +2316,12 @@ pub unsafe extern "C-unwind" fn s_get_ungapped_hsp_context(
 /// @param query_start Starting offset of the query sequence in the query info
 /// structure [in]
 #[inline]
-pub unsafe extern "C-unwind" fn s_adjust_initial_hsp_offsets(init_hsp: *mut BlastInitHSP, query_start: i32) {
-    (*init_hsp).offsets.qs_offsets.q_off -= query_start as u32;
-    if (*init_hsp).ungapped_data.is_some() {
-        (*init_hsp).ungapped_mut().q_start -= query_start;
+pub unsafe extern "C-unwind" fn s_adjust_initial_hsp_offsets(init_hsp: &mut BlastInitHSP, query_start: i32) {
+    init_hsp.offsets.qs_offsets.q_off -= query_start as u32;
+    if init_hsp.ungapped_data.is_some() {
+        init_hsp.ungapped_mut().q_start -= query_start;
     }
-    debug_assert!((*init_hsp).ungapped_data.is_none() || (*init_hsp).ungapped().q_start >= 0);
+    debug_assert!(init_hsp.ungapped_data.is_none() || init_hsp.ungapped().q_start >= 0);
 }
 
 /// Set up a BLAST_SequenceBlk structure for a single query sequence
@@ -2342,10 +2334,10 @@ pub unsafe extern "C-unwind" fn s_adjust_initial_hsp_offsets(init_hsp: *mut Blas
 /// concatenated query [out]
 pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
     concatenated_query: *const BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     context: i32,
     single_query: *mut BLAST_SequenceBlk,
-    query_start: *mut i32,
+    query_start: &mut i32,
 ) {
     let mut query_length: i32 = 0;
     if !(*concatenated_query).oof_sequence.is_null() {
@@ -2354,17 +2346,17 @@ pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
         let mut query_end_pt: i32 = 0;
         let mixed_frame_context: i32 = context - context % CODON_LENGTH;
 
-        *query_start = (*query_info).contexts()[mixed_frame_context as usize].query_offset;
-        query_end_pt = (*query_info).contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
+        *query_start = query_info.contexts()[mixed_frame_context as usize].query_offset;
+        query_end_pt = query_info.contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
             .query_offset
-            + (*query_info).contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
+            + query_info.contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
                 .query_length;
         query_length = query_end_pt - *query_start;
         (*single_query).sequence = null_mut();
         (*single_query).oof_sequence = (*concatenated_query).oof_sequence.offset(*query_start as isize);
     } else {
-        *query_start = (*query_info).contexts()[context as usize].query_offset;
-        query_length = (*query_info).contexts()[context as usize].query_length;
+        *query_start = query_info.contexts()[context as usize].query_offset;
+        query_length = query_info.contexts()[context as usize].query_length;
         (*single_query).sequence = (*concatenated_query).sequence.offset(*query_start as isize);
         (*single_query).oof_sequence = null_mut();
     }
@@ -2383,23 +2375,19 @@ pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
 ///                  pointer and sequence length [out]
 /// @param context Which context this HSP belongs to? [out]
 pub unsafe extern "C-unwind" fn s_adjust_hsp_offsets_and_get_query_data(
-    query: *const BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
-    init_hsp: *mut BlastInitHSP,
+    query: &BLAST_SequenceBlk,
+    query_info: &BlastQueryInfo,
+    init_hsp: &mut BlastInitHSP,
     query_out: *mut BLAST_SequenceBlk,
-    context: *mut i32,
+    context: &mut i32,
 ) {
     let mut query_start: i32 = 0;
 
-    debug_assert!(!query.is_null());
-    debug_assert!(!query_info.is_null());
     debug_assert!(!query_out.is_null());
-    debug_assert!(!init_hsp.is_null());
-    debug_assert!(!context.is_null());
 
     debug_assert!((*init_hsp).ungapped_data.is_none() || (*init_hsp).ungapped().q_start >= 0);
-    *context = s_get_ungapped_hsp_context(query_info, init_hsp);
-    s_set_up_local_blast_sequence_blk(query, query_info, *context, query_out, &raw mut query_start);
+    *context = s_get_ungapped_hsp_context(query_info, &*init_hsp);
+    s_set_up_local_blast_sequence_blk(query, query_info, *context, query_out, &mut query_start);
     debug_assert!(
         (*init_hsp).ungapped_data.is_none() || (*init_hsp).ungapped().q_start - query_start >= 0
     );
@@ -2474,8 +2462,8 @@ pub fn blast_prelim_edit_block_to_gap_edit_script(
 /// @param s_seed_start The subject offset of the alignment start point [in]
 /// @param score The alignment score [in]
 /// @param esp The edit script containing the traceback information [in]
-pub unsafe extern "C-unwind" fn s_blast_greedy_gap_align_struct_fill(
-    gap_align: *mut BlastGapAlignStruct,
+pub extern "C-unwind" fn s_blast_greedy_gap_align_struct_fill(
+    gap_align: &mut BlastGapAlignStruct,
     q_start: i32,
     s_start: i32,
     q_end: i32,
@@ -2485,16 +2473,16 @@ pub unsafe extern "C-unwind" fn s_blast_greedy_gap_align_struct_fill(
     score: i32,
     esp: Option<Box<GapEditScript>>,
 ) -> i16 {
-    (*gap_align).query_start = q_start;
-    (*gap_align).query_stop = q_end;
-    (*gap_align).subject_start = s_start;
-    (*gap_align).subject_stop = s_end;
-    (*gap_align).greedy_query_seed_start = q_seed_start;
-    (*gap_align).greedy_subject_seed_start = s_seed_start;
-    (*gap_align).score = score;
+    gap_align.query_start = q_start;
+    gap_align.query_stop = q_end;
+    gap_align.subject_start = s_start;
+    gap_align.subject_stop = s_end;
+    gap_align.greedy_query_seed_start = q_seed_start;
+    gap_align.greedy_subject_seed_start = s_seed_start;
+    gap_align.score = score;
 
     if esp.is_some() {
-        (*gap_align).edit_script = esp;
+        gap_align.edit_script = esp;
     }
 
     0
@@ -2818,7 +2806,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
     query_length: i32,
     subject_length: i32,
     mut gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    score_params: &BlastScoringParameters,
     q_off: i32,
     s_off: i32,
     compressed_subject: Boolean,
@@ -2877,17 +2865,17 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
             s_avail,
             FALSE,
             x,
-            (*score_params).reward as i32,
-            -((*score_params).penalty as i32),
-            (*score_params).gap_open,
-            (*score_params).gap_extend,
-            &raw mut q_ext_r,
-            &raw mut s_ext_r,
+            score_params.reward as i32,
+            -(score_params.penalty as i32),
+            score_params.gap_open,
+            score_params.gap_extend,
+            &mut q_ext_r,
+            &mut s_ext_r,
             greedy_align_mem,
             if do_traceback != 0 { Some(&mut (*gap_align).fwd_prelim_tback) } else { None },
             rem,
             fence_hit,
-            &raw mut fwd_start_point,
+            &mut fwd_start_point,
         );
 
         if !fence_hit.is_null() && *fence_hit != 0 {
@@ -2901,7 +2889,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
         /* double the max distance */
         new_dist = greedy_align_mem.max_dist * 2;
         xdrop = greedy_align_mem.xdrop;
-        (*gap_align).greedy_align_mem = s_blast_greedy_align_mem_alloc(&*score_params, None, new_dist, xdrop);
+        (*gap_align).greedy_align_mem = s_blast_greedy_align_mem_alloc(score_params, None, new_dist, xdrop);
 
         if (*gap_align).greedy_align_mem.is_none() {
             gap_align = blast_gap_align_struct_free(gap_align);
@@ -2928,17 +2916,17 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
             s_off,
             TRUE,
             x,
-            (*score_params).reward as i32,
-            -((*score_params).penalty as i32),
-            (*score_params).gap_open,
-            (*score_params).gap_extend,
-            &raw mut q_ext_l,
-            &raw mut s_ext_l,
+            score_params.reward as i32,
+            -(score_params.penalty as i32),
+            score_params.gap_open,
+            score_params.gap_extend,
+            &mut q_ext_l,
+            &mut s_ext_l,
             greedy_align_mem,
             if do_traceback != 0 { Some(&mut (*gap_align).rev_prelim_tback) } else { None },
             rem,
             fence_hit,
-            &raw mut rev_start_point,
+            &mut rev_start_point,
         );
         if !fence_hit.is_null() && *fence_hit != 0 {
             return -1;
@@ -2951,7 +2939,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
         /* double the max distance */
         new_dist = greedy_align_mem.max_dist * 2;
         xdrop = greedy_align_mem.xdrop;
-        (*gap_align).greedy_align_mem = s_blast_greedy_align_mem_alloc(&*score_params, None, new_dist, xdrop);
+        (*gap_align).greedy_align_mem = s_blast_greedy_align_mem_alloc(score_params, None, new_dist, xdrop);
 
         if (*gap_align).greedy_align_mem.is_none() {
             gap_align = blast_gap_align_struct_free(gap_align);
@@ -2961,10 +2949,10 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
 
     /* In basic case the greedy algorithm returns number of
     differences, hence we need to convert it to score */
-    if (*score_params).gap_open == 0 && (*score_params).gap_extend == 0 {
-        score = (q_ext_r + s_ext_r + q_ext_l + s_ext_l) * (*score_params).reward as i32 / 2
-            - score * ((*score_params).reward as i32 - (*score_params).penalty as i32);
-    } else if (*score_params).reward as i32 % 2 == 1 {
+    if score_params.gap_open == 0 && score_params.gap_extend == 0 {
+        score = (q_ext_r + s_ext_r + q_ext_l + s_ext_l) * score_params.reward as i32 / 2
+            - score * (score_params.reward as i32 - score_params.penalty as i32);
+    } else if score_params.reward as i32 % 2 == 1 {
         score /= 2;
     }
 
@@ -3023,7 +3011,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
     }
 
     s_blast_greedy_gap_align_struct_fill(
-        gap_align,
+        &mut *gap_align,
         q_off - q_ext_l,
         s_off - s_ext_l,
         q_off + q_ext_r,
@@ -3045,11 +3033,11 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
 /// @param score_params Parameters related to scoring [in]
 /// @param init_hsp The initial HSP that needs to be extended [in]
 pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
-    query_blk: *mut BLAST_SequenceBlk,
-    subject_blk: *mut BLAST_SequenceBlk,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
-    init_hsp: *mut BlastInitHSP,
+    query_blk: &BLAST_SequenceBlk,
+    subject_blk: &BLAST_SequenceBlk,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
+    init_hsp: &BlastInitHSP,
 ) -> i16 {
     let mut q_length: i32;
     let mut s_length: i32;
@@ -3058,12 +3046,12 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
     let mut score_right: i32 = 0;
     let mut score_left: i32 = 0;
     let offset_adjustment: u8;
-    let query: *mut u8 = (*query_blk).sequence;
-    let subject: *mut u8 = (*subject_blk).sequence;
-    let mut x_dropoff: i32 = (*gap_align).gap_x_dropoff;
+    let query: *mut u8 = query_blk.sequence;
+    let subject: *mut u8 = subject_blk.sequence;
+    let mut x_dropoff: i32 = gap_align.gap_x_dropoff;
 
-    if (*init_hsp).ungapped().score < x_dropoff {
-        x_dropoff = (*init_hsp).ungapped().score;
+    if init_hsp.ungapped().score < x_dropoff {
+        x_dropoff = init_hsp.ungapped().score;
     }
 
     /* If subject offset is not at the start of a full byte,
@@ -3074,13 +3062,13 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
     of the smallest ungapped alignment (4 nucleotides), this can
     conceivably put the start point at the end of one sequence */
     offset_adjustment =
-        (COMPRESSION_RATIO as u32 - (*init_hsp).offsets.qs_offsets.s_off % COMPRESSION_RATIO as u32) as u8;
-    q_length = ((*init_hsp).offsets.qs_offsets.q_off + offset_adjustment as u32) as i32;
-    s_length = ((*init_hsp).offsets.qs_offsets.s_off + offset_adjustment as u32) as i32;
+        (COMPRESSION_RATIO as u32 - init_hsp.offsets.qs_offsets.s_off % COMPRESSION_RATIO as u32) as u8;
+    q_length = (init_hsp.offsets.qs_offsets.q_off + offset_adjustment as u32) as i32;
+    s_length = (init_hsp.offsets.qs_offsets.s_off + offset_adjustment as u32) as i32;
 
     /* This prevents the starting point from being at the end of a sequence
     as mentioned in the comment above. */
-    if q_length > (*query_blk).length || s_length > (*subject_blk).length {
+    if q_length > query_blk.length || s_length > subject_blk.length {
         q_length -= COMPRESSION_RATIO;
         s_length -= COMPRESSION_RATIO;
     }
@@ -3091,8 +3079,8 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
         subject,
         q_length,
         s_length,
-        &raw mut private_q_start,
-        &raw mut private_s_start,
+        &mut private_q_start,
+        &mut private_s_start,
         gap_align,
         score_params,
         TRUE,
@@ -3101,34 +3089,36 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
     if score_left < 0 {
         return -1;
     }
-    (*gap_align).query_start = q_length - private_q_start;
-    (*gap_align).subject_start = s_length - private_s_start;
+    gap_align.query_start = q_length - private_q_start;
+    gap_align.subject_start = s_length - private_s_start;
 
     /* perform extension to right */
-    if q_length < (*query_blk).length && s_length < (*subject_blk).length {
+    if q_length < query_blk.length && s_length < subject_blk.length {
+        let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
         score_right = s_blast_align_packed_nucl(
             query.offset(q_length as isize).sub(1),
             subject.offset(((s_length + 3) / COMPRESSION_RATIO) as isize).sub(1),
-            (*query_blk).length - q_length,
-            (*subject_blk).length - s_length,
-            &raw mut (*gap_align).query_stop,
-            &raw mut (*gap_align).subject_stop,
+            query_blk.length - q_length,
+            subject_blk.length - s_length,
+            &mut query_stop,
+            &mut subject_stop,
             gap_align,
             score_params,
             FALSE,
             x_dropoff,
         );
+        (gap_align.query_stop, gap_align.subject_stop) = (query_stop, subject_stop);
         if score_right < 0 {
             return -1;
         }
-        (*gap_align).query_stop += q_length;
-        (*gap_align).subject_stop += s_length;
+        gap_align.query_stop += q_length;
+        gap_align.subject_stop += s_length;
     } else {
-        (*gap_align).query_stop = q_length;
-        (*gap_align).subject_stop = s_length;
+        gap_align.query_stop = q_length;
+        gap_align.subject_stop = s_length;
     }
 
-    (*gap_align).score = score_right + score_left;
+    gap_align.score = score_right + score_left;
 
     0
 }
@@ -3151,10 +3141,10 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
     a: *mut u8,
     n: i32,
     m: i32,
-    b_offset: *mut i32,
-    a_offset: *mut i32,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    b_offset: &mut i32,
+    a_offset: &mut i32,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
     reverse_sequence: Boolean,
     mut x_dropoff: i32,
 ) -> i32 {
@@ -3185,11 +3175,11 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
     let mut best_score: i32;
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix((*gap_align).sbp).rows_ptr();
+    matrix = score_matrix(gap_align.sbp).rows_ptr();
     *a_offset = 0;
     *b_offset = 0;
-    gap_open = (*score_params).gap_open;
-    gap_extend = (*score_params).gap_extend;
+    gap_open = score_params.gap_open;
+    gap_extend = score_params.gap_extend;
     gap_open_extend = gap_open + gap_extend;
 
     if x_dropoff < gap_open_extend {
@@ -3211,7 +3201,7 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
         num_extra_cells = n + 3;
     }
 
-    let dp_mem = &mut (*gap_align).dp_mem;
+    let dp_mem = &mut gap_align.dp_mem;
     if num_extra_cells > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
     }
@@ -3378,10 +3368,10 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
 pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     query: *const u8,
     subject: *const u8,
-    sbp: *const BlastScoreBlk,
-    hsp: *mut BlastHSP,
-    q_retval: *mut i32,
-    s_retval: *mut i32,
+    sbp: &BlastScoreBlk,
+    hsp: &BlastHSP,
+    q_retval: &mut i32,
+    s_retval: &mut i32,
 ) -> Boolean {
     let mut index1: i32;
     let mut max_offset: i32;
@@ -3390,12 +3380,12 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     let mut hsp_end: i32;
     let mut query_var: *const u8;
     let mut subject_var: *const u8;
-    let position_based: Boolean = (*sbp).psi_matrix.is_some() as Boolean;
+    let position_based: Boolean = sbp.psi_matrix.is_some() as Boolean;
     let pssm: *mut *mut i32 = if position_based != 0 { pssm_data(sbp) } else { null_mut() };
-    let q_length: i32 = (*hsp).query.end - (*hsp).query.offset;
-    let s_length: i32 = (*hsp).subject.end - (*hsp).subject.offset;
-    let q_start: i32 = (*hsp).query.offset;
-    let s_start: i32 = (*hsp).subject.offset;
+    let q_length: i32 = hsp.query.end - hsp.query.offset;
+    let s_length: i32 = hsp.subject.end - hsp.subject.offset;
+    let q_start: i32 = hsp.query.offset;
+    let s_start: i32 = hsp.subject.offset;
 
     if q_length <= HSP_MAX_WINDOW {
         *q_retval = q_start + q_length / 2;
@@ -3404,7 +3394,7 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     }
 
     hsp_end = q_start + HSP_MAX_WINDOW;
-    query_var = query.offset(q_start as isize);
+    query_var = query.wrapping_offset(q_start as isize);
     subject_var = subject.offset(s_start as isize);
     score = 0;
     index1 = q_start;
@@ -3414,7 +3404,7 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
         } else {
             score += *(*pssm.offset(index1 as isize)).add(*subject_var as usize);
         }
-        query_var = query_var.add(1);
+        query_var = query_var.wrapping_add(1);
         subject_var = subject_var.add(1);
         index1 += 1;
     }
@@ -3436,7 +3426,7 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
             max_score = score;
             max_offset = index1;
         }
-        query_var = query_var.add(1);
+        query_var = query_var.wrapping_add(1);
         subject_var = subject_var.add(1);
         index1 += 1;
     }
@@ -3449,24 +3439,24 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
         /* Test the window around the ends of the HSP. */
         score = 0;
         query_var =
-            query.offset(q_start as isize).offset(q_length as isize).offset(-(HSP_MAX_WINDOW as isize));
+            query.wrapping_offset(q_start as isize + q_length as isize - HSP_MAX_WINDOW as isize);
         subject_var =
             subject.offset(s_start as isize).offset(s_length as isize).offset(-(HSP_MAX_WINDOW as isize));
-        index1 = (*hsp).query.end - HSP_MAX_WINDOW;
-        while index1 < (*hsp).query.end {
+        index1 = hsp.query.end - HSP_MAX_WINDOW;
+        while index1 < hsp.query.end {
             if position_based == 0 {
                 score += *(*score_matrix(sbp).rows_ptr().add(*query_var as usize)).add(*subject_var as usize);
             } else {
                 score +=
                     *(*pssm.offset(index1 as isize)).add(*subject_var as usize);
             }
-            query_var = query_var.add(1);
+            query_var = query_var.wrapping_add(1);
             subject_var = subject_var.add(1);
             index1 += 1;
         }
         if score > 0 {
-            *q_retval = (*hsp).query.end - HSP_MAX_WINDOW / 2;
-            *s_retval = (*hsp).subject.end - HSP_MAX_WINDOW / 2;
+            *q_retval = hsp.query.end - HSP_MAX_WINDOW / 2;
+            *s_retval = hsp.subject.end - HSP_MAX_WINDOW / 2;
             return TRUE;
         }
     }
@@ -3482,7 +3472,7 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
 pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     query: *const u8,
     subject: *const u8,
-    hsp: *mut BlastHSP,
+    hsp: &mut BlastHSP,
 ) {
     /* We will stop when the identity count reaches to this number */
     let mut hsp_max_ident_run: i32 = 10;
@@ -3498,16 +3488,16 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     let mut match_: Boolean;
     let mut prev_match: Boolean;
     let offset: i32 = MIN(
-        (*hsp).subject.gapped_start - (*hsp).subject.offset,
-        (*hsp).query.gapped_start - (*hsp).query.offset,
+        hsp.subject.gapped_start - hsp.subject.offset,
+        hsp.query.gapped_start - hsp.query.offset,
     );
     /* first check if the old value is ok */
-    q_start = (*hsp).query.gapped_start;
-    s_start = (*hsp).subject.gapped_start;
+    q_start = hsp.query.gapped_start;
+    s_start = hsp.subject.gapped_start;
     score = -1;
     q = query.offset(q_start as isize);
     s = subject.offset(s_start as isize);
-    q_len = (*hsp).query.end;
+    q_len = hsp.query.end;
     while (q.offset_from(query) as i64) < q_len as i64 && *post_inc!(q) == *post_inc!(s) {
         score += 1;
         if score > hsp_max_ident_run {
@@ -3524,9 +3514,9 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     }
     hsp_max_ident_run = (hsp_max_ident_run as f64 * 1.5) as i32; /* Demand larger value if we move */
     /* if the old value is not ok, try to find a better point */
-    q_start = (*hsp).query.gapped_start - offset;
-    s_start = (*hsp).subject.gapped_start - offset;
-    q_len = MIN((*hsp).subject.end - s_start, (*hsp).query.end - q_start);
+    q_start = hsp.query.gapped_start - offset;
+    s_start = hsp.subject.gapped_start - offset;
+    q_len = MIN(hsp.subject.end - s_start, hsp.query.end - q_start);
     q = query.offset(q_start as isize);
     s = subject.offset(s_start as isize);
     max_score = 0;
@@ -3549,8 +3539,8 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
             score += 1;
             if score > hsp_max_ident_run {
                 max_offset = index - hsp_max_ident_run / 2;
-                (*hsp).query.gapped_start = max_offset;
-                (*hsp).subject.gapped_start = max_offset + s_start - q_start;
+                hsp.query.gapped_start = max_offset;
+                hsp.subject.gapped_start = max_offset + s_start - q_start;
                 return;
             }
         }
@@ -3561,8 +3551,8 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
         max_offset = index - score / 2;
     }
     if max_score > 0 {
-        (*hsp).query.gapped_start = max_offset;
-        (*hsp).subject.gapped_start = max_offset + s_start - q_start;
+        hsp.query.gapped_start = max_offset;
+        hsp.subject.gapped_start = max_offset + s_start - q_start;
     }
 }
 
@@ -3580,7 +3570,7 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
 pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     query: *const u8,
     subject: *const u8,
-    sbp: *const BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     q_start: u32,
     q_length: u32,
     s_start: u32,
@@ -3593,7 +3583,7 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     let mut hsp_end: i32;
     let mut query_var: *const u8;
     let mut subject_var: *const u8;
-    let position_based: Boolean = (*sbp).psi_matrix.is_some() as Boolean;
+    let position_based: Boolean = sbp.psi_matrix.is_some() as Boolean;
     let pssm: *mut *mut i32 = if position_based != 0 { pssm_data(sbp) } else { null_mut() };
 
     if q_length <= HSP_MAX_WINDOW as u32 {
@@ -3602,7 +3592,7 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     }
 
     hsp_end = (q_start + HSP_MAX_WINDOW as u32) as i32;
-    query_var = query.add(q_start as usize);
+    query_var = query.wrapping_add(q_start as usize);
     subject_var = subject.add(s_start as usize);
     score = 0;
     index1 = q_start as i32;
@@ -3612,7 +3602,7 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
         } else {
             score += *(*pssm.offset(index1 as isize)).add(*subject_var as usize);
         }
-        query_var = query_var.add(1);
+        query_var = query_var.wrapping_add(1);
         subject_var = subject_var.add(1);
         index1 += 1;
     }
@@ -3634,7 +3624,7 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
             max_score = score;
             max_offset = index1;
         }
-        query_var = query_var.add(1);
+        query_var = query_var.wrapping_add(1);
         subject_var = subject_var.add(1);
         index1 += 1;
     }
@@ -3680,45 +3670,45 @@ pub fn s_compare_init_hs_ps_by_query_offset_score(h1: &BlastInitHSP, h2: &BlastI
 /// @param word_params Ungapped alignment parameters [in]
 /// @param init_hitlist Ungapped alignments [in|out]
 pub unsafe extern "C-unwind" fn s_chaining_alignment(
-    query_info: *mut BlastQueryInfo,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
-    hit_params: *const BlastHitSavingParameters,
-    word_params: *const BlastInitialWordParameters,
-    init_hitlist: *mut BlastInitHitList,
+    query_info: &BlastQueryInfo,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
+    hit_params: &BlastHitSavingParameters,
+    word_params: &BlastInitialWordParameters,
+    init_hitlist: &mut BlastInitHitList,
 ) -> i16 {
-    let mut context: i32 = (*query_info).first_context;
+    let mut context: i32 = query_info.first_context;
     let mut i: i32 = 0;
     let mut k: i32;
-    let Some(chaining) = &mut (*gap_align).chaining else {
+    let Some(chaining) = &mut gap_align.chaining else {
         return -1;
     };
     let nodes = &mut chaining.nodes;
     /* penalty for a single gap */
-    let gap_score: i32 = (*score_params).gap_open + (*score_params).gap_extend;
+    let gap_score: i32 = score_params.gap_open + score_params.gap_extend;
 
     /* sort ungapped HSPs by query position, we need to group ungapped
     alignments by context */
-    qsort_array::<BlastInitHSP>((*init_hitlist).hsps(), (*init_hitlist).total as usize, |a, b| s_compare_init_hs_ps_by_query_offset_score(&*a, &*b));
+    qsort_array::<BlastInitHSP>(init_hitlist.hsps(), init_hitlist.total as usize, |a, b| s_compare_init_hs_ps_by_query_offset_score(&*a, &*b));
 
-    while i < (*init_hitlist).total {
+    while i < init_hitlist.total {
         let pctx: *const BlastContextInfo;
-        let init_array: *mut BlastInitHSP = (*init_hitlist).hsps();
+        let init_array: *mut BlastInitHSP = init_hitlist.hsps();
         let num_nodes: i32;
 
         /* find context of the first ungapped alignment */
         while (*init_array.offset(i as isize)).offsets.qs_offsets.q_off
-            > ((*query_info).contexts()[context as usize].query_offset
-                + (*query_info).contexts()[context as usize].query_length) as u32
-            && context <= (*query_info).last_context()
+            > (query_info.contexts()[context as usize].query_offset
+                + query_info.contexts()[context as usize].query_length) as u32
+            && context <= query_info.last_context()
         {
             context += 1;
         }
-        debug_assert!(context <= (*query_info).last_context());
-        if context > (*query_info).last_context() {
+        debug_assert!(context <= query_info.last_context());
+        if context > query_info.last_context() {
             return -1;
         }
-        pctx = &(*query_info).contexts()[context as usize];
+        pctx = &query_info.contexts()[context as usize];
 
         nodes.clear();
         nodes.push(BlastInitHSPNode {
@@ -3729,7 +3719,7 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
 
         /* find remaining ungapped alignments from the same context */
         i += 1;
-        while i < (*init_hitlist).total
+        while i < init_hitlist.total
             && (*init_array.offset(i as isize)).offsets.qs_offsets.q_off
                 < ((*pctx).query_offset + (*pctx).query_length) as u32
         {
@@ -3773,12 +3763,12 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
                 that score less than ungapped alignment score cutoff */
                 new_score += MIN(
                     MIN(q_diff, s_diff) * 3,
-                    (&(*word_params).cutoffs)[context as usize].cutoff_score,
+                    (&word_params.cutoffs)[context as usize].cutoff_score,
                 );
 
                 /* there must be at least one gap, because there are two
                 ungapped segments */
-                new_score -= MAX((q_diff - s_diff).abs(), 1) + (*score_params).gap_open;
+                new_score -= MAX((q_diff - s_diff).abs(), 1) + score_params.gap_open;
 
                 if new_score > nodes[k as usize].best_score {
                     nodes[k as usize].best_score = new_score;
@@ -3799,9 +3789,9 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
             that this works for alignments with identity above 60% and may
             not work for very low percent identities. */
             if nodes[k as usize].best_score - gap_score
-                + (&(*word_params).cutoffs)[context as usize].cutoff_score
+                + (&word_params.cutoffs)[context as usize].cutoff_score
                 - 1
-                < (&(*hit_params).cutoffs)[context as usize].cutoff_score
+                < (&hit_params.cutoffs)[context as usize].cutoff_score
             {
                 /* ungapped_data == NULL indicates removed init_hsp */
                 (*nodes[k as usize].init_hsp).ungapped_data = None;
@@ -3811,35 +3801,35 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
     }
 
     /* Remove dropped initial HSPs */
-    while (*init_hitlist).total > 0
-        && (*(*init_hitlist).hsps().offset(((*init_hitlist).total - 1) as isize))
+    while init_hitlist.total > 0
+        && (*init_hitlist.hsps().offset((init_hitlist.total - 1) as isize))
             .ungapped_data
             .is_none()
     {
-        (*init_hitlist).total -= 1;
+        init_hitlist.total -= 1;
     }
     k = 0;
-    while k < (*init_hitlist).total - 1 {
-        if (*(*init_hitlist).hsps().offset(k as isize)).ungapped_data.is_none() {
-            let end: i32 = (*init_hitlist).total - 1;
+    while k < init_hitlist.total - 1 {
+        if (*init_hitlist.hsps().offset(k as isize)).ungapped_data.is_none() {
+            let end: i32 = init_hitlist.total - 1;
             debug_assert!(end > k);
-            *(*init_hitlist).hsps().offset(k as isize) =
-                take(&mut *(*init_hitlist).hsps().offset(end as isize));
-            (*init_hitlist).total -= 1;
-            while (*init_hitlist).total - 1 > k
-                && (*(*init_hitlist).hsps().offset(((*init_hitlist).total - 1) as isize))
+            *init_hitlist.hsps().offset(k as isize) =
+                take(&mut *init_hitlist.hsps().offset(end as isize));
+            init_hitlist.total -= 1;
+            while init_hitlist.total - 1 > k
+                && (*init_hitlist.hsps().offset((init_hitlist.total - 1) as isize))
                     .ungapped_data
                     .is_none()
             {
-                (*init_hitlist).total -= 1;
+                init_hitlist.total -= 1;
             }
         }
         k += 1;
     }
-    debug_assert!((*init_hitlist).total >= 0);
+    debug_assert!(init_hitlist.total >= 0);
 
     /* initial HSPs must be sorted by score for the gapped alignment code */
-    blast_init_hit_list_sort_by_score(init_hitlist);
+    blast_init_hit_list_sort_by_score(&*init_hitlist);
 
     0
 }
@@ -3867,15 +3857,15 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
 /// @param fence_hit True is returned here if overrun is detected. [in]
 pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     program_number: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
-    subject: *mut BLAST_SequenceBlk,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
-    ext_params: *const BlastExtensionParameters,
-    hit_params: *const BlastHitSavingParameters,
-    word_params: *const BlastInitialWordParameters,
-    init_hitlist: *mut BlastInitHitList,
+    query: Option<&BLAST_SequenceBlk>,
+    query_info: &BlastQueryInfo,
+    subject: Option<&BLAST_SequenceBlk>,
+    gap_align: Option<&mut BlastGapAlignStruct>,
+    score_params: Option<&BlastScoringParameters>,
+    ext_params: Option<&BlastExtensionParameters>,
+    hit_params: Option<&BlastHitSavingParameters>,
+    word_params: &BlastInitialWordParameters,
+    init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: *mut *mut BlastHSPList,
     gapped_stats: *mut BlastGappedStats,
     fence_hit: *mut Boolean,
@@ -3898,7 +3888,6 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     let mut rps_cutoff_index: i32 = 0;
     let mut status: i16 = 0;
     let mut hsp_list: *mut BlastHSPList = null_mut();
-    let hit_options: *const BlastHitSavingOptions = (*hit_params).options;
     let mut query_tmp = BLAST_SequenceBlk::default();
     let mut context: i32 = 0;
     let mut tree: Option<Box<BlastIntervalTree>>;
@@ -3906,39 +3895,37 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     /* Pointer to concatenated PSSMs in
     RPS-BLAST database */
     let mut rpsblast_pssms: *mut *mut i32 = null_mut();
-    let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, hit_options);
     /* fraction of the ordinary cutoff score
     used for approximate gapped alignment */
     let k_restricted_mult: f64 = 0.68;
     let mut redo_index: i32 = -1; /* these are used for recomputing alignmnets if the */
     let mut redo_query: i32 = -1; /* approximate alignment score is inconclusive */
 
-    if query.is_null()
-        || subject.is_null()
-        || gap_align.is_null()
-        || score_params.is_null()
-        || ext_params.is_null()
-        || hit_params.is_null()
-        || init_hitlist.is_null()
-        || hsp_list_ptr.is_null()
-    {
+    let (Some(query), Some(subject), Some(gap_align), Some(score_params), Some(ext_params), Some(hit_params), Some(init_hitlist)) =
+        (query, subject, gap_align, score_params, ext_params, hit_params, init_hitlist)
+    else {
+        return 1;
+    };
+    if hsp_list_ptr.is_null() {
         return 1;
     }
+    let hit_options: *const BlastHitSavingOptions = hit_params.options;
+    let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, &*hit_options);
 
-    if (*init_hitlist).total == 0 {
+    if init_hitlist.total == 0 {
         return 0;
     }
 
     is_prot = (program_number != eBlastTypeBlastn
         && program_number != eBlastTypePhiBlastn
         && program_number != eBlastTypeMapping) as Boolean;
-    is_greedy = ((*(*ext_params).options).e_prelim_gap_ext == eGreedyScoreOnly) as Boolean;
+    is_greedy = ((*ext_params.options).e_prelim_gap_ext == eGreedyScoreOnly) as Boolean;
 
     /* Compute approximate gapped alignment scores by chaining ungapped
     alignments and drop ungapped alignments that score below the gapped cutoff */
-    if (*(*ext_params).options).chaining != 0
+    if (*ext_params.options).chaining != 0
         && is_prot != 0
-        && (&(*(*score_params).options).matrix).as_deref() == Some(c"BLOSUM62")
+        && (&(*score_params.options).matrix).as_deref() == Some(c"BLOSUM62")
     {
         /* Chaining has only been tested for protein searches with BLOSUM62. */
         status =
@@ -3954,7 +3941,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     The second condition is used to avoid computing approximate
     alignments that experiment shows are likely to be thrown
     away and recomputed optimally */
-    if (*hit_params).restricted_align != 0 && (*(*score_params).options).is_ooframe == 0 {
+    if hit_params.restricted_align != 0 && (*score_params.options).is_ooframe == 0 {
         let mut i: i32;
         let mut found: Vec<Boolean> = vec![FALSE; ((*query_info).last_context() + 1) as usize];
 
@@ -3966,12 +3953,12 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
         /* find the first ungapped alignment for each query and determine
         whetherto use approximate gapped alignment for the query */
         i = 0;
-        while i < (*init_hitlist).total {
+        while i < init_hitlist.total {
             let mut contxt: i32; /* context */
             let mut query_index: i32 = -1;
             let q_off: i32;
 
-            init_hsp = (*init_hitlist).hsps().offset(i as isize);
+            init_hsp = init_hitlist.hsps().offset(i as isize);
             /* find query index */
             q_off = (*init_hsp).offsets.qs_offsets.q_off as i32;
             contxt = (*query_info).first_context;
@@ -4001,7 +3988,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             if (*init_hsp).ungapped_data.is_some()
                 && (*init_hsp).ungapped().score
                     < (k_restricted_mult
-                        * (&(*hit_params).cutoffs)[contxt as usize].cutoff_score as f64)
+                        * (&hit_params.cutoffs)[contxt as usize].cutoff_score as f64)
                         as i32
             {
                 restricted_align_array[query_index as usize] = TRUE;
@@ -4013,7 +4000,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     }
 
     if is_rpsblast != 0 {
-        rpsblast_pssms = pssm_data((*gap_align).sbp);
+        rpsblast_pssms = pssm_data(&*gap_align.sbp);
         if program_number == eBlastTypeRpsBlast {
             rps_cutoff_index = (*subject).oid;
         } else {
@@ -4022,7 +4009,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
         }
     }
 
-    debug_assert!(blast_init_hit_list_is_sorted_by_score(&mut *init_hitlist) != 0);
+    debug_assert!(blast_init_hit_list_is_sorted_by_score(init_hitlist) != 0);
 
     if (*hsp_list_ptr).is_null() {
         hsp_list = blast_hsp_list_new(k_hsp_num_max);
@@ -4039,7 +4026,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     subject offsets of each ungapped alignment are wrt all six subject
     frames concatenated together. Finally, add 1 to the maximum,
     to account for HSPs that include the end of a sequence */
-    if blast_subject_is_translated(program_number) != 0 && (*(*score_params).options).is_ooframe != 0 {
+    if blast_subject_is_translated(program_number) != 0 && (*score_params.options).is_ooframe != 0 {
         /* OOF search only supported for tblastn and blastx. (blastx
         does not have a translated subject, so can't get here.) */
         debug_assert!(program_number == eBlastTypeTblastn);
@@ -4053,18 +4040,18 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
         return BLASTERR_MEMORY as i16;
     }
 
-    init_hsp_array = (*init_hitlist).hsps();
+    init_hsp_array = init_hitlist.hsps();
     let mut found_high_score = vec![0i32; (*query_info).num_queries as usize];
-    if (*hit_params).low_score.is_some() {
+    if hit_params.low_score.is_some() {
         index = 0;
-        while index < (*init_hitlist).total {
+        while index < init_hitlist.total {
             let query_index: i32 = blast_get_query_index_from_query_offset(
                 (*init_hsp_array.offset(index as isize)).offsets.qs_offsets.q_off as i32,
                 program_number,
                 &*query_info,
             );
             if (*init_hsp_array.offset(index as isize)).ungapped().score
-                > (*hit_params).low_score.as_ref().unwrap()[query_index as usize]
+                > hit_params.low_score.as_ref().unwrap()[query_index as usize]
             {
                 found_high_score[query_index as usize] = 1;
             }
@@ -4075,7 +4062,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     /* its memory is used again for each copy */
     let mut tmp_init_hsp = BlastInitHSP::default();
     index = 0;
-    while index < (*init_hitlist).total {
+    while index < init_hitlist.total {
         let mut tmp_hsp: BlastHSP = core::mem::zeroed();
         let mut query_index: i32 = 0;
         let mut restricted_alignment: Boolean = FALSE;
@@ -4086,11 +4073,11 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
         init_hsp = &raw mut tmp_init_hsp;
 
         s_adjust_hsp_offsets_and_get_query_data(
-            query,
+            &*query,
             query_info,
-            init_hsp,
+            &mut *init_hsp,
             &raw mut query_tmp,
-            &raw mut context,
+            &mut context,
         );
 
         query_index = blast_get_query_index_from_context(context, program_number);
@@ -4109,7 +4096,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             restricted_alignment = TRUE;
         }
 
-        if (*hit_params).low_score.is_some() {
+        if hit_params.low_score.is_some() {
             if found_high_score[query_index as usize] == 0 {
                 index += 1;
                 continue;
@@ -4117,7 +4104,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
         }
 
         if !rpsblast_pssms.is_null() {
-            lend_pssm_data((*gap_align).sbp, rpsblast_pssms
+            lend_pssm_data(gap_align.sbp, rpsblast_pssms
                 .offset((*query_info).contexts()[context as usize].query_offset as isize));
         }
 
@@ -4146,7 +4133,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
 
         /* use priate interval tree when recomputing alignments */
         if blast_interval_tree_contains_hsp(
-            ptr_mut(&mut tree),
+            &*ptr_mut(&mut tree),
             &raw mut tmp_hsp,
             query_info,
             (*hit_options).min_diag_separation,
@@ -4157,9 +4144,9 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             let mut restricted_cutoff: i32 = 0;
 
             if is_rpsblast != 0 {
-                cutoff = (&(*hit_params).cutoffs)[rps_cutoff_index as usize].cutoff_score;
+                cutoff = (&hit_params.cutoffs)[rps_cutoff_index as usize].cutoff_score;
             } else {
-                cutoff = (&(*hit_params).cutoffs)[context as usize].cutoff_score;
+                cutoff = (&hit_params.cutoffs)[context as usize].cutoff_score;
             }
 
             if restricted_alignment != 0 {
@@ -4170,11 +4157,11 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                 (*gapped_stats).extensions += 1;
             }
 
-            if is_prot != 0 && (*(*score_params).options).is_ooframe == 0 {
+            if is_prot != 0 && (*score_params.options).is_ooframe == 0 {
                 max_offset = blast_get_start_for_gapped_alignment(
                     query_tmp.sequence,
                     (*subject).sequence,
-                    (*gap_align).sbp,
+                    &*gap_align.sbp,
                     (*init_hsp).ungapped().q_start as u32,
                     (*init_hsp).ungapped().length as u32,
                     (*init_hsp).ungapped().s_start as u32,
@@ -4187,18 +4174,18 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             if is_prot != 0 {
                 status = s_blast_prot_gapped_alignment(
                     program_number,
-                    &raw mut query_tmp,
-                    subject,
-                    gap_align,
+                    &query_tmp,
+                    &*subject,
+                    Some(gap_align),
                     score_params,
-                    init_hsp,
+                    &mut *init_hsp,
                     restricted_alignment,
                     fence_hit,
                 );
 
                 if restricted_alignment != 0
-                    && (*gap_align).score < cutoff
-                    && (*gap_align).score >= restricted_cutoff
+                    && gap_align.score < cutoff
+                    && gap_align.score >= restricted_cutoff
                 {
                     /* the alignment score is inconclusive; it may really be
                     low-scoring, or the approximate gapped alignment
@@ -4215,7 +4202,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                     debug_assert!(!restricted_align_array.is_empty());
                     restricted_align_array[query_index as usize] = FALSE;
 
-                    blast_interval_tree_reset(ptr_mut(&mut tree));
+                    blast_interval_tree_reset(&mut *ptr_mut(&mut tree));
 
                     /* remove all HSPs computed for the current query */
                     index2 = 0;
@@ -4225,13 +4212,13 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
 
                         if q_index2 != query_index {
                             blast_hsp_list_save_hsp(
-                                new_hsp_list,
+                                &mut *new_hsp_list,
                                 *(*hsp_list).hsps_ptr().offset(index2 as isize),
                             );
 
                             status = blast_interval_tree_add_hsp(
                                 *(*hsp_list).hsps_ptr().offset(index2 as isize),
-                                ptr_mut(&mut tree),
+                                &mut *ptr_mut(&mut tree),
                                 query_info,
                                 eQueryAndSubject,
                             );
@@ -4239,7 +4226,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                             *(*hsp_list).hsps_ptr().offset(index2 as isize) = null_mut();
                         } else {
                             *(*hsp_list).hsps_ptr().offset(index2 as isize) =
-                                blast_hsp_free(*(*hsp_list).hsps_ptr().offset(index2 as isize));
+                                blast_hsp_free((*(*hsp_list).hsps_ptr().offset(index2 as isize)).as_mut());
                         }
                         index2 += 1;
                     }
@@ -4278,8 +4265,8 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                 );
                 /* override the alignment start point with the estimate
                 by the aligner of the best start point */
-                (*init_hsp).offsets.qs_offsets.q_off = (*gap_align).greedy_query_seed_start as u32;
-                (*init_hsp).offsets.qs_offsets.s_off = (*gap_align).greedy_subject_seed_start as u32;
+                (*init_hsp).offsets.qs_offsets.q_off = gap_align.greedy_query_seed_start as u32;
+                (*init_hsp).offsets.qs_offsets.s_off = gap_align.greedy_subject_seed_start as u32;
             } else {
                 /*  Assuming the ungapped alignment is long enough to
                 contain an 8-letter seed of exact matches, start
@@ -4294,27 +4281,27 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                     (*init_hsp).offsets.qs_offsets.q_off += 3;
                 }
                 status = s_blast_dyn_prog_nt_gapped_alignment(
-                    &raw mut query_tmp,
-                    subject,
+                    &query_tmp,
+                    &*subject,
                     gap_align,
                     score_params,
-                    init_hsp,
+                    &*init_hsp,
                 );
             }
 
             if status != 0 {
                 if !rpsblast_pssms.is_null() {
-                    lend_pssm_data((*gap_align).sbp, rpsblast_pssms);
+                    lend_pssm_data(gap_align.sbp, rpsblast_pssms);
                 }
                 return status;
             }
 
-            if (*gap_align).score >= cutoff {
+            if gap_align.score >= cutoff {
                 let mut query_frame: i16 = 0;
                 /* For mixed-frame search, the query frame is determined
                 from the offset, not only from context. */
-                if (*(*score_params).options).is_ooframe != 0 && program_number == eBlastTypeBlastx {
-                    query_frame = ((*gap_align).query_start % CODON_LENGTH + 1) as i16;
+                if (*score_params.options).is_ooframe != 0 && program_number == eBlastTypeBlastx {
+                    query_frame = (gap_align.query_start % CODON_LENGTH + 1) as i16;
                     if context % NUM_FRAMES >= CODON_LENGTH {
                         query_frame = -(query_frame as i32) as i16;
                     }
@@ -4323,27 +4310,27 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                 }
 
                 status = blast_hsp_init(
-                    (*gap_align).query_start,
-                    (*gap_align).query_stop,
-                    (*gap_align).subject_start,
-                    (*gap_align).subject_stop,
+                    gap_align.query_start,
+                    gap_align.query_stop,
+                    gap_align.subject_start,
+                    gap_align.subject_stop,
                     (*init_hsp).offsets.qs_offsets.q_off as i32,
                     (*init_hsp).offsets.qs_offsets.s_off as i32,
                     context,
                     query_frame,
                     (*subject).frame,
-                    (*gap_align).score,
-                    Some(&mut (*gap_align).edit_script),
+                    gap_align.score,
+                    Some(&mut gap_align.edit_script),
                     &raw mut new_hsp,
                 );
                 if status != 0 {
                     return status;
                 }
-                status = blast_hsp_list_save_hsp(hsp_list, new_hsp);
+                status = blast_hsp_list_save_hsp(&mut *hsp_list, new_hsp);
                 if status != 0 {
                     break;
                 }
-                status = blast_interval_tree_add_hsp(new_hsp, ptr_mut(&mut tree), query_info, eQueryAndSubject);
+                status = blast_interval_tree_add_hsp(new_hsp, &mut *ptr_mut(&mut tree), query_info, eQueryAndSubject);
                 if status != 0 {
                     break;
                 }
@@ -4351,7 +4338,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                 /* a greedy alignment may have traceback associated with it;
                 free that traceback if the alignment will not be used */
                 if is_greedy != 0 {
-                    (*gap_align).edit_script = None;
+                    gap_align.edit_script = None;
                 }
             }
         }
@@ -4359,7 +4346,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     }
 
     if !rpsblast_pssms.is_null() {
-        lend_pssm_data((*gap_align).sbp, rpsblast_pssms);
+        lend_pssm_data(gap_align.sbp, rpsblast_pssms);
     }
 
     *hsp_list_ptr = hsp_list;
@@ -4387,11 +4374,11 @@ pub unsafe fn s_out_of_frame_semi_gapped_align_wrap(
     subject: *const u8,
     q_off: i32,
     s_off: i32,
-    private_q_start: *mut i32,
-    private_s_start: *mut i32,
+    private_q_start: &mut i32,
+    private_s_start: &mut i32,
     edit_block: Option<&mut GapPrelimEditBlock>,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
     psi_offset: i32,
     reversed: Boolean,
     switch_seq: Boolean,
@@ -4445,12 +4432,12 @@ pub const MAX_TOTAL_GAPS: i32 = 3000;
 /// @param query_length Length of the query sequence [in]
 /// @param start_shift The offset by which the output range is shifted with
 ///                    respect to the full subject sequence [out]
-pub unsafe extern "C-unwind" fn adjust_subject_range(
-    subject_offset_ptr: *mut i32,
-    subject_length_ptr: *mut i32,
+pub extern "C-unwind" fn adjust_subject_range(
+    subject_offset_ptr: &mut i32,
+    subject_length_ptr: &mut i32,
     query_offset: i32,
     query_length: i32,
-    start_shift: *mut i32,
+    start_shift: &mut i32,
 ) {
     let s_offset: i32;
     let subject_length: i32 = *subject_length_ptr;
@@ -4495,11 +4482,11 @@ pub unsafe extern "C-unwind" fn adjust_subject_range(
 ///                  of the subject sequence that is not initialized [in][out]
 pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
     program: EBlastProgramType,
-    query_blk: *mut BLAST_SequenceBlk,
-    subject_blk: *mut BLAST_SequenceBlk,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
-    init_hsp: *mut BlastInitHSP,
+    query_blk: &BLAST_SequenceBlk,
+    subject_blk: &BLAST_SequenceBlk,
+    gap_align: Option<&mut BlastGapAlignStruct>,
+    score_params: &BlastScoringParameters,
+    init_hsp: &mut BlastInitHSP,
     restricted_alignment: Boolean,
     fence_hit: *mut Boolean,
 ) -> i16 {
@@ -4514,50 +4501,50 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
     let mut query: *mut u8 = null_mut();
     let mut subject: *mut u8 = null_mut();
     let mut switch_seq: Boolean = FALSE;
-    let mut query_length: i32 = (*query_blk).length;
-    let mut subject_length: i32 = (*subject_blk).length;
+    let mut query_length: i32 = query_blk.length;
+    let mut subject_length: i32 = subject_blk.length;
     let mut subject_shift: i32 = 0;
-    let score_options: *mut BlastScoringOptions = (*score_params).options;
+    let score_options: *mut BlastScoringOptions = score_params.options;
 
-    if gap_align.is_null() {
+    let Some(gap_align) = gap_align else {
         return -1;
-    }
+    };
 
     if (*score_options).is_ooframe != 0 {
         debug_assert!(program == eBlastTypeTblastn || program == eBlastTypeBlastx);
 
-        q_length = (*init_hsp).offsets.qs_offsets.q_off as i32;
+        q_length = init_hsp.offsets.qs_offsets.q_off as i32;
         /* For negative subject frames, make subject offset relative to the part
         of the mixed-frame sequence corresponding to the reverse strand. */
-        if program == eBlastTypeTblastn && (*subject_blk).frame < 0 {
-            (*init_hsp).offsets.qs_offsets.s_off -= (subject_length + 1) as u32;
+        if program == eBlastTypeTblastn && subject_blk.frame < 0 {
+            init_hsp.offsets.qs_offsets.s_off -= (subject_length + 1) as u32;
         }
 
-        s_length = (*init_hsp).offsets.qs_offsets.s_off as i32;
+        s_length = init_hsp.offsets.qs_offsets.s_off as i32;
 
         if program == eBlastTypeBlastx {
-            subject = (*subject_blk).sequence.offset(s_length as isize);
-            query = (*query_blk).oof_sequence.offset(CODON_LENGTH as isize).offset(q_length as isize);
+            subject = subject_blk.sequence.offset(s_length as isize);
+            query = query_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(q_length as isize);
             query_length -= CODON_LENGTH - 1;
             switch_seq = TRUE;
         } else if program == eBlastTypeTblastn {
-            subject = (*subject_blk).oof_sequence.offset(CODON_LENGTH as isize).offset(s_length as isize);
-            query = (*query_blk).sequence.offset(q_length as isize);
+            subject = subject_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(s_length as isize);
+            query = query_blk.sequence.offset(q_length as isize);
             subject_length -= CODON_LENGTH - 1;
         }
     } else {
-        q_length = ((*init_hsp).offsets.qs_offsets.q_off + 1) as i32;
-        s_length = ((*init_hsp).offsets.qs_offsets.s_off + 1) as i32;
-        query = (*query_blk).sequence;
-        subject = (*subject_blk).sequence;
+        q_length = (init_hsp.offsets.qs_offsets.q_off + 1) as i32;
+        s_length = (init_hsp.offsets.qs_offsets.s_off + 1) as i32;
+        query = query_blk.sequence;
+        subject = subject_blk.sequence;
     }
 
     adjust_subject_range(
-        &raw mut s_length,
-        &raw mut subject_length,
+        &mut s_length,
+        &mut subject_length,
         q_length,
         query_length,
-        &raw mut subject_shift,
+        &mut subject_shift,
     );
 
     found_start = FALSE;
@@ -4573,8 +4560,8 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
                 subject,
                 q_length,
                 s_length,
-                &raw mut private_q_start,
-                &raw mut private_s_start,
+                &mut private_q_start,
+                &mut private_s_start,
                 None,
                 gap_align,
                 score_params,
@@ -4589,11 +4576,11 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
                     subject.offset(subject_shift as isize),
                     q_length,
                     s_length,
-                    &raw mut private_q_start,
-                    &raw mut private_s_start,
+                    &mut private_q_start,
+                    &mut private_s_start,
                     gap_align,
                     score_params,
-                    (*init_hsp).offsets.qs_offsets.q_off as i32,
+                    init_hsp.offsets.qs_offsets.q_off as i32,
                     TRUE,
                 );
             } else {
@@ -4602,33 +4589,34 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
                     subject.offset(subject_shift as isize),
                     q_length,
                     s_length,
-                    &raw mut private_q_start,
-                    &raw mut private_s_start,
+                    &mut private_q_start,
+                    &mut private_s_start,
                     None,
                     gap_align,
                     score_params,
-                    (*init_hsp).offsets.qs_offsets.q_off as i32,
+                    init_hsp.offsets.qs_offsets.q_off as i32,
                     FALSE,
                     TRUE,
                     fence_hit,
                 );
             }
         }
-        (*gap_align).query_start = q_length - private_q_start;
-        (*gap_align).subject_start = s_length - private_s_start + subject_shift;
+        gap_align.query_start = q_length - private_q_start;
+        gap_align.subject_start = s_length - private_s_start + subject_shift;
     }
 
     score_right = 0;
     if q_length < query_length && s_length < subject_length {
         found_end = TRUE;
         if (*score_options).is_ooframe != 0 {
+            let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
             score_right = s_out_of_frame_semi_gapped_align_wrap(
                 query.sub(1),
                 subject.sub(1),
                 query_length - q_length + 1,
                 subject_length - s_length + 1,
-                &raw mut (*gap_align).query_stop,
-                &raw mut (*gap_align).subject_stop,
+                &mut query_stop,
+                &mut subject_stop,
                 None,
                 gap_align,
                 score_params,
@@ -4636,60 +4624,65 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
                 FALSE,
                 switch_seq,
             );
-            (*gap_align).query_stop += q_length;
-            (*gap_align).subject_stop += s_length + subject_shift;
+            (gap_align.query_stop, gap_align.subject_stop) = (query_stop, subject_stop);
+            gap_align.query_stop += q_length;
+            gap_align.subject_stop += s_length + subject_shift;
         } else {
             if restricted_alignment != 0 {
+                let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
                 score_right = s_restricted_gapped_align(
-                    query.add((*init_hsp).offsets.qs_offsets.q_off as usize),
-                    subject.add((*init_hsp).offsets.qs_offsets.s_off as usize),
+                    query.add(init_hsp.offsets.qs_offsets.q_off as usize),
+                    subject.add(init_hsp.offsets.qs_offsets.s_off as usize),
                     query_length - q_length,
                     subject_length - s_length,
-                    &raw mut (*gap_align).query_stop,
-                    &raw mut (*gap_align).subject_stop,
+                    &mut query_stop,
+                    &mut subject_stop,
                     gap_align,
                     score_params,
-                    (*init_hsp).offsets.qs_offsets.q_off as i32,
+                    init_hsp.offsets.qs_offsets.q_off as i32,
                     FALSE,
                 );
+                (gap_align.query_stop, gap_align.subject_stop) = (query_stop, subject_stop);
             } else {
+                let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
                 score_right = blast_semi_gapped_align(
-                    query.wrapping_add((*init_hsp).offsets.qs_offsets.q_off as usize),
-                    subject.add((*init_hsp).offsets.qs_offsets.s_off as usize),
+                    query.wrapping_add(init_hsp.offsets.qs_offsets.q_off as usize),
+                    subject.add(init_hsp.offsets.qs_offsets.s_off as usize),
                     query_length - q_length,
                     subject_length - s_length,
-                    &raw mut (*gap_align).query_stop,
-                    &raw mut (*gap_align).subject_stop,
+                    &mut query_stop,
+                    &mut subject_stop,
                     None,
                     gap_align,
                     score_params,
-                    (*init_hsp).offsets.qs_offsets.q_off as i32,
+                    init_hsp.offsets.qs_offsets.q_off as i32,
                     FALSE,
                     FALSE,
                     fence_hit,
                 );
+                (gap_align.query_stop, gap_align.subject_stop) = (query_stop, subject_stop);
             }
             /* Make end offsets point to the byte after the end of the
             alignment */
-            (*gap_align).query_stop =
-                ((*gap_align).query_stop as u32 + ((*init_hsp).offsets.qs_offsets.q_off + 1)) as i32;
-            (*gap_align).subject_stop =
-                ((*gap_align).subject_stop as u32 + ((*init_hsp).offsets.qs_offsets.s_off + 1)) as i32;
+            gap_align.query_stop =
+                (gap_align.query_stop as u32 + (init_hsp.offsets.qs_offsets.q_off + 1)) as i32;
+            gap_align.subject_stop =
+                (gap_align.subject_stop as u32 + (init_hsp.offsets.qs_offsets.s_off + 1)) as i32;
         }
     }
 
     if found_start == FALSE {
         /* impossible for in-frame */
-        (*gap_align).query_start = (*init_hsp).offsets.qs_offsets.q_off as i32;
-        (*gap_align).subject_start = (*init_hsp).offsets.qs_offsets.s_off as i32;
+        gap_align.query_start = init_hsp.offsets.qs_offsets.q_off as i32;
+        gap_align.subject_start = init_hsp.offsets.qs_offsets.s_off as i32;
     }
     if found_end == FALSE {
         /* impossible for out-of-frame */
-        (*gap_align).query_stop = (*init_hsp).offsets.qs_offsets.q_off as i32;
-        (*gap_align).subject_stop = (*init_hsp).offsets.qs_offsets.s_off as i32;
+        gap_align.query_stop = init_hsp.offsets.qs_offsets.q_off as i32;
+        gap_align.subject_stop = init_hsp.offsets.qs_offsets.s_off as i32;
     }
 
-    (*gap_align).score = score_right + score_left;
+    gap_align.score = score_right + score_left;
 
     0
 }
@@ -4887,8 +4880,8 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
     program: EBlastProgramType,
     query: *const u8,
     subject: *const u8,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    gap_align: Option<&mut BlastGapAlignStruct>,
+    score_params: &BlastScoringParameters,
     q_start: i32,
     s_start: i32,
     query_length: i32,
@@ -4902,16 +4895,16 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
     let mut private_s_length: i32 = 0;
     let mut q_length: i32;
     let mut s_length: i32;
-    let is_ooframe: Boolean = (*(*score_params).options).is_ooframe;
+    let is_ooframe: Boolean = (*score_params.options).is_ooframe;
     let mut status: i16 = 0;
     let mut switch_seq: Boolean = FALSE;
 
-    if gap_align.is_null() {
+    let Some(gap_align) = gap_align else {
         return -1;
-    }
+    };
 
-    gap_prelim_edit_block_reset(&mut (*gap_align).fwd_prelim_tback);
-    gap_prelim_edit_block_reset(&mut (*gap_align).rev_prelim_tback);
+    gap_prelim_edit_block_reset(&mut gap_align.fwd_prelim_tback);
+    gap_prelim_edit_block_reset(&mut gap_align.rev_prelim_tback);
 
     found_end = FALSE;
 
@@ -4934,22 +4927,24 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
     if is_ooframe != 0 {
         /* NB: Left extension does not include starting point corresponding
         to the offset pair; the right extension does. */
+        let mut prelim_tback = core::mem::take(&mut gap_align.rev_prelim_tback);
         score_left = s_out_of_frame_semi_gapped_align_wrap(
             query.offset(q_start as isize),
             subject.offset(s_start as isize),
             q_start,
             s_start,
-            &raw mut private_q_length,
-            &raw mut private_s_length,
-            Some(&mut (*gap_align).rev_prelim_tback),
+            &mut private_q_length,
+            &mut private_s_length,
+            Some(&mut prelim_tback),
             gap_align,
             score_params,
             q_start,
             TRUE,
             switch_seq,
         );
-        (*gap_align).query_start = q_start - private_q_length;
-        (*gap_align).subject_start = s_start - private_s_length;
+        gap_align.rev_prelim_tback = prelim_tback;
+        gap_align.query_start = q_start - private_q_length;
+        gap_align.subject_start = s_start - private_s_length;
     } else {
         /* NB: The left extension includes the starting point
         [q_start,s_start]; the right extension does not. */
@@ -4960,14 +4955,15 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
         //       fence_hit);
         /*reversed*/
         /*reverse_sequence*/
+        let mut prelim_tback = core::mem::take(&mut gap_align.rev_prelim_tback);
         score_left = align_ex(
             query,
             subject,
             q_start + 1,
             s_start + 1,
-            &raw mut private_q_length,
-            &raw mut private_s_length,
-            &mut (*gap_align).rev_prelim_tback,
+            &mut private_q_length,
+            &mut private_s_length,
+            &mut prelim_tback,
             gap_align,
             score_params,
             q_start,
@@ -4975,9 +4971,10 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
             TRUE,
             fence_hit,
         );
+        gap_align.rev_prelim_tback = prelim_tback;
 
-        (*gap_align).query_start = q_start - private_q_length + 1;
-        (*gap_align).subject_start = s_start - private_s_length + 1;
+        gap_align.query_start = q_start - private_q_length + 1;
+        gap_align.subject_start = s_start - private_s_length + 1;
     }
 
     score_right = 0;
@@ -4985,20 +4982,22 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
     if !(!fence_hit.is_null() && *fence_hit != 0) && q_start < q_length && s_start < s_length {
         found_end = TRUE;
         if is_ooframe != 0 {
+            let mut prelim_tback = core::mem::take(&mut gap_align.fwd_prelim_tback);
             score_right = s_out_of_frame_semi_gapped_align_wrap(
                 query.offset(q_start as isize).sub(1),
                 subject.offset(s_start as isize).sub(1),
                 q_length - q_start,
                 s_length - s_start,
-                &raw mut private_q_length,
-                &raw mut private_s_length,
-                Some(&mut (*gap_align).fwd_prelim_tback),
+                &mut private_q_length,
+                &mut private_s_length,
+                Some(&mut prelim_tback),
                 gap_align,
                 score_params,
                 q_start,
                 FALSE,
                 switch_seq,
             );
+            gap_align.fwd_prelim_tback = prelim_tback;
         } else {
             // <AG> score_right =
             //    Blast_SemiGappedAlign(query+q_start, subject+s_start,
@@ -5006,14 +5005,15 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
             //       &private_s_length, FALSE, fwd_prelim_tback, gap_align,
             //       score_params, q_start, FALSE, FALSE,
             //       fence_hit);
+            let mut prelim_tback = core::mem::take(&mut gap_align.fwd_prelim_tback);
             score_right = align_ex(
                 query.offset(q_start as isize),
                 subject.offset(s_start as isize),
                 q_length - q_start - 1,
                 s_length - s_start - 1,
-                &raw mut private_q_length,
-                &raw mut private_s_length,
-                &mut (*gap_align).fwd_prelim_tback,
+                &mut private_q_length,
+                &mut private_s_length,
+                &mut prelim_tback,
                 gap_align,
                 score_params,
                 q_start,
@@ -5021,33 +5021,34 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
                 FALSE,
                 fence_hit,
             );
+            gap_align.fwd_prelim_tback = prelim_tback;
         }
 
-        (*gap_align).query_stop = q_start + private_q_length + 1;
-        (*gap_align).subject_stop = s_start + private_s_length + 1;
+        gap_align.query_stop = q_start + private_q_length + 1;
+        gap_align.subject_stop = s_start + private_s_length + 1;
     }
 
     if found_end == FALSE {
-        (*gap_align).query_stop = q_start - 1;
-        (*gap_align).subject_stop = s_start - 1;
+        gap_align.query_stop = q_start - 1;
+        gap_align.subject_stop = s_start - 1;
     }
 
     if is_ooframe != 0 {
         let nucl_align_length: i32;
         if program == eBlastTypeBlastx {
-            nucl_align_length = (*gap_align).query_stop - (*gap_align).query_start;
+            nucl_align_length = gap_align.query_stop - gap_align.query_start;
         } else {
-            nucl_align_length = (*gap_align).subject_stop - (*gap_align).subject_start;
+            nucl_align_length = gap_align.subject_stop - gap_align.subject_start;
         }
         status = s_blast_oof_traceback_to_gap_edit_script(
-            &(*gap_align).rev_prelim_tback,
-            &mut (*gap_align).fwd_prelim_tback,
+            &gap_align.rev_prelim_tback,
+            &mut gap_align.fwd_prelim_tback,
             nucl_align_length,
-            &mut (*gap_align).edit_script,
+            &mut gap_align.edit_script,
         );
     } else {
         let mut esp: Option<Box<GapEditScript>> =
-            blast_prelim_edit_block_to_gap_edit_script(&(*gap_align).rev_prelim_tback, &(*gap_align).fwd_prelim_tback);
+            blast_prelim_edit_block_to_gap_edit_script(&gap_align.rev_prelim_tback, &gap_align.fwd_prelim_tback);
 
         /* rarely (typically when the scoring system changes between
         the score-only and traceback stages, as happens with
@@ -5059,12 +5060,12 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
             while let (Some(&op_type), Some(&num)) = (esp.op_type().first(), esp.num().first())
                 && op_type != eGapAlignSub
             {
-                score_left += (*score_params).gap_open + num * (*score_params).gap_extend;
+                score_left += score_params.gap_open + num * score_params.gap_extend;
 
                 if op_type == eGapAlignDel {
-                    (*gap_align).subject_start += num;
+                    gap_align.subject_start += num;
                 } else {
-                    (*gap_align).query_start += num;
+                    gap_align.query_start += num;
                 }
 
                 esp.remove_first(1);
@@ -5072,21 +5073,21 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
             while let (Some(&op_type), Some(&num)) = (esp.op_type().last(), esp.num().last())
                 && op_type != eGapAlignSub
             {
-                score_right += (*score_params).gap_open + num * (*score_params).gap_extend;
+                score_right += score_params.gap_open + num * score_params.gap_extend;
 
                 if op_type == eGapAlignDel {
-                    (*gap_align).subject_stop -= num;
+                    gap_align.subject_stop -= num;
                 } else {
-                    (*gap_align).query_stop -= num;
+                    gap_align.query_stop -= num;
                 }
 
                 esp.truncate(esp.size() - 1);
             }
         }
-        (*gap_align).edit_script = esp;
+        gap_align.edit_script = esp;
     }
 
-    (*gap_align).score = score_right + score_left;
+    gap_align.score = score_right + score_left;
     status
 }
 
@@ -5102,9 +5103,9 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
 /// @param hsp_list_ptr HSPs in the final form [out]
 pub unsafe extern "C-unwind" fn blast_get_ungapped_hsp_list(
     init_hitlist: *mut BlastInitHitList,
-    query_info: *mut BlastQueryInfo,
-    subject: *mut BLAST_SequenceBlk,
-    hit_options: *const BlastHitSavingOptions,
+    query_info: &BlastQueryInfo,
+    subject: &BLAST_SequenceBlk,
+    hit_options: &BlastHitSavingOptions,
     hsp_list_ptr: *mut *mut BlastHSPList,
 ) -> i16 {
     let mut hsp_list: *mut BlastHSPList = null_mut();
@@ -5142,9 +5143,9 @@ pub unsafe extern "C-unwind" fn blast_get_ungapped_hsp_list(
         }
         /* Adjust the initial HSP's coordinates in case of concatenated
         multiple queries/strands/frames */
-        context = s_get_ungapped_hsp_context(query_info, init_hsp);
+        context = s_get_ungapped_hsp_context(query_info, &*init_hsp);
         s_adjust_initial_hsp_offsets(
-            init_hsp,
+            &mut *init_hsp,
             (*query_info).contexts()[context as usize].query_offset,
         );
         let ungapped_data = (*init_hsp).ungapped();
@@ -5157,17 +5158,17 @@ pub unsafe extern "C-unwind" fn blast_get_ungapped_hsp_list(
             (*init_hsp).offsets.qs_offsets.s_off as i32,
             context,
             (*query_info).contexts()[context as usize].frame as i16,
-            (*subject).frame,
+            subject.frame,
             ungapped_data.score,
             None,
             &raw mut new_hsp,
         );
-        blast_hsp_list_save_hsp(hsp_list, new_hsp);
+        blast_hsp_list_save_hsp(&mut *hsp_list, new_hsp);
         index += 1;
     }
 
     /* Sort the HSP array by score */
-    blast_hsp_list_sort_by_score(hsp_list);
+    blast_hsp_list_sort_by_score(hsp_list.as_mut());
 
     0
 }

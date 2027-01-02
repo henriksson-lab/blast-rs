@@ -96,9 +96,9 @@ impl CMagicBlast {
 
     /// Closes the HSP stream and creates the internal results structure
     fn x_close_stream(&self) -> Result<SMappingResults, CException> {
-        let results = SMappingResults(unsafe { blast_mapping_results_new() });
+        let results = SMappingResults(blast_mapping_results_new());
         let internal_data = deref(self.m_InternalData.as_ref())?.borrow();
-        unsafe { blast_hsp_stream_mapping_close(deref(internal_data.m_HspStream.as_ref())?.get_pointer(), results.0) };
+        unsafe { blast_hsp_stream_mapping_close(deref(internal_data.m_HspStream.as_ref())?.get_pointer(), &mut *results.0) };
         Ok(results)
     }
 

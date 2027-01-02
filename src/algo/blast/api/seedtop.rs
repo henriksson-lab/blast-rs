@@ -147,7 +147,7 @@ impl CSeedTop {
         let mut lookup = None;
         // Safety: the table of PHI-BLAST needs the pattern and the scores only
         unsafe {
-            lookup_table_wrap_init(null_mut(), ptr(&lookup_options), null(), None, self.m_ScoreBlk.get(), &mut lookup, null(), None, null_mut());
+            lookup_table_wrap_init(null_mut(), &*ptr(&lookup_options), null(), None, &*self.m_ScoreBlk.get(), &mut lookup, null(), None, null_mut());
             self.m_Lookup.reset(lookup.map_or(null_mut(), Box::into_raw));
         }
     }
@@ -159,7 +159,7 @@ impl CSeedTop {
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
             let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1).map_or(null_mut(), Box::into_raw));
-            blast_setup_score_blk_init(null_mut(), query_info.get(), ptr(&score_options), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, &mut msg, Some(blast_find_matrix_path));
+            blast_setup_score_blk_init(null_mut(), &*query_info.get(), ptr(&score_options), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }
 
@@ -171,7 +171,7 @@ impl CSeedTop {
     fn x_run(&self, db: &CLocalDbAdapter) -> Result<TSeedTopResults, CException> {
         let mut retv = vec![];
         // Safety: the elements are numbers, and the function reads the table
-        let mut offset_pairs = unsafe { vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(self.m_Lookup.get()) as usize] };
+        let mut offset_pairs = unsafe { vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(&*self.m_Lookup.get()) as usize] };
 
         let seq_src = db.make_seq_src()?;
         let seq_info_src = db.make_seq_info_src()?;
@@ -194,7 +194,7 @@ impl CSeedTop {
         let (sid, _slen) = get_sequence_length_and_id(seq_info_src, oid)?;
         while start_offset < seq.length {
             // Safety: there are as many offset pairs as the table says
-            let hit_count = unsafe { phi_blast_scan_subject(self.m_Lookup.get(), null(), seq.as_ptr(), &mut start_offset, offset_pairs.as_mut_ptr(), 0) };
+            let hit_count = unsafe { phi_blast_scan_subject(&*self.m_Lookup.get(), null(), &*seq.as_ptr(), &mut start_offset, offset_pairs.as_mut_ptr(), 0) };
             if hit_count == 0 {
                 break;
             }

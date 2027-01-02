@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/blast_aascan.h` and `src/algo/blast/core/blast_aascan.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
 use core::ptr::null_mut;
 use crate::algo::blast::core::c_array::array_ptr;
 use crate::algo::blast::core::blast_aalookup::{AA_HITS_PER_CELL, AaLookupBackboneCell, AaLookupSmallboneCell, BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, COMPRESSED_HITS_CELL_MASK, COMPRESSED_HITS_PER_BACKBONE_CELL, COMPRESSED_HITS_PER_OVERFLOW_CELL, CompressedLookupBackboneCell, CompressedOverflowCell, RPSBackboneCell, RPSBucket, RPS_BUCKET_SIZE, RPS_HITS_PER_CELL, eBackbone, eSmallbone, s_compute_compressed_index};
@@ -13,7 +12,7 @@ use crate::algo::blast::core::masksubj::s_determine_scanning_offsets;
 // ===== include/algo/blast/core/blast_aascan.h =====
 
 /// Generic prototype for nucleotide subject scanning routines
-pub type TAaScanSubjectFunction = Option<unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32>;
+pub type TAaScanSubjectFunction = Option<unsafe extern "C-unwind" fn(&LookupTableWrap, &BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32>;
 
 /// Scans the subject sequence from "offset" to the end of the sequence.
 /// Copies at most array_size hits.
@@ -27,8 +26,8 @@ pub type TAaScanSubjectFunction = Option<unsafe extern "C-unwind" fn(*const Look
 /// @param array_size length of the offset arrays [in]
 /// @return The number of hits found.
 pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
-    lookup_wrap: *const LookupTableWrap,
-    subject: *const BLAST_SequenceBlk,
+    lookup_wrap: &LookupTableWrap,
+    subject: &BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
     array_size: i32,
     s_range: *mut i32,
@@ -47,8 +46,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
     let ovfl: *mut i32;
     let word_length: i32;
 
-    debug_assert!((*lookup_wrap).lut_type == eAaLookupTable);
-    lookup = (*lookup_wrap).lut.cast();
+    debug_assert!(lookup_wrap.lut_type == eAaLookupTable);
+    lookup = lookup_wrap.lut.cast();
     debug_assert!((*lookup).bone_type == eBackbone);
     pv = array_ptr(&(*lookup).pv);
     bbc = (*lookup).thick_backbone.cast();
@@ -138,8 +137,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
 
 /// same function for small lookup table
 pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
-    lookup_wrap: *const LookupTableWrap,
-    subject: *const BLAST_SequenceBlk,
+    lookup_wrap: &LookupTableWrap,
+    subject: &BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
     array_size: i32,
     s_range: *mut i32,
@@ -158,8 +157,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
     let ovfl: *mut u16;
     let word_length: i32;
 
-    debug_assert!((*lookup_wrap).lut_type == eAaLookupTable);
-    lookup = (*lookup_wrap).lut.cast();
+    debug_assert!(lookup_wrap.lut_type == eAaLookupTable);
+    lookup = lookup_wrap.lut.cast();
     debug_assert!((*lookup).bone_type == eSmallbone);
     pv = array_ptr(&(*lookup).pv);
     bbc = (*lookup).thick_backbone.cast();
@@ -260,8 +259,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
 /// @param array_size length of the offset arrays [in]
 /// @return The number of hits found.
 pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
-    lookup_wrap: *const LookupTableWrap,
-    subject: *const BLAST_SequenceBlk,
+    lookup_wrap: &LookupTableWrap,
+    subject: &BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
     array_size: i32,
     s_range: *mut i32,
@@ -285,8 +284,8 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
     let mut compressed_char: i32; /* translated letter */
     let mut compressed_alphabet_size: i32;
 
-    debug_assert!((*lookup_wrap).lut_type == eCompressedAaLookupTable);
-    lookup = (*lookup_wrap).lut.cast();
+    debug_assert!(lookup_wrap.lut_type == eCompressedAaLookupTable);
+    lookup = lookup_wrap.lut.cast();
     word_length = (*lookup).word_length;
     /// Words that are looked up before their hits are copied
     const BLOCK: usize = 128;
@@ -308,8 +307,8 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
                 word_length - 1,
                 s,
                 compressed_alphabet_size,
-                &raw mut skip,
-                lookup,
+                &mut skip,
+                &*lookup,
             );
             if skip == 0 {
                 break;
@@ -487,17 +486,17 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
 /// @param b the List in which the current pair will be placed [in/out]
 /// @param q_off query offset [in]
 /// @param s_off subject offset [in]
-pub unsafe extern "C-unwind" fn s_add_to_rps_bucket(b: *mut RPSBucket, q_off: u32, s_off: u32) {
-    let mut offset_pairs: *mut BlastOffsetPair = (*b).offset_pairs.raw();
-    let i: i32 = (*b).num_filled;
-    if i == (*b).num_alloc {
-        (*b).num_alloc *= 2;
-        (*b).offset_pairs.grow((*b).num_alloc as usize);
-        offset_pairs = (*b).offset_pairs.raw();
+pub unsafe extern "C-unwind" fn s_add_to_rps_bucket(b: &mut RPSBucket, q_off: u32, s_off: u32) {
+    let mut offset_pairs: *mut BlastOffsetPair = b.offset_pairs.raw();
+    let i: i32 = b.num_filled;
+    if i == b.num_alloc {
+        b.num_alloc *= 2;
+        b.offset_pairs.grow(b.num_alloc as usize);
+        offset_pairs = b.offset_pairs.raw();
     }
     (*offset_pairs.offset(i as isize)).qs_offsets.q_off = q_off;
     (*offset_pairs.offset(i as isize)).qs_offsets.s_off = s_off;
-    (*b).num_filled += 1;
+    b.num_filled += 1;
 }
 
 /// Scans the RPS query sequence from "offset" to the end of the sequence.
@@ -511,14 +510,14 @@ pub unsafe extern "C-unwind" fn s_add_to_rps_bucket(b: *mut RPSBucket, q_off: u3
 /// @param offset the offset in the subject at which to begin scanning [in/out]
 /// @return The number of hits found.
 pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
-    lookup_wrap: *const LookupTableWrap,
-    sequence: *const BLAST_SequenceBlk,
-    offset: *mut i32,
+    lookup_wrap: &LookupTableWrap,
+    sequence: &BLAST_SequenceBlk,
+    offset: &mut i32,
 ) -> i32 {
     let mut index: i32;
     let table_correction: i32;
     let mut s: *mut u8 = null_mut();
-    let abs_start: *mut u8 = (*sequence).sequence;
+    let abs_start: *mut u8 = sequence.sequence;
     let mut s_first: *mut u8 = null_mut();
     let mut s_last: *mut u8 = null_mut();
     /* number of hits found for a given subject
@@ -536,8 +535,8 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
     database are available at any given time */
     let max_hits: i32 = 4000000;
 
-    debug_assert!((*lookup_wrap).lut_type == eRPSLookupTable);
-    lookup = (*lookup_wrap).lut.cast();
+    debug_assert!(lookup_wrap.lut_type == eRPSLookupTable);
+    lookup = lookup_wrap.lut.cast();
     bucket_array = array_ptr(&(*lookup).bucket_array);
 
     /* empty the previous collection of hits */
@@ -548,7 +547,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
     }
 
     s_first = abs_start.offset(*offset as isize);
-    s_last = abs_start.offset((*sequence).length as isize).offset(-((*lookup).wordsize as isize));
+    s_last = abs_start.offset(sequence.length as isize).offset(-((*lookup).wordsize as isize));
     pv = array_ptr(&(*lookup).pv);
 
     /* Calling code expects the returned sequence offsets to refer to the
@@ -583,7 +582,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
                     while i < numhits {
                         q_off = ((*cell).entries[i as usize] - table_correction) as u32;
                         s_add_to_rps_bucket(
-                            bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
+                            &mut *bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
                             q_off,
                             s_off,
                         );
@@ -594,7 +593,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
                     src = (*lookup).overflow.add((*cell).entries[1] as usize / size_of::<i32>());
                     q_off = ((*cell).entries[0] - table_correction) as u32;
                     s_add_to_rps_bucket(
-                        bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
+                        &mut *bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
                         q_off,
                         s_off,
                     );
@@ -602,7 +601,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
                     while i < numhits - 1 {
                         q_off = (*src.offset(i as isize) - table_correction) as u32;
                         s_add_to_rps_bucket(
-                            bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
+                            &mut *bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
                             q_off,
                             s_off,
                         );
@@ -628,18 +627,18 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
 /// Choose the most appropriate function to scan through
 /// protein subject sequences
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C-unwind" fn blast_choose_protein_scan_subject(lookup_wrap: *mut LookupTableWrap) {
-    if (*lookup_wrap).lut_type == eAaLookupTable {
-        let lut: *mut BlastAaLookupTable = (*lookup_wrap).lut.cast();
+pub unsafe extern "C-unwind" fn blast_choose_protein_scan_subject(lookup_wrap: &LookupTableWrap) {
+    if lookup_wrap.lut_type == eAaLookupTable {
+        let lut: *mut BlastAaLookupTable = lookup_wrap.lut.cast();
         /* normal backbone */
         if (*lut).bone_type == eBackbone {
-            (*lut).scansub_callback = s_blast_aa_scan_subject as *const () as *mut c_void;
+            (*lut).scansub_callback = Some(s_blast_aa_scan_subject);
         } else {
             /* small bone*/
-            (*lut).scansub_callback = s_blast_small_aa_scan_subject as *const () as *mut c_void;
+            (*lut).scansub_callback = Some(s_blast_small_aa_scan_subject);
         }
-    } else if (*lookup_wrap).lut_type == eCompressedAaLookupTable {
-        let lut: *mut BlastCompressedAaLookupTable = (*lookup_wrap).lut.cast();
-        (*lut).scansub_callback = s_blast_compressed_aa_scan_subject as *const () as *mut c_void;
+    } else if lookup_wrap.lut_type == eCompressedAaLookupTable {
+        let lut: *mut BlastCompressedAaLookupTable = lookup_wrap.lut.cast();
+        (*lut).scansub_callback = Some(s_blast_compressed_aa_scan_subject);
     }
 }

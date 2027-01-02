@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/aa_ungapped.h` and `src/algo/blast/core/aa_ungapped.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
 use core::ptr::null_mut;
 use crate::algo::blast::core::c_array::{array_ptr, ptr_mut};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, RPSBucket};
@@ -30,21 +29,21 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
 /// @param init_hitlist hsps resulting from the ungapped extension [out]
 /// @param ungapped_stats Various hit counts. Not filled if NULL [out]
 pub unsafe extern "C-unwind" fn blast_aa_word_finder(
-    subject: *mut BLAST_SequenceBlk,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
-    lut_wrap: *mut LookupTableWrap,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    query_info: &BlastQueryInfo,
+    lut_wrap: &LookupTableWrap,
     matrix: *mut *mut i32,
-    word_params: *const BlastInitialWordParameters,
-    ewp: *mut Blast_ExtendWord,
+    word_params: &BlastInitialWordParameters,
+    ewp: &mut Blast_ExtendWord,
     offset_pairs: *mut BlastOffsetPair,
     offset_array_size: i32,
-    init_hitlist: *mut BlastInitHitList,
+    init_hitlist: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut status: i16 = 0;
 
-    if (&(*ewp).diag_table).as_ref().unwrap().multiple_hits != 0 {
+    if (&ewp.diag_table).as_ref().unwrap().multiple_hits != 0 {
         status = s_blast_aa_word_finder_two_hit(
             subject,
             query,
@@ -74,7 +73,7 @@ pub unsafe extern "C-unwind" fn blast_aa_word_finder(
         );
     }
 
-    blast_init_hit_list_sort_by_score(init_hitlist);
+    blast_init_hit_list_sort_by_score(&*init_hitlist);
     status
 }
 
@@ -92,33 +91,33 @@ pub unsafe extern "C-unwind" fn blast_aa_word_finder(
 /// @param init_hitlist hsps resulting from the ungapped extension [out]
 /// @param ungapped_stats Various hit counts. Not filled if NULL [out]
 pub unsafe extern "C-unwind" fn blast_rps_word_finder(
-    subject: *mut BLAST_SequenceBlk,
-    query: *mut BLAST_SequenceBlk,
-    _query_info: *mut BlastQueryInfo,
-    lut_wrap: *mut LookupTableWrap,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    _query_info: &BlastQueryInfo,
+    lut_wrap: &LookupTableWrap,
     matrix: *mut *mut i32,
-    word_params: *const BlastInitialWordParameters,
-    ewp: *mut Blast_ExtendWord,
+    word_params: &BlastInitialWordParameters,
+    ewp: &mut Blast_ExtendWord,
     _offset_pairs: *mut BlastOffsetPair,
     _offset_array_size: i32,
-    init_hitlist: *mut BlastInitHitList,
+    init_hitlist: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut status: i16 = 0;
     let cutoffs: *const BlastUngappedCutoffs;
-    let mut context: i32 = (*subject).oid;
+    let mut context: i32 = subject.oid;
 
     /* for rpsblast, query contains the concatenated database
     and subject contains one query sequence (or one frame
     of a translated nucleotide sequence). This means the cutoff
     and X-drop value is the same for all hits */
-    if (*subject).frame != 0 {
+    if subject.frame != 0 {
         context =
-            (*subject).oid * NUM_FRAMES + blast_frame_to_context((*subject).frame, eBlastTypeRpsTblastn);
+            subject.oid * NUM_FRAMES + blast_frame_to_context(subject.frame, eBlastTypeRpsTblastn);
     }
-    cutoffs = (*word_params).cutoffs.as_ptr().offset(context as isize);
+    cutoffs = word_params.cutoffs.as_ptr().offset(context as isize);
 
-    if (&(*ewp).diag_table).as_ref().unwrap().multiple_hits != 0 {
+    if (&ewp.diag_table).as_ref().unwrap().multiple_hits != 0 {
         status = s_blast_rps_word_finder_two_hit(
             subject,
             query,
@@ -144,19 +143,19 @@ pub unsafe extern "C-unwind" fn blast_rps_word_finder(
         );
     }
 
-    blast_init_hit_list_sort_by_score(init_hitlist);
+    blast_init_hit_list_sort_by_score(&*init_hitlist);
     status
 }
 
 pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
-    lookup_wrap: *const LookupTableWrap,
-    ewp: *mut Blast_ExtendWord,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    lookup_wrap: &LookupTableWrap,
+    ewp: &mut Blast_ExtendWord,
     matrix: *mut *mut i32,
     cutoff: i32,
     dropoff: i32,
-    ungapped_hsps: *mut BlastInitHitList,
+    ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let lookup: *mut BlastRPSLookupTable;
@@ -195,11 +194,11 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
 
     lookup = (*lookup_wrap).lut.cast();
     wordsize = (*lookup).wordsize;
-    last_offset = (*subject).length - wordsize;
+    last_offset = subject.length - wordsize;
 
     while first_offset <= last_offset {
         /* scan the subject sequence for hits */
-        hits = blast_rps_scan_subject(lookup_wrap, subject, &raw mut first_offset);
+        hits = blast_rps_scan_subject(lookup_wrap, subject, &mut first_offset);
 
         totalhits += hits;
         /* for each region of the concatenated database */
@@ -270,13 +269,13 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
                         subject_offset as i32,
                         query_offset as i32,
                         dropoff,
-                        &raw mut hsp_q,
-                        &raw mut hsp_s,
-                        &raw mut hsp_len,
+                        &mut hsp_q,
+                        &mut hsp_s,
+                        &mut hsp_len,
                         TRUE,
                         wordsize,
-                        &raw mut right_extend,
-                        &raw mut s_last_off,
+                        &mut right_extend,
+                        &mut s_last_off,
                     );
 
                     hits_extended += 1;
@@ -284,7 +283,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
                     /* if the hsp meets the score threshold, report it */
                     if score >= cutoff {
                         blast_save_init_hsp(
-                            &mut *ungapped_hsps,
+                            ungapped_hsps,
                             hsp_q,
                             hsp_s,
                             query_offset as i32,
@@ -319,23 +318,23 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
      */
 
     /* increment the offset in the diagonal array */
-    blast_extend_word_exit(ewp, (*subject).length);
+    blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, (*ungapped_hsps).total);
+    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 
 pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
-    lookup_wrap: *const LookupTableWrap,
-    ewp: *mut Blast_ExtendWord,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    lookup_wrap: &LookupTableWrap,
+    ewp: &mut Blast_ExtendWord,
     matrix: *mut *mut i32,
-    word_params: *const BlastInitialWordParameters,
-    query_info: *mut BlastQueryInfo,
+    word_params: &BlastInitialWordParameters,
+    query_info: &BlastQueryInfo,
     offset_pairs: *mut BlastOffsetPair,
     array_size: i32,
-    ungapped_hsps: *mut BlastInitHitList,
+    ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut use_pssm: Boolean = FALSE;
@@ -373,20 +372,20 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     diag_mask = (*diag).diag_mask;
     window = (*diag).window;
 
-    if (*lookup_wrap).lut_type == eAaLookupTable {
-        let lookup: *mut BlastAaLookupTable = (*lookup_wrap).lut.cast();
-        scansub = core::mem::transmute::<*mut c_void, TAaScanSubjectFunction>((*lookup).scansub_callback);
+    if lookup_wrap.lut_type == eAaLookupTable {
+        let lookup: *mut BlastAaLookupTable = lookup_wrap.lut.cast();
+        scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
         use_pssm = (*lookup).use_pssm;
     } else {
-        let lookup: *mut BlastCompressedAaLookupTable = (*lookup_wrap).lut.cast();
-        scansub = core::mem::transmute::<*mut c_void, TAaScanSubjectFunction>((*lookup).scansub_callback);
+        let lookup: *mut BlastCompressedAaLookupTable = lookup_wrap.lut.cast();
+        scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
     }
 
     scan_range[0] = 0;
-    scan_range[1] = (*(*subject).seq_ranges.add(0)).left;
-    scan_range[2] = (*(*subject).seq_ranges.add(0)).right - wordsize;
+    scan_range[1] = (*subject.seq_ranges.add(0)).left;
+    scan_range[2] = (*subject.seq_ranges.add(0)).right - wordsize;
 
     if scan_range[2] < scan_range[1] {
         scan_range[2] = scan_range[1];
@@ -455,14 +454,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
 
                 To use the cutoff and X-drop values appropriate for this
                 extension, the query context must first be found */
-                curr_context = b_search_context_info(query_offset as i32, &*query_info);
+                curr_context = b_search_context_info(query_offset as i32, query_info);
 
                 /* Check if the last hit hits current query. Because last_hit
                 is never reset, it may contain a hit to the previous
                 concatenated query */
                 if (query_offset - diff as u32)
                     // b_search_context_info() gives one of the contexts; a check for each hit would cost time
-                    < (*(*query_info).contexts_ptr().offset(curr_context as isize)).query_offset as u32
+                    < (*query_info.contexts_ptr().offset(curr_context as isize)).query_offset as u32
                 {
                     /* there was no last hit for this diagnol; start a new hit */
                     (*diag_array.offset(diag_coord as isize))
@@ -471,7 +470,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
                     continue;
                 }
 
-                cutoffs = (*word_params).cutoffs.as_ptr().offset(curr_context as isize);
+                cutoffs = word_params.cutoffs.as_ptr().offset(curr_context as isize);
                 score = s_blast_aa_extend_two_hit(
                     matrix,
                     subject,
@@ -480,13 +479,13 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
                     subject_offset as i32,
                     query_offset as i32,
                     (*cutoffs).x_dropoff,
-                    &raw mut hsp_q,
-                    &raw mut hsp_s,
-                    &raw mut hsp_len,
+                    &mut hsp_q,
+                    &mut hsp_s,
+                    &mut hsp_len,
                     use_pssm,
                     wordsize,
-                    &raw mut right_extend,
-                    &raw mut s_last_off,
+                    &mut right_extend,
+                    &mut s_last_off,
                 );
 
                 hits_extended += 1;
@@ -494,7 +493,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
                 /* if the hsp meets the score threshold, report it */
                 if score >= (*cutoffs).cutoff_score {
                     blast_save_init_hsp(
-                        &mut *ungapped_hsps,
+                        ungapped_hsps,
                         hsp_q,
                         hsp_s,
                         query_offset as i32,
@@ -526,21 +525,21 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
      */
 
     /* increment the offset in the diagonal array */
-    blast_extend_word_exit(ewp, (*subject).length);
+    blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, (*ungapped_hsps).total);
+    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 
 pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
-    lookup_wrap: *const LookupTableWrap,
-    ewp: *mut Blast_ExtendWord,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    lookup_wrap: &LookupTableWrap,
+    ewp: &mut Blast_ExtendWord,
     matrix: *mut *mut i32,
     cutoff: i32,
     dropoff: i32,
-    ungapped_hsps: *mut BlastInitHitList,
+    ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut lookup: *mut BlastRPSLookupTable = null_mut();
@@ -574,11 +573,11 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
 
     lookup = (*lookup_wrap).lut.cast();
     wordsize = (*lookup).wordsize;
-    last_offset = (*subject).length - wordsize;
+    last_offset = subject.length - wordsize;
 
     while first_offset <= last_offset {
         /* scan the subject sequence for hits */
-        hits = blast_rps_scan_subject(lookup_wrap, subject, &raw mut first_offset);
+        hits = blast_rps_scan_subject(lookup_wrap, subject, &mut first_offset);
 
         totalhits += hits;
         i = 0;
@@ -611,18 +610,18 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
                         subject_offset as i32,
                         query_offset as i32,
                         dropoff,
-                        &raw mut hsp_q,
-                        &raw mut hsp_s,
-                        &raw mut hsp_len,
+                        &mut hsp_q,
+                        &mut hsp_s,
+                        &mut hsp_len,
                         wordsize,
                         TRUE,
-                        &raw mut s_last_off,
+                        &mut s_last_off,
                     );
 
                     /* if the hsp meets the score threshold, report it */
                     if score >= cutoff {
                         blast_save_init_hsp(
-                            &mut *ungapped_hsps,
+                            ungapped_hsps,
                             hsp_q,
                             hsp_s,
                             query_offset as i32,
@@ -641,23 +640,23 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
     } /* end while */
 
     /* increment the offset in the diagonal array (no windows used) */
-    blast_extend_word_exit(ewp, (*subject).length);
+    blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, (*ungapped_hsps).total);
+    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 
 pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
-    lookup_wrap: *const LookupTableWrap,
-    ewp: *mut Blast_ExtendWord,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    lookup_wrap: &LookupTableWrap,
+    ewp: &mut Blast_ExtendWord,
     matrix: *mut *mut i32,
-    word_params: *const BlastInitialWordParameters,
-    query_info: *mut BlastQueryInfo,
+    word_params: &BlastInitialWordParameters,
+    query_info: &BlastQueryInfo,
     offset_pairs: *mut BlastOffsetPair,
     array_size: i32,
-    ungapped_hsps: *mut BlastInitHitList,
+    ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut use_pssm: Boolean = FALSE;
@@ -688,20 +687,20 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
 
     diag_mask = (*diag).diag_mask;
 
-    if (*lookup_wrap).lut_type == eAaLookupTable {
-        let lookup: *mut BlastAaLookupTable = (*lookup_wrap).lut.cast();
-        scansub = core::mem::transmute::<*mut c_void, TAaScanSubjectFunction>((*lookup).scansub_callback);
+    if lookup_wrap.lut_type == eAaLookupTable {
+        let lookup: *mut BlastAaLookupTable = lookup_wrap.lut.cast();
+        scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
         use_pssm = (*lookup).use_pssm;
     } else {
-        let lookup: *mut BlastCompressedAaLookupTable = (*lookup_wrap).lut.cast();
-        scansub = core::mem::transmute::<*mut c_void, TAaScanSubjectFunction>((*lookup).scansub_callback);
+        let lookup: *mut BlastCompressedAaLookupTable = lookup_wrap.lut.cast();
+        scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
     }
 
     scan_range[0] = 0;
-    scan_range[1] = (*(*subject).seq_ranges.add(0)).left;
-    scan_range[2] = (*(*subject).seq_ranges.add(0)).right - wordsize;
+    scan_range[1] = (*subject.seq_ranges.add(0)).left;
+    scan_range[2] = (*subject.seq_ranges.add(0)).right - wordsize;
 
     while scan_range[1] <= scan_range[2] {
         /* scan the subject sequence for hits */
@@ -726,8 +725,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
             /* do an extension, but only if we have not already extended this
             far */
             if diff >= 0 {
-                let curr_context: i32 = b_search_context_info(query_offset as i32, &*query_info);
-                let cutoffs: *const BlastUngappedCutoffs = (*word_params).cutoffs.as_ptr().offset(curr_context as isize);
+                let curr_context: i32 = b_search_context_info(query_offset as i32, query_info);
+                let cutoffs: *const BlastUngappedCutoffs = word_params.cutoffs.as_ptr().offset(curr_context as isize);
                 score = s_blast_aa_extend_one_hit(
                     matrix,
                     subject,
@@ -735,18 +734,18 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
                     subject_offset as i32,
                     query_offset as i32,
                     (*cutoffs).x_dropoff,
-                    &raw mut hsp_q,
-                    &raw mut hsp_s,
-                    &raw mut hsp_len,
+                    &mut hsp_q,
+                    &mut hsp_s,
+                    &mut hsp_len,
                     wordsize,
                     use_pssm,
-                    &raw mut s_last_off,
+                    &mut s_last_off,
                 );
 
                 /* if the hsp meets the score threshold, report it */
                 if score >= (*cutoffs).cutoff_score {
                     blast_save_init_hsp(
-                        &mut *ungapped_hsps,
+                        ungapped_hsps,
                         hsp_q,
                         hsp_s,
                         query_offset as i32,
@@ -764,9 +763,9 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
     } /* end while */
 
     /* increment the offset in the diagonal array (no windows used) */
-    blast_extend_word_exit(ewp, (*subject).length);
+    blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, (*ungapped_hsps).total);
+    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 
@@ -787,14 +786,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
 /// @return The score of the extension
 pub unsafe extern "C-unwind" fn s_blast_aa_extend_right(
     matrix: *mut *mut i32,
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     s_off: i32,
     q_off: i32,
     dropoff: i32,
-    length: *mut i32,
+    length: &mut i32,
     mut maxscore: i32,
-    s_last_off: *mut i32,
+    s_last_off: &mut i32,
 ) -> i32 {
     let mut i: i32;
     let n: i32;
@@ -803,10 +802,10 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_right(
 
     let s: *mut u8;
     let q: *mut u8;
-    n = MIN((*subject).length - s_off, (*query).length - q_off);
+    n = MIN(subject.length - s_off, query.length - q_off);
 
-    s = (*subject).sequence.offset(s_off as isize);
-    q = (*query).sequence.offset(q_off as isize);
+    s = subject.sequence.offset(s_off as isize);
+    q = query.sequence.offset(q_off as isize);
 
     i = 0;
     while i < n {
@@ -850,12 +849,12 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_right(
 /// @return The score of the extension
 pub unsafe extern "C-unwind" fn s_blast_aa_extend_left(
     matrix: *mut *mut i32,
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     s_off: i32,
     q_off: i32,
     dropoff: i32,
-    length: *mut i32,
+    length: &mut i32,
     mut maxscore: i32,
 ) -> i32 {
     let mut i: i32;
@@ -869,8 +868,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_left(
     n = MIN(s_off, q_off);
     best_i = n + 1;
 
-    s = (*subject).sequence.offset(s_off as isize).offset(-(n as isize));
-    q = (*query).sequence.offset(q_off as isize).offset(-(n as isize));
+    s = subject.sequence.offset(s_off as isize).offset(-(n as isize));
+    q = query.sequence.offset(q_off as isize).offset(-(n as isize));
 
     i = n;
     while i >= 0 {
@@ -910,14 +909,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_left(
 /// @return The score of the extension
 pub unsafe extern "C-unwind" fn s_blast_pssm_extend_right(
     matrix: *mut *mut i32,
-    subject: *const BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
     query_size: i32,
     s_off: i32,
     q_off: i32,
     dropoff: i32,
-    length: *mut i32,
+    length: &mut i32,
     mut maxscore: i32,
-    s_last_off: *mut i32,
+    s_last_off: &mut i32,
 ) -> i32 {
     let mut i: i32;
     let n: i32;
@@ -925,8 +924,8 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_right(
     let mut score: i32 = maxscore;
     let s: *mut u8;
 
-    n = MIN((*subject).length - s_off, query_size - q_off);
-    s = (*subject).sequence.offset(s_off as isize);
+    n = MIN(subject.length - s_off, query_size - q_off);
+    s = subject.sequence.offset(s_off as isize);
 
     i = 0;
     while i < n {
@@ -966,11 +965,11 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_right(
 /// @return The score of the extension
 pub unsafe extern "C-unwind" fn s_blast_pssm_extend_left(
     matrix: *mut *mut i32,
-    subject: *const BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
     s_off: i32,
     q_off: i32,
     dropoff: i32,
-    length: *mut i32,
+    length: &mut i32,
     mut maxscore: i32,
 ) -> i32 {
     let mut i: i32;
@@ -981,7 +980,7 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_left(
 
     n = MIN(s_off, q_off);
     best_i = n + 1;
-    s = (*subject).sequence.offset(s_off as isize).offset(-(n as isize));
+    s = subject.sequence.offset(s_off as isize).offset(-(n as isize));
 
     i = n;
     while i >= 0 {
@@ -1008,17 +1007,17 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_left(
 
 pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
     matrix: *mut *mut i32,
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     s_off: i32,
     q_off: i32,
     dropoff: i32,
-    hsp_q: *mut i32,
-    hsp_s: *mut i32,
-    hsp_len: *mut i32,
+    hsp_q: &mut i32,
+    hsp_s: &mut i32,
+    hsp_len: &mut i32,
     word_size: i32,
     use_pssm: Boolean,
-    s_last_off: *mut i32,
+    s_last_off: &mut i32,
 ) -> i32 {
     let mut score: i32 = 0;
     let left_score: i32;
@@ -1033,8 +1032,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
     let s_right_off: i32;
     let mut init_hit_width: i32 = 0;
     let mut i: i32; /* loop variable. */
-    let q: *mut u8 = (*query).sequence;
-    let s: *mut u8 = (*subject).sequence;
+    let q: *mut u8 = query.sequence;
+    let s: *mut u8 = subject.sequence;
 
     i = 0;
     while i < word_size {
@@ -1070,18 +1069,18 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
             s_left_off - 1,
             q_left_off - 1,
             dropoff,
-            &raw mut left_disp,
+            &mut left_disp,
             score,
         );
 
         total_score = s_blast_pssm_extend_right(
             matrix,
             subject,
-            (*query).length,
+            query.length,
             s_right_off + 1,
             q_right_off + 1,
             dropoff,
-            &raw mut right_disp,
+            &mut right_disp,
             left_score,
             s_last_off,
         );
@@ -1093,7 +1092,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
             s_left_off - 1,
             q_left_off - 1,
             dropoff,
-            &raw mut left_disp,
+            &mut left_disp,
             score,
         );
 
@@ -1104,7 +1103,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
             s_right_off + 1,
             q_right_off + 1,
             dropoff,
-            &raw mut right_disp,
+            &mut right_disp,
             left_score,
             s_last_off,
         );
@@ -1119,19 +1118,19 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
 
 pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
     matrix: *mut *mut i32,
-    subject: *const BLAST_SequenceBlk,
-    query: *const BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     s_left_off: i32,
     mut s_right_off: i32,
     mut q_right_off: i32,
     dropoff: i32,
-    hsp_q: *mut i32,
-    hsp_s: *mut i32,
-    hsp_len: *mut i32,
+    hsp_q: &mut i32,
+    hsp_s: &mut i32,
+    hsp_len: &mut i32,
     use_pssm: Boolean,
     word_size: i32,
-    right_extend: *mut Boolean,
-    s_last_off: *mut i32,
+    right_extend: &mut Boolean,
+    s_last_off: &mut i32,
 ) -> i32 {
     let mut left_d: i32 = 0;
     let mut right_d: i32 = 0; /* left and right displacements */
@@ -1139,8 +1138,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
     let mut right_score: i32 = 0; /* left and right scores */
     let mut i: i32;
     let mut score: i32 = 0;
-    let s: *mut u8 = (*subject).sequence;
-    let q: *mut u8 = (*query).sequence;
+    let s: *mut u8 = subject.sequence;
+    let q: *mut u8 = query.sequence;
 
     /* find one beyond the position (up to word_size-1 letters to the right)
     that gives the largest starting score */
@@ -1179,7 +1178,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
             s_right_off - 1,
             q_right_off - 1,
             dropoff,
-            &raw mut left_d,
+            &mut left_d,
             0,
         );
     } else {
@@ -1190,7 +1189,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
             s_right_off - 1,
             q_right_off - 1,
             dropoff,
-            &raw mut left_d,
+            &mut left_d,
             0,
         );
     }
@@ -1202,11 +1201,11 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
             right_score = s_blast_pssm_extend_right(
                 matrix,
                 subject,
-                (*query).length,
+                query.length,
                 s_right_off,
                 q_right_off,
                 dropoff,
-                &raw mut right_d,
+                &mut right_d,
                 left_score,
                 s_last_off,
             );
@@ -1218,7 +1217,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
                 s_right_off,
                 q_right_off,
                 dropoff,
-                &raw mut right_d,
+                &mut right_d,
                 left_score,
                 s_last_off,
             );

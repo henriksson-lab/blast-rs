@@ -14,7 +14,7 @@ use crate::corelib::string;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
 /// `CSeqDBAtlas::TIndx`: file offsets and lengths.
@@ -307,44 +307,29 @@ impl CSeqDBAtlas {
     }
 }
 
-/// The count of holders and the atlas they share.
-static s_Holder: Mutex<(i32, usize)> = Mutex::new((0, 0));
+/// The atlas that the holders share
+static s_Holder: Mutex<Weak<CSeqDBAtlas>> = Mutex::new(Weak::new());
 
 /// Keeps the one atlas of the process alive.
 pub struct CSeqDBAtlasHolder {
-    m_atlas: *const CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
 }
-
-unsafe impl Send for CSeqDBAtlasHolder {}
-unsafe impl Sync for CSeqDBAtlasHolder {}
 
 impl CSeqDBAtlasHolder {
     /// The first holder decides whether the atlas locks.
     pub fn new(use_atlas_lock: bool) -> Result<Self, CException> {
-        let mut guard = s_Holder.lock().unwrap_or_else(|e| e.into_inner());
-
-        if guard.0 == 0 {
-            guard.1 = Box::into_raw(Box::new(CSeqDBAtlas::new(use_atlas_lock)?)) as usize;
+        let mut holder = s_Holder.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m_atlas) = holder.upgrade() {
+            return Ok(CSeqDBAtlasHolder { m_atlas });
         }
-        guard.0 += 1;
-        Ok(CSeqDBAtlasHolder { m_atlas: guard.1 as *const CSeqDBAtlas })
+        let m_atlas = Arc::new(CSeqDBAtlas::new(use_atlas_lock)?);
+        *holder = Arc::downgrade(&m_atlas);
+        Ok(CSeqDBAtlasHolder { m_atlas })
     }
 
-    /// Get the CSeqDBAtlas object. Use nothing that refers to it after the last holder is gone.
-    pub fn get(&self) -> &'static CSeqDBAtlas {
-        debug_assert!(!self.m_atlas.is_null());
-        unsafe { &*self.m_atlas }
-    }
-}
-
-impl Drop for CSeqDBAtlasHolder {
-    fn drop(&mut self) {
-        let mut guard = s_Holder.lock().unwrap_or_else(|e| e.into_inner());
-        guard.0 -= 1;
-
-        if guard.0 == 0 {
-            drop(unsafe { Box::from_raw(guard.1 as *mut CSeqDBAtlas) });
-        }
+    /// Get the CSeqDBAtlas object.
+    pub fn get(&self) -> &Arc<CSeqDBAtlas> {
+        &self.m_atlas
     }
 }
 
@@ -352,7 +337,7 @@ impl Drop for CSeqDBAtlasHolder {
 ///
 /// As in the original, only `init` and `clear` lock; reads rely on nobody switching files.
 pub struct CSeqDBFileMemMap {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     m_mtx: Mutex<()>,
     /// The contents of the file; empty when none is mapped.
     m_data: Cell<*const [u8]>,
@@ -364,9 +349,9 @@ unsafe impl Send for CSeqDBFileMemMap {}
 unsafe impl Sync for CSeqDBFileMemMap {}
 
 impl CSeqDBFileMemMap {
-    pub fn new(atlas: &'static CSeqDBAtlas) -> Self {
+    pub fn new(atlas: &Arc<CSeqDBAtlas>) -> Self {
         CSeqDBFileMemMap {
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_mtx: Mutex::new(()),
             m_data: Cell::new(&[]),
             m_filename: UnsafeCell::new(string::new()),
@@ -374,7 +359,7 @@ impl CSeqDBFileMemMap {
         }
     }
 
-    pub fn from_filename(atlas: &'static CSeqDBAtlas, filename: &string) -> Result<Self, CException> {
+    pub fn from_filename(atlas: &Arc<CSeqDBAtlas>, filename: &string) -> Result<Self, CException> {
         let m = Self::new(atlas);
         m.init(filename)?;
         Ok(m)

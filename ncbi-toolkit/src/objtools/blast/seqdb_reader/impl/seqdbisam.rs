@@ -3,6 +3,7 @@
 //! ISAM index lookup: a sorted data file, and an index file with every `m_page_size`-th key of it.
 //! Numeric files hold (key, OID) pairs of big-endian integers; string files hold lines of
 //! `key\x02oid\n`.
+use std::sync::Arc;
 use super::seqdbatlas::*;
 use super::seqdbfile::{s_damaged, s_section};
 use super::seqdbgeneral::*;
@@ -158,7 +159,7 @@ const ISAM_DATA_CHAR: u8 = 2;
 /// Translation in the other direction is done in the CSeqDBVol code. Files managed by this class
 /// include those with the extensions pni, pnd, ppi, ppd, psi, psd, nsi, nsd, nni, and nnd.
 pub struct CSeqDBIsam {
-    m_atlas: &'static CSeqDBAtlas,
+    m_atlas: Arc<CSeqDBAtlas>,
     /// The type of identifier this class uses
     m_ident_type: ESeqDBIdType,
     /// A persistent lease on the ISAM index file.
@@ -325,7 +326,7 @@ fn s_atoi(s: &string) -> i32 {
 impl CSeqDBIsam {
     /// An ISAM file object corresponds to an index file and a data file, and converts identifiers
     /// (string, GI, or PIG) into OIDs relative to a particular database volume.
-    pub fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8, file_ext_char: u8, ident_type: ESeqDBIdType) -> Result<Self, CException> {
+    pub fn new(atlas: &Arc<CSeqDBAtlas>, dbname: &string, prot_nucl: u8, file_ext_char: u8, ident_type: ESeqDBIdType) -> Result<Self, CException> {
         // These are the types that readdb.c seems to use.
         let m_type = match ident_type {
             eGiId | ePigId | eTiId => eNumeric,
@@ -335,7 +336,7 @@ impl CSeqDBIsam {
 
         let (m_index_fname, m_data_fname) = Self::x_make_filenames(dbname, prot_nucl, file_ext_char)?;
         let mut isam = CSeqDBIsam {
-            m_atlas: atlas,
+            m_atlas: atlas.clone(),
             m_ident_type: ident_type,
             m_index_lease: CSeqDBFileMemMap::new(atlas),
             m_data_lease: CSeqDBFileMemMap::new(atlas),

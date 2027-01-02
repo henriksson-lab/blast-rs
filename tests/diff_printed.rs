@@ -39,7 +39,7 @@ fn printed_parameters() {
         let kept = [libc::dup(1), libc::dup(2)];
         libc::dup2(fd, 1); libc::dup2(fd, 2);
         k!(s, print_blast_scoring_parameters(&mut p));
-        k!(s, print_all_parameters(&mut h, &mut e, &mut w, info));
+        k!(s, print_all_parameters(&mut h, &mut e, &mut w, &*info));
         libc::fflush(null_mut());
         libc::dup2(kept[0], 1); libc::dup2(kept[1], 2);
         for f in [fd, kept[0], kept[1]] { libc::close(f); }

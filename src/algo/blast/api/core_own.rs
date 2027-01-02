@@ -117,7 +117,7 @@ impl CBLAST_SequenceBlk {
         unsafe {
             let blk = self.x_get();
             blk.length = length;
-            blast_seq_blk_set_seq_ranges(blk, ranges.get_data().cast(), num, TRUE, mask_type);
+            blast_seq_blk_set_seq_ranges(blk, (ranges.get_data().cast::<SSeqRange>()).as_mut(), num, TRUE, mask_type);
         }
     }
 

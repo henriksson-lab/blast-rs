@@ -266,36 +266,36 @@ pub extern "C-unwind" fn blast_seq_blk_set_compressed_sequence(
 /// were copied off of this one.
 pub unsafe extern "C-unwind" fn blast_seq_blk_set_seq_ranges(
     seq_blk: &mut BLAST_SequenceBlk,
-    seq_ranges: *mut SSeqRange,
+    seq_ranges: Option<&mut SSeqRange>,
     num_seq_ranges: u32,
     copy_seq_ranges: Boolean,
     mask_type: ESubjectMaskingType,
 ) -> i16 {
     let tmp: *mut SSeqRange;
 
-    if seq_ranges.is_null() {
+    let Some(seq_ranges) = seq_ranges else {
         return -1;
-    }
+    };
 
     debug_assert!(num_seq_ranges >= 1);
 
     s_blast_sequence_blk_free_seq_ranges(seq_blk);
     if copy_seq_ranges != 0 {
         // allocate one more space for easy complimentary operations
-        (*seq_blk).seq_ranges_allocated = TRUE;
+        seq_blk.seq_ranges_allocated = TRUE;
         tmp = CArray::from(core::slice::from_raw_parts(seq_ranges, num_seq_ranges as usize)).into_raw();
     } else {
         // CSeqDB has allocated one more space before and after seq_range
-        (*seq_blk).seq_ranges_allocated = FALSE;
+        seq_blk.seq_ranges_allocated = FALSE;
         tmp = seq_ranges;
     }
 
     // Fill out the boundary of the sequence to compliment the masks
     (*tmp.add(0)).left = 0;
-    (*tmp.add((num_seq_ranges - 1) as usize)).right = (*seq_blk).length;
-    (*seq_blk).seq_ranges = tmp;
-    (*seq_blk).num_seq_ranges = num_seq_ranges;
-    (*seq_blk).mask_type = mask_type;
+    (*tmp.add((num_seq_ranges - 1) as usize)).right = seq_blk.length;
+    seq_blk.seq_ranges = tmp;
+    seq_blk.num_seq_ranges = num_seq_ranges;
+    seq_blk.mask_type = mask_type;
     0
 }
 
@@ -531,17 +531,17 @@ pub unsafe extern "C-unwind" fn blast_get_translation(
 /// packs together nucleotide bases i to i+3
 /// @param seq_blk structure containing sequence data. Data is assumed
 ///          to be in blastna format [in][out]
-pub unsafe extern "C-unwind" fn blast_compress_blastna_sequence(seq_blk: *mut BLAST_SequenceBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_compress_blastna_sequence(seq_blk: &mut BLAST_SequenceBlk) -> i16 {
     let mut i: i32;
     let mut curr_letter: i32;
     let mut max_start: i32;
-    let len: i32 = (*seq_blk).length;
-    let old_seq: *mut u8 = (*seq_blk).sequence;
+    let len: i32 = seq_blk.length;
+    let old_seq: *mut u8 = seq_blk.sequence;
     let new_seq: *mut u8;
 
-    (*seq_blk).own_compressed_nuc_seq(Some(CArray::with_defaults((len + 3) as usize)));
-    (*seq_blk).compressed_nuc_seq = (*seq_blk).compressed_nuc_seq_start.add(3);
-    new_seq = (*seq_blk).compressed_nuc_seq;
+    seq_blk.own_compressed_nuc_seq(Some(CArray::with_defaults((len + 3) as usize)));
+    seq_blk.compressed_nuc_seq = seq_blk.compressed_nuc_seq_start.add(3);
+    new_seq = seq_blk.compressed_nuc_seq;
 
     *new_seq.sub(3) = 0;
     *new_seq.sub(2) = *new_seq.sub(3);
@@ -1055,34 +1055,34 @@ pub extern "C-unwind" fn blast_get_translated_protein_length(
 ///                   concatenated sequence. [in]
 pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
     query_blk: &mut BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
 ) -> i16 {
     let buffer: *mut u8;
     let mut seq: *mut u8 = null_mut();
     let mut index: i32;
     let mut length: [i32; CODON_LENGTH as usize] = [0; CODON_LENGTH as usize];
-    let total_length: i32 = query_info_get_seq_buf_len(&*query_info) as i32;
+    let total_length: i32 = query_info_get_seq_buf_len(query_info) as i32;
 
     /* Allocate 1 extra byte for a final sentinel. */
     let mut oof_sequence = CArray::with_defaults((total_length + 1) as usize);
     buffer = oof_sequence.as_mut_ptr();
 
     index = 0;
-    while index <= (*query_info).last_context() {
+    while index <= query_info.last_context() {
         let mut i: i32;
 
-        if (*query_info).contexts()[index as usize].query_length == 0 {
+        if query_info.contexts()[index as usize].query_length == 0 {
             /* Indicates this context is not searched. */
             index += CODON_LENGTH;
             continue;
         }
 
-        seq = buffer.offset((*query_info).contexts()[index as usize].query_offset as isize);
+        seq = buffer.offset(query_info.contexts()[index as usize].query_offset as isize);
 
         i = 0;
         while i < CODON_LENGTH {
             *post_inc!(seq) = NULLB as u8;
-            length[i as usize] = (*query_info).contexts()[(index + i) as usize].query_length;
+            length[i as usize] = query_info.contexts()[(index + i) as usize].query_length;
             i += 1;
         }
 
@@ -1097,7 +1097,7 @@ pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
             }
             tmp_seq = (*query_blk)
                 .sequence
-                .offset((*query_info).contexts()[(index + context) as usize].query_offset as isize);
+                .offset(query_info.contexts()[(index + context) as usize].query_offset as isize);
             *post_inc!(seq) = *tmp_seq.offset(offset as isize);
             i += 1;
         }
@@ -1408,7 +1408,7 @@ pub unsafe extern "C-unwind" fn b_search_int4(n: i32, a: *mut i32, size: i32) ->
 /// @param is_ooframe Out-of-frame translation if true [in]
 /// @param target Structure being set up. [out]
 pub unsafe extern "C-unwind" fn blast_target_translation_new(
-    subject_blk: *mut BLAST_SequenceBlk,
+    subject_blk: &mut BLAST_SequenceBlk,
     gen_code_string: *const u8,
     program_number: EBlastProgramType,
     is_ooframe: Boolean,
@@ -1430,32 +1430,32 @@ pub unsafe extern "C-unwind" fn blast_target_translation_new(
         if is_ooframe != 0 {
             let mut oof_sequence = None;
             blast_get_all_translations(
-                (*subject_blk).sequence_start,
+                subject_blk.sequence_start,
                 eBlastEncodingNcbi4na,
-                (*subject_blk).length,
+                subject_blk.length,
                 gen_code_string,
                 None,
                 None,
                 Some(&mut oof_sequence),
             );
             if let Some(oof_sequence) = oof_sequence {
-                (*subject_blk).own_oof_sequence(oof_sequence);
+                subject_blk.own_oof_sequence(oof_sequence);
             }
         } else {
             /* First produce the reverse strand of the nucleotide sequence */
             let nucl_seq_rev = get_reverse_nucl_sequence(core::slice::from_raw_parts(
-                (*subject_blk).sequence_start,
-                (*subject_blk).length as usize,
+                subject_blk.sequence_start,
+                subject_blk.length as usize,
             ));
 
             for context in 0..num_frames {
                 let frame: i32 = blast_context_to_frame(eBlastTypeBlastx, context as u32) as i32;
                 let translation = retval.translations[context as usize]
-                    .insert(CArray::with_defaults((2 + (*subject_blk).length / 3) as usize));
+                    .insert(CArray::with_defaults((2 + subject_blk.length / 3) as usize));
                 blast_get_translation(
-                    (*subject_blk).sequence_start,
+                    subject_blk.sequence_start,
                     nucl_seq_rev.as_ptr(),
-                    (*subject_blk).length,
+                    subject_blk.length,
                     frame as i16,
                     translation.as_mut_ptr(),
                     gen_code_string,

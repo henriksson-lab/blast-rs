@@ -8,9 +8,51 @@ use super::ncbistr::NStr;
 use super::ncbistre::{CNcbiIstream, CNcbiOstream};
 use super::string;
 use crate::{NCBI_THROW, STR};
+#[cfg(not(miri))]
 use memmap2::{Mmap, MmapOptions};
+#[cfg(miri)]
+use miri_map::{Mmap, MmapOptions};
 use std::collections::VecDeque;
 use super::platform;
+
+/// Miri can't map files: reads them instead
+#[cfg(miri)]
+mod miri_map {
+    use std::os::unix::fs::FileExt;
+    pub struct Mmap(Vec<u128>, usize);
+    #[derive(Default)]
+    pub struct MmapOptions(u64, usize);
+    impl MmapOptions {
+        pub fn new() -> Self {
+            Self::default()
+        }
+        pub fn offset(&mut self, offset: u64) -> &mut Self {
+            self.0 = offset;
+            self
+        }
+        pub fn len(&mut self, len: usize) -> &mut Self {
+            self.1 = len;
+            self
+        }
+        pub unsafe fn map(&self, file: &std::fs::File) -> std::io::Result<Mmap> {
+            let mut bytes = vec![0; self.1];
+            file.read_exact_at(&mut bytes, self.0)?;
+            bytes.resize(self.1.next_multiple_of(16), 0);
+            Ok(Mmap(bytes.chunks_exact(16).map(|chunk| u128::from_ne_bytes(chunk.try_into().unwrap())).collect(), self.1))
+        }
+    }
+    impl Mmap {
+        pub fn advise(&self, _: memmap2::Advice) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl std::ops::Deref for Mmap {
+        type Target = [u8];
+        fn deref(&self) -> &[u8] {
+            unsafe { std::slice::from_raw_parts(self.0.as_ptr().cast(), self.1) }
+        }
+    }
+}
 
 const NCBI_ERRCODE_Corelib_File: i32 = 108;
 

@@ -472,9 +472,9 @@ pub unsafe fn s_phi_blast_align_patterns(
     len_query_seq: i32,
     len_db_seq: i32,
     align_script: &mut GapPrelimEditBlock,
-    score_options: *const BlastScoringOptions,
-    score_matrix: *const SBlastScoreMatrix,
-    pattern_blk: *mut SPHIPatternSearchBlk,
+    score_options: &BlastScoringOptions,
+    score_matrix: &SBlastScoreMatrix,
+    pattern_blk: &SPHIPatternSearchBlk,
 ) -> i32 {
     let k_band_low: i32 = -5;
     let k_band_high: i32 = 5;
@@ -501,14 +501,14 @@ pub unsafe fn s_phi_blast_align_patterns(
     let mut place_index: i32; /*index over places in pattern*/
     let gap_open: i32; /*gap opening penalty*/
     let gap_extend: i32; /*gap extension penalty*/
-    let matrix: *mut *mut i32 = (*score_matrix).rows_ptr();
+    let matrix: *mut *mut i32 = score_matrix.rows_ptr();
     let pattern_blk: &SPHIPatternSearchBlk = &*pattern_blk;
     let multiword_items = pattern_blk.long_items();
     let query = core::slice::from_raw_parts(query_seq, len_query_seq.max(0) as usize);
     let db = core::slice::from_raw_parts(db_seq, len_db_seq.max(0) as usize);
 
-    gap_open = (*score_options).gap_open;
-    gap_extend = (*score_options).gap_extend;
+    gap_open = score_options.gap_open;
+    gap_extend = score_options.gap_extend;
 
     start_query_match = 0;
     end_query_match = len_query_seq - 1;
@@ -674,10 +674,10 @@ pub unsafe fn s_phi_blast_align_patterns(
 /// @param query_length Length of pattern in query [in]
 /// @param subject_length Length of pattern in subject [in]
 pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
-    query_blk: *mut BLAST_SequenceBlk,
-    subject_blk: *mut BLAST_SequenceBlk,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    query_blk: &BLAST_SequenceBlk,
+    subject_blk: &BLAST_SequenceBlk,
+    gap_align: Option<&mut BlastGapAlignStruct>,
+    score_params: &BlastScoringParameters,
     query_offset: i32,
     subject_offset: i32,
     query_length: i32,
@@ -694,14 +694,14 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
     let query: *mut u8;
     let subject: *mut u8;
 
-    if gap_align.is_null() {
+    let Some(gap_align) = gap_align else {
         return -1;
-    }
+    };
 
     q_length = query_offset;
     s_length = subject_offset;
-    query = (*query_blk).sequence;
-    subject = (*subject_blk).sequence;
+    query = query_blk.sequence;
+    subject = subject_blk.sequence;
 
     found_start = FALSE;
     found_end = FALSE;
@@ -715,8 +715,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
             subject,
             q_length,
             s_length,
-            &raw mut private_q_start,
-            &raw mut private_s_start,
+            &mut private_q_start,
+            &mut private_s_start,
             None,
             gap_align,
             score_params,
@@ -726,8 +726,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
             null_mut(),
         );
 
-        (*gap_align).query_start = q_length - private_q_start + 1;
-        (*gap_align).subject_start = s_length - private_s_start + 1;
+        gap_align.query_start = q_length - private_q_start + 1;
+        gap_align.subject_start = s_length - private_s_start + 1;
     }
 
     /* Pattern itself is not included in the gapped alignment */
@@ -735,15 +735,16 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
     s_length += subject_length - 1;
 
     score_right = 0;
-    if q_length < (*query_blk).length && s_length < (*subject_blk).length {
+    if q_length < query_blk.length && s_length < subject_blk.length {
         found_end = TRUE;
+        let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
         score_right = blast_semi_gapped_align(
             query.offset(q_length as isize),
             subject.offset(s_length as isize),
-            (*query_blk).length - q_length - 1,
-            (*subject_blk).length - s_length - 1,
-            &raw mut (*gap_align).query_stop,
-            &raw mut (*gap_align).subject_stop,
+            query_blk.length - q_length - 1,
+            subject_blk.length - s_length - 1,
+            &mut query_stop,
+            &mut subject_stop,
             None,
             gap_align,
             score_params,
@@ -752,22 +753,23 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
             FALSE,
             null_mut(),
         );
-        (*gap_align).query_stop += q_length;
-        (*gap_align).subject_stop += s_length;
+        (gap_align.query_stop, gap_align.subject_stop) = (query_stop, subject_stop);
+        gap_align.query_stop += q_length;
+        gap_align.subject_stop += s_length;
     }
 
     if found_start == FALSE {
         /* Start never found */
-        (*gap_align).query_start = query_offset;
-        (*gap_align).subject_start = subject_offset;
+        gap_align.query_start = query_offset;
+        gap_align.subject_start = subject_offset;
     }
 
     if found_end == FALSE {
-        (*gap_align).query_stop = query_offset + query_length;
-        (*gap_align).subject_stop = subject_offset + subject_length;
+        gap_align.query_stop = query_offset + query_length;
+        gap_align.subject_stop = subject_offset + subject_length;
     }
 
-    (*gap_align).score = score_right + score_left;
+    gap_align.score = score_right + score_left;
 
     0
 }
@@ -793,15 +795,15 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
 /// @return Status, 0 on success, -1 on failure.
 pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     _program_number: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
-    subject: *mut BLAST_SequenceBlk,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
-    _ext_params: *const BlastExtensionParameters,
-    hit_params: *const BlastHitSavingParameters,
-    _word_params: *const BlastInitialWordParameters,
-    init_hitlist: *mut BlastInitHitList,
+    query: Option<&BLAST_SequenceBlk>,
+    query_info: &BlastQueryInfo,
+    subject: Option<&BLAST_SequenceBlk>,
+    gap_align: Option<&mut BlastGapAlignStruct>,
+    score_params: Option<&BlastScoringParameters>,
+    _ext_params: Option<&BlastExtensionParameters>,
+    hit_params: Option<&BlastHitSavingParameters>,
+    _word_params: &BlastInitialWordParameters,
+    init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: *mut *mut BlastHSPList,
     gapped_stats: *mut BlastGappedStats,
     fence_hit: *mut Boolean,
@@ -818,23 +820,21 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     /* PHI does not support partial fetching at the moment. */
     debug_assert!(fence_hit.is_null());
 
-    if query.is_null()
-        || subject.is_null()
-        || gap_align.is_null()
-        || score_params.is_null()
-        || hit_params.is_null()
-        || init_hitlist.is_null()
-        || hsp_list_ptr.is_null()
-    {
+    let (Some(query), Some(subject), Some(gap_align), Some(score_params), Some(hit_params), Some(init_hitlist)) =
+        (query, subject, gap_align, score_params, hit_params, init_hitlist)
+    else {
+        return -1;
+    };
+    if hsp_list_ptr.is_null() {
         return -1;
     }
 
-    if (*init_hitlist).total == 0 {
+    if init_hitlist.total == 0 {
         return 0;
     }
 
-    hit_options = (*hit_params).options;
-    hsp_num_max = blast_hsp_num_max((*(*score_params).options).gapped_calculation, hit_options);
+    hit_options = hit_params.options;
+    hsp_num_max = blast_hsp_num_max((*score_params.options).gapped_calculation, &*hit_options);
 
     if (*hsp_list_ptr).is_null() {
         hsp_list = blast_hsp_list_new(hsp_num_max);
@@ -843,22 +843,22 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
         hsp_list = *hsp_list_ptr;
     }
 
-    num_patterns = (&(*query_info).pattern_info).as_ref().unwrap().num_patterns;
+    num_patterns = (&query_info.pattern_info).as_ref().unwrap().num_patterns;
 
     pattern_index = 0;
     while pattern_index < num_patterns {
         let query_pattern: SPHIPatternInfo =
-            (&(*query_info).pattern_info).as_ref().unwrap().occurrences[pattern_index as usize];
+            (&query_info.pattern_info).as_ref().unwrap().occurrences[pattern_index as usize];
         let q_pat_offset: u32 = query_pattern.offset as u32;
         let q_pat_length: u32 = query_pattern.length as u32;
 
         index = 0;
-        while index < (*init_hitlist).total {
+        while index < init_hitlist.total {
             let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
             let s_pat_offset: i32;
             let s_pat_length: i32;
 
-            init_hsp = (*init_hitlist).hsps().offset(index as isize);
+            init_hsp = init_hitlist.hsps().offset(index as isize);
             s_pat_offset = (*init_hsp).offsets.phi_offsets.s_start as i32;
             s_pat_length =
                 ((*init_hsp).offsets.phi_offsets.s_end - (*init_hsp).offsets.phi_offsets.s_start + 1) as i32;
@@ -868,9 +868,9 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
             }
 
             status = s_phi_gapped_alignment(
-                query,
+                &*query,
                 subject,
-                gap_align,
+                Some(gap_align),
                 score_params,
                 q_pat_offset as i32,
                 s_pat_offset,
@@ -884,26 +884,26 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
 
             /* PHI BLAST does not support query concatenation, so context is
             always 0. */
-            if (*gap_align).score >= (*hit_params).cutoff_score_min {
+            if gap_align.score >= hit_params.cutoff_score_min {
                 blast_hsp_init(
-                    (*gap_align).query_start,
-                    (*gap_align).query_stop,
-                    (*gap_align).subject_start,
-                    (*gap_align).subject_stop,
+                    gap_align.query_start,
+                    gap_align.query_stop,
+                    gap_align.subject_start,
+                    gap_align.subject_stop,
                     q_pat_offset as i32,
                     s_pat_offset,
                     0,
-                    (*query_info).contexts()[0].frame as i16,
-                    (*subject).frame,
-                    (*gap_align).score,
-                    Some(&mut (*gap_align).edit_script),
+                    query_info.contexts()[0].frame as i16,
+                    subject.frame,
+                    gap_align.score,
+                    Some(&mut gap_align.edit_script),
                     &raw mut new_hsp,
                 );
 
                 /* Save pattern index and subject length in the HSP structure. */
                 (*new_hsp).pat_info = Some(Box::new(SPHIHspInfo { index: pattern_index, length: s_pat_length }));
 
-                blast_hsp_list_save_hsp(hsp_list, new_hsp);
+                blast_hsp_list_save_hsp(&mut *hsp_list, new_hsp);
             }
             index += 1;
         }
@@ -911,7 +911,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     }
 
     /* Sort the HSP array by score */
-    blast_hsp_list_sort_by_score(hsp_list);
+    blast_hsp_list_sort_by_score(hsp_list.as_mut());
 
     *hsp_list_ptr = hsp_list;
     status
@@ -933,15 +933,15 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
 pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
     query: *mut u8,
     subject: *mut u8,
-    gap_align: *mut BlastGapAlignStruct,
-    score_params: *const BlastScoringParameters,
+    gap_align: Option<&mut BlastGapAlignStruct>,
+    score_params: Option<&BlastScoringParameters>,
     mut q_start: i32,
     mut s_start: i32,
     query_length: i32,
     subject_length: i32,
     q_pat_length: i32,
     s_pat_length: i32,
-    pattern_blk: *mut SPHIPatternSearchBlk,
+    pattern_blk: Option<&SPHIPatternSearchBlk>,
 ) -> i16 {
     let mut found_end: Boolean;
     let mut score_right: i32;
@@ -951,30 +951,32 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
     let status: i16 = 0;
     let mut pat_prelim_tback = GapPrelimEditBlock::default();
 
-    if gap_align.is_null() || score_params.is_null() || pattern_blk.is_null() {
+    let (Some(gap_align), Some(score_params), Some(pattern_blk)) = (gap_align, score_params, pattern_blk) else {
         return -1;
-    }
+    };
 
     gap_prelim_edit_block_reset(&mut (*gap_align).fwd_prelim_tback);
     gap_prelim_edit_block_reset(&mut (*gap_align).rev_prelim_tback);
 
     found_end = FALSE;
 
+    let mut prelim_tback = core::mem::take(&mut (*gap_align).rev_prelim_tback);
     score_left = blast_semi_gapped_align(
         query,
         subject,
         q_start,
         s_start,
-        &raw mut private_q_length,
-        &raw mut private_s_length,
-        Some(&mut (*gap_align).rev_prelim_tback),
-        gap_align,
+        &mut private_q_length,
+        &mut private_s_length,
+        Some(&mut prelim_tback),
+        &mut *gap_align,
         score_params,
         q_start,
         FALSE,
         TRUE,
         null_mut(),
     );
+    (*gap_align).rev_prelim_tback = prelim_tback;
     (*gap_align).query_start = q_start - private_q_length;
     (*gap_align).subject_start = s_start - private_s_length;
 
@@ -984,8 +986,8 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         q_pat_length,
         s_pat_length,
         &mut pat_prelim_tback,
-        (*score_params).options,
-        ptr(&(*(*gap_align).sbp).matrix),
+        &*score_params.options,
+        &*ptr(&(*(*gap_align).sbp).matrix),
         pattern_blk,
     );
 
@@ -1001,21 +1003,23 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
 
     if q_start < query_length && s_start < subject_length {
         found_end = TRUE;
+        let mut prelim_tback = core::mem::take(&mut (*gap_align).fwd_prelim_tback);
         score_right = blast_semi_gapped_align(
             query.offset(q_start as isize),
             subject.offset(s_start as isize),
             query_length - q_start - 1,
             subject_length - s_start - 1,
-            &raw mut private_q_length,
-            &raw mut private_s_length,
-            Some(&mut (*gap_align).fwd_prelim_tback),
-            gap_align,
+            &mut private_q_length,
+            &mut private_s_length,
+            Some(&mut prelim_tback),
+            &mut *gap_align,
             score_params,
             q_start,
             FALSE,
             FALSE,
             null_mut(),
         );
+        (*gap_align).fwd_prelim_tback = prelim_tback;
 
         (*gap_align).query_stop = q_start + private_q_length + 1;
         (*gap_align).subject_stop = s_start + private_s_length + 1;

@@ -41,7 +41,6 @@ pub struct SMBSpace {
 }
 
 /// All auxiliary memory needed for the greedy extension algorithm.
-#[derive(Clone)]
 pub struct SGreedyAlignMem {
     /// max distance to search
     pub max_dist: i32,
@@ -63,6 +62,36 @@ pub struct SGreedyAlignMem {
     /// local memory pool for
     /// SGreedyOffset structs
     pub space: Vec<SMBSpace>,
+}
+
+impl SGreedyAlignMem {
+    /// Lets the first rows point to their memory
+    pub fn set_rows(&mut self) {
+        let length = (2 * self.max_dist + 6) as usize;
+        for (row, memory) in self.last_seq2_off.iter_mut().zip(self.last_seq2_off_rows.chunks_mut(length)) {
+            *row = memory.as_mut_ptr();
+        }
+        for (row, memory) in self.last_seq2_off_affine.iter_mut().zip(self.last_seq2_off_affine_rows.chunks_mut(length)) {
+            *row = memory.as_mut_ptr();
+        }
+    }
+}
+
+impl Clone for SGreedyAlignMem {
+    fn clone(&self) -> Self {
+        let mut copy = SGreedyAlignMem {
+            last_seq2_off: self.last_seq2_off.clone(),
+            last_seq2_off_rows: self.last_seq2_off_rows.clone(),
+            max_score: self.max_score.clone(),
+            last_seq2_off_affine: self.last_seq2_off_affine.clone(),
+            last_seq2_off_affine_rows: self.last_seq2_off_affine_rows.clone(),
+            diag_bounds: self.diag_bounds.clone(),
+            space: self.space.clone(),
+            ..*self
+        };
+        copy.set_rows();
+        copy
+    }
 }
 
 /// Structure for locating high-scoring seeds for greedy alignment
@@ -120,7 +149,8 @@ pub fn s_get_mb_space(pool: &mut Vec<SMBSpace>, num_alloc: i32) -> *mut SGreedyO
     let start = pool[i].space_used as usize;
     pool[i].space_used += num_alloc;
 
-    pool[i].space_array[start..].as_mut_ptr()
+    // Not from a slice, which would end the use of the pointers given out before
+    pool[i].space_array.as_mut_ptr().wrapping_add(start)
 }
 
 /// Signal that a diagonal is invalid
@@ -146,10 +176,10 @@ pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_match(
     last_seq2_off: *mut *mut SGreedyOffset,
     diag_lower: *mut i32,
     diag_upper: *mut i32,
-    d: *mut i32,
+    d: &mut i32,
     diag: i32,
     op_cost: i32,
-    seq2_index: *mut i32,
+    seq2_index: &mut i32,
 ) -> EGapAlignOpType {
     let new_seq2_index: i32;
 
@@ -159,11 +189,11 @@ pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_match(
     if diag >= *diag_lower.offset((*d - op_cost) as isize)
         && diag <= *diag_upper.offset((*d - op_cost) as isize)
     {
-        new_seq2_index = (*(*last_seq2_off.offset((*d - op_cost) as isize)).offset(diag as isize)).match_off;
+        new_seq2_index = (*(*last_seq2_off.offset((*d - op_cost) as isize)).wrapping_offset(diag as isize)).match_off;
         if new_seq2_index
             >= MAX(
-                (*(*last_seq2_off.offset(*d as isize)).offset(diag as isize)).insert_off,
-                (*(*last_seq2_off.offset(*d as isize)).offset(diag as isize)).delete_off,
+                (*(*last_seq2_off.offset(*d as isize)).wrapping_offset(diag as isize)).insert_off,
+                (*(*last_seq2_off.offset(*d as isize)).wrapping_offset(diag as isize)).delete_off,
             )
         {
             *d -= op_cost;
@@ -171,13 +201,13 @@ pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_match(
             return eGapAlignSub;
         }
     }
-    if (*(*last_seq2_off.offset(*d as isize)).offset(diag as isize)).insert_off
-        > (*(*last_seq2_off.offset(*d as isize)).offset(diag as isize)).delete_off
+    if (*(*last_seq2_off.offset(*d as isize)).wrapping_offset(diag as isize)).insert_off
+        > (*(*last_seq2_off.offset(*d as isize)).wrapping_offset(diag as isize)).delete_off
     {
-        *seq2_index = (*(*last_seq2_off.offset(*d as isize)).offset(diag as isize)).insert_off;
+        *seq2_index = (*(*last_seq2_off.offset(*d as isize)).wrapping_offset(diag as isize)).insert_off;
         return eGapAlignIns;
     } else {
-        *seq2_index = (*(*last_seq2_off.offset(*d as isize)).offset(diag as isize)).delete_off;
+        *seq2_index = (*(*last_seq2_off.offset(*d as isize)).wrapping_offset(diag as isize)).delete_off;
         return eGapAlignDel;
     }
 }
@@ -202,7 +232,7 @@ pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_indel(
     last_seq2_off: *mut *mut SGreedyOffset,
     diag_lower: *mut i32,
     diag_upper: *mut i32,
-    d: *mut i32,
+    d: &mut i32,
     diag: i32,
     gap_open: i32,
     gap_extend: i32,
@@ -231,9 +261,9 @@ pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_indel(
     last_d = *d - gap_extend;
     if new_diag >= *diag_lower.offset(last_d as isize) && new_diag <= *diag_upper.offset(last_d as isize) {
         if ior_d == eGapAlignIns {
-            new_seq2_index = (*(*last_seq2_off.offset(last_d as isize)).offset(new_diag as isize)).insert_off;
+            new_seq2_index = (*(*last_seq2_off.offset(last_d as isize)).wrapping_offset(new_diag as isize)).insert_off;
         } else {
-            new_seq2_index = (*(*last_seq2_off.offset(last_d as isize)).offset(new_diag as isize)).delete_off;
+            new_seq2_index = (*(*last_seq2_off.offset(last_d as isize)).wrapping_offset(new_diag as isize)).delete_off;
         }
     } else {
         /* signal that no gap can be extended
@@ -247,7 +277,7 @@ pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_indel(
     last_d = *d - gap_open_extend;
     if new_diag >= *diag_lower.offset(last_d as isize)
         && new_diag <= *diag_upper.offset(last_d as isize)
-        && new_seq2_index < (*(*last_seq2_off.offset(last_d as isize)).offset(new_diag as isize)).match_off
+        && new_seq2_index < (*(*last_seq2_off.offset(last_d as isize)).wrapping_offset(new_diag as isize)).match_off
     {
         *d -= gap_open_extend;
         return eGapAlignSub;
@@ -276,27 +306,27 @@ pub unsafe extern "C-unwind" fn s_get_next_non_affine_tback(
     last_seq2_off: *mut *mut i32,
     d: i32,
     diag: i32,
-    seq2_index: *mut i32,
+    seq2_index: &mut i32,
 ) -> i32 {
     /* choose the traceback operation that results in the
     largest seq2 offset at this point, then compute the
     new diagonal that is implied by the operation */
-    if *(*last_seq2_off.offset((d - 1) as isize)).offset((diag - 1) as isize)
+    if *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((diag - 1) as isize)
         > MAX(
-            *(*last_seq2_off.offset((d - 1) as isize)).offset(diag as isize),
-            *(*last_seq2_off.offset((d - 1) as isize)).offset((diag + 1) as isize),
+            *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset(diag as isize),
+            *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((diag + 1) as isize),
         )
     {
-        *seq2_index = *(*last_seq2_off.offset((d - 1) as isize)).offset((diag - 1) as isize);
+        *seq2_index = *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((diag - 1) as isize);
         return diag - 1; /* gap in seq2 */
     }
-    if *(*last_seq2_off.offset((d - 1) as isize)).offset(diag as isize)
-        > *(*last_seq2_off.offset((d - 1) as isize)).offset((diag + 1) as isize)
+    if *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset(diag as isize)
+        > *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((diag + 1) as isize)
     {
-        *seq2_index = *(*last_seq2_off.offset((d - 1) as isize)).offset(diag as isize);
+        *seq2_index = *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset(diag as isize);
         return diag; /* match */
     }
-    *seq2_index = *(*last_seq2_off.offset((d - 1) as isize)).offset((diag + 1) as isize);
+    *seq2_index = *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((diag + 1) as isize);
     return diag + 1; /* gap in seq1 */
 }
 
@@ -496,13 +526,13 @@ pub unsafe fn blast_greedy_align(
     xdrop_threshold: i32,
     match_cost: i32,
     mismatch_cost: i32,
-    seq1_align_len: *mut i32,
-    seq2_align_len: *mut i32,
+    seq1_align_len: &mut i32,
+    seq2_align_len: &mut i32,
     aux_data: &mut SGreedyAlignMem,
     mut edit_block: Option<&mut GapPrelimEditBlock>,
     rem: u8,
     fence_hit: *mut Boolean,
-    seed: *mut SGreedySeed,
+    seed: &mut SGreedySeed,
 ) -> i32 {
     let mut seq1_index: i32;
     let mut seq2_index: i32;
@@ -575,10 +605,10 @@ pub unsafe fn blast_greedy_align(
         *seq2_align_len = index;
         seq1_index = index;
 
-        (*seed).start_q = 0;
-        (*seed).start_s = 0;
+        seed.start_q = 0;
+        seed.start_s = 0;
         longest_match_run = index;
-        (*seed).match_length = longest_match_run;
+        seed.match_length = longest_match_run;
 
         if index == len1 || index == len2 {
             /* Return the number of differences, which is zero here */
@@ -605,7 +635,7 @@ pub unsafe fn blast_greedy_align(
         }
 
         /* fill in the initial offsets of the distance matrix */
-        *(*last_seq2_off.add(0)).offset(diag_origin as isize) = seq1_index;
+        *(*last_seq2_off.add(0)).wrapping_offset(diag_origin as isize) = seq1_index;
         *max_score.add(0) = seq1_index * match_cost;
         diag_lower = diag_origin - 1;
         diag_upper = diag_origin + 1;
@@ -627,10 +657,10 @@ pub unsafe fn blast_greedy_align(
             are not in the range (diag_lower,diag_upper).
             These will serve as sentinel values for the
             inner loop */
-            *(*last_seq2_off.offset((d - 1) as isize)).offset((diag_lower - 1) as isize) = kInvalidOffset;
-            *(*last_seq2_off.offset((d - 1) as isize)).offset(diag_lower as isize) = kInvalidOffset;
-            *(*last_seq2_off.offset((d - 1) as isize)).offset(diag_upper as isize) = kInvalidOffset;
-            *(*last_seq2_off.offset((d - 1) as isize)).offset((diag_upper + 1) as isize) = kInvalidOffset;
+            *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((diag_lower - 1) as isize) = kInvalidOffset;
+            *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset(diag_lower as isize) = kInvalidOffset;
+            *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset(diag_upper as isize) = kInvalidOffset;
+            *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((diag_upper + 1) as isize) = kInvalidOffset;
 
             /* compute the score for distance d that corresponds to
             the X-dropoff criterion */
@@ -650,11 +680,11 @@ pub unsafe fn blast_greedy_align(
                 Note that this requires kInvalidOffset+1 to be smaller
                 than any valid offset into seq2, i.e. to be negative */
                 seq2_index = MAX(
-                    *(*last_seq2_off.offset((d - 1) as isize)).offset((k + 1) as isize),
-                    *(*last_seq2_off.offset((d - 1) as isize)).offset(k as isize),
+                    *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((k + 1) as isize),
+                    *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset(k as isize),
                 ) + 1;
                 seq2_index =
-                    MAX(seq2_index, *(*last_seq2_off.offset((d - 1) as isize)).offset((k - 1) as isize));
+                    MAX(seq2_index, *(*last_seq2_off.offset((d - 1) as isize)).wrapping_offset((k - 1) as isize));
                 seq1_index = seq2_index + k - diag_origin;
 
                 if seq2_index < 0 || seq1_index + seq2_index < xdrop_score {
@@ -664,7 +694,7 @@ pub unsafe fn blast_greedy_align(
                     if k == diag_lower {
                         diag_lower += 1;
                     } else {
-                        *(*last_seq2_off.offset(d as isize)).offset(k as isize) = kInvalidOffset;
+                        *(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize) = kInvalidOffset;
                     }
                     k += 1;
                     continue;
@@ -682,17 +712,17 @@ pub unsafe fn blast_greedy_align(
                 }
 
                 if index > longest_match_run {
-                    (*seed).start_q = seq1_index;
-                    (*seed).start_s = seq2_index;
+                    seed.start_q = seq1_index;
+                    seed.start_s = seq2_index;
                     longest_match_run = index;
-                    (*seed).match_length = longest_match_run;
+                    seed.match_length = longest_match_run;
                 }
                 seq1_index += index;
                 seq2_index += index;
 
                 /* set the new largest seq2 offset that achieves
                 distance d on diagonal k */
-                *(*last_seq2_off.offset(d as isize)).offset(k as isize) = seq2_index;
+                *(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize) = seq2_index;
 
                 /* since all values of k are constrained to have the
                 same distance d, the value of k which maximizes the
@@ -769,7 +799,7 @@ pub unsafe fn blast_greedy_align(
 
                 /* move the origin for this row backwards */
                 *last_seq2_off.offset((d + 1) as isize) =
-                    (*last_seq2_off.offset((d + 1) as isize)).offset(-(diag_lower as isize)).add(2);
+                    (*last_seq2_off.offset((d + 1) as isize)).wrapping_offset(-(diag_lower as isize)).wrapping_add(2);
             }
             d += 1;
         } /* end loop over distinct distances */
@@ -798,7 +828,7 @@ pub unsafe fn blast_greedy_align(
             /* retrieve the value of the diagonal after the next
             traceback operation. best_diag starts off with the
             value computed during the alignment process */
-            new_diag = s_get_next_non_affine_tback(last_seq2_off, d, best_diag, &raw mut new_seq2_index);
+            new_diag = s_get_next_non_affine_tback(last_seq2_off, d, best_diag, &mut new_seq2_index);
 
             if new_diag == best_diag {
                 /* same diagonal: issue a group of substitutions */
@@ -831,7 +861,7 @@ pub unsafe fn blast_greedy_align(
         gap_prelim_edit_block_add(
             edit_block,
             eGapAlignSub,
-            *(*last_seq2_off.add(0)).offset(diag_origin as isize),
+            *(*last_seq2_off.add(0)).wrapping_offset(diag_origin as isize),
         );
     }
 
@@ -870,13 +900,13 @@ pub unsafe fn blast_affine_greedy_align(
     mut mismatch_score: i32,
     mut in_gap_open: i32,
     mut in_gap_extend: i32,
-    seq1_align_len: *mut i32,
-    seq2_align_len: *mut i32,
+    seq1_align_len: &mut i32,
+    seq2_align_len: &mut i32,
     aux_data: &mut SGreedyAlignMem,
     edit_block: Option<&mut GapPrelimEditBlock>,
     rem: u8,
     fence_hit: *mut Boolean,
-    seed: *mut SGreedySeed,
+    seed: &mut SGreedySeed,
 ) -> i32 {
     let mut seq1_index: i32;
     let mut seq2_index: i32;
@@ -1006,10 +1036,10 @@ pub unsafe fn blast_affine_greedy_align(
     *seq2_align_len = index;
     seq1_index = index;
 
-    (*seed).start_q = 0;
-    (*seed).start_s = 0;
+    seed.start_q = 0;
+    seed.start_s = 0;
     longest_match_run = index;
-    (*seed).match_length = longest_match_run;
+    seed.match_length = longest_match_run;
 
     if index == len1 || index == len2 {
         /* return the score of the run of matches */
@@ -1058,9 +1088,9 @@ pub unsafe fn blast_affine_greedy_align(
 
     /* fill in the statistics for distance zero, i.e. the initial
     run of exact matches */
-    (*(*last_seq2_off.add(0)).offset(diag_origin as isize)).match_off = seq1_index;
-    (*(*last_seq2_off.add(0)).offset(diag_origin as isize)).insert_off = kInvalidOffset;
-    (*(*last_seq2_off.add(0)).offset(diag_origin as isize)).delete_off = kInvalidOffset;
+    (*(*last_seq2_off.add(0)).wrapping_offset(diag_origin as isize)).match_off = seq1_index;
+    (*(*last_seq2_off.add(0)).wrapping_offset(diag_origin as isize)).insert_off = kInvalidOffset;
+    (*(*last_seq2_off.add(0)).wrapping_offset(diag_origin as isize)).delete_off = kInvalidOffset;
     *max_score.add(0) = seq1_index * match_score;
     *diag_lower.add(0) = diag_origin;
     *diag_upper.add(0) = diag_origin;
@@ -1109,7 +1139,7 @@ pub unsafe fn blast_affine_greedy_align(
                 && k + 1 >= *diag_lower.offset((d - gap_open_extend) as isize)
             {
                 seq2_index = (*(*last_seq2_off.offset((d - gap_open_extend) as isize))
-                    .offset((k + 1) as isize))
+                    .wrapping_offset((k + 1) as isize))
                 .match_off;
             }
 
@@ -1118,19 +1148,19 @@ pub unsafe fn blast_affine_greedy_align(
             if k + 1 <= *diag_upper.offset((d - gap_extend) as isize)
                 && k + 1 >= *diag_lower.offset((d - gap_extend) as isize)
                 && seq2_index
-                    < (*(*last_seq2_off.offset((d - gap_extend) as isize)).offset((k + 1) as isize))
+                    < (*(*last_seq2_off.offset((d - gap_extend) as isize)).wrapping_offset((k + 1) as isize))
                         .delete_off
             {
                 seq2_index =
-                    (*(*last_seq2_off.offset((d - gap_extend) as isize)).offset((k + 1) as isize)).delete_off;
+                    (*(*last_seq2_off.offset((d - gap_extend) as isize)).wrapping_offset((k + 1) as isize)).delete_off;
             }
 
             /* save the index; if it was valid, a deletion
             (= gap in seq1) means seq2 offset slips by one */
             if seq2_index == kInvalidOffset {
-                (*(*last_seq2_off.offset(d as isize)).offset(k as isize)).delete_off = kInvalidOffset;
+                (*(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize)).delete_off = kInvalidOffset;
             } else {
-                (*(*last_seq2_off.offset(d as isize)).offset(k as isize)).delete_off = seq2_index + 1;
+                (*(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize)).delete_off = seq2_index + 1;
             }
 
             /* repeat the process assuming a gap is opened or
@@ -1140,32 +1170,32 @@ pub unsafe fn blast_affine_greedy_align(
                 && k - 1 >= *diag_lower.offset((d - gap_open_extend) as isize)
             {
                 seq2_index = (*(*last_seq2_off.offset((d - gap_open_extend) as isize))
-                    .offset((k - 1) as isize))
+                    .wrapping_offset((k - 1) as isize))
                 .match_off;
             }
             if k - 1 <= *diag_upper.offset((d - gap_extend) as isize)
                 && k - 1 >= *diag_lower.offset((d - gap_extend) as isize)
                 && seq2_index
-                    < (*(*last_seq2_off.offset((d - gap_extend) as isize)).offset((k - 1) as isize))
+                    < (*(*last_seq2_off.offset((d - gap_extend) as isize)).wrapping_offset((k - 1) as isize))
                         .insert_off
             {
                 seq2_index =
-                    (*(*last_seq2_off.offset((d - gap_extend) as isize)).offset((k - 1) as isize)).insert_off;
+                    (*(*last_seq2_off.offset((d - gap_extend) as isize)).wrapping_offset((k - 1) as isize)).insert_off;
             }
-            (*(*last_seq2_off.offset(d as isize)).offset(k as isize)).insert_off = seq2_index;
+            (*(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize)).insert_off = seq2_index;
 
             /* Compare the greater of the two previous answers with
             the offset associated with a match on diagonal k. */
             seq2_index = MAX(
-                (*(*last_seq2_off.offset(d as isize)).offset(k as isize)).insert_off,
-                (*(*last_seq2_off.offset(d as isize)).offset(k as isize)).delete_off,
+                (*(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize)).insert_off,
+                (*(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize)).delete_off,
             );
             if k <= *diag_upper.offset((d - op_cost) as isize)
                 && k >= *diag_lower.offset((d - op_cost) as isize)
             {
                 seq2_index = MAX(
                     seq2_index,
-                    (*(*last_seq2_off.offset((d - op_cost) as isize)).offset(k as isize)).match_off + 1,
+                    (*(*last_seq2_off.offset((d - op_cost) as isize)).wrapping_offset(k as isize)).match_off + 1,
                 );
             }
 
@@ -1180,7 +1210,7 @@ pub unsafe fn blast_affine_greedy_align(
                 if k == curr_diag_lower {
                     curr_diag_lower += 1;
                 } else {
-                    (*(*last_seq2_off.offset(d as isize)).offset(k as isize)).match_off = kInvalidOffset;
+                    (*(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize)).match_off = kInvalidOffset;
                 }
                 k += 1;
                 continue;
@@ -1199,10 +1229,10 @@ pub unsafe fn blast_affine_greedy_align(
             }
 
             if index > longest_match_run {
-                (*seed).start_q = seq1_index;
-                (*seed).start_s = seq2_index;
+                seed.start_q = seq1_index;
+                seed.start_s = seq2_index;
                 longest_match_run = index;
-                (*seed).match_length = longest_match_run;
+                seed.match_length = longest_match_run;
             }
             seq1_index += index;
             seq2_index += index;
@@ -1211,7 +1241,7 @@ pub unsafe fn blast_affine_greedy_align(
             same distance d, the value of k which maximizes the
             alignment score is the one that covers the most
             of seq1 and seq2 */
-            (*(*last_seq2_off.offset(d as isize)).offset(k as isize)).match_off = seq2_index;
+            (*(*last_seq2_off.offset(d as isize)).wrapping_offset(k as isize)).match_off = seq2_index;
             if seq1_index + seq2_index > curr_extent {
                 curr_extent = seq1_index + seq2_index;
                 curr_seq2_index = seq2_index;
@@ -1334,10 +1364,10 @@ pub unsafe fn blast_affine_greedy_align(
                     last_seq2_off,
                     diag_lower,
                     diag_upper,
-                    &raw mut d,
+                    &mut d,
                     best_diag,
                     op_cost,
-                    &raw mut new_seq2_index,
+                    &mut new_seq2_index,
                 );
 
                 debug_assert!(seq2_index > new_seq2_index);
@@ -1350,7 +1380,7 @@ pub unsafe fn blast_affine_greedy_align(
                     last_seq2_off,
                     diag_lower,
                     diag_upper,
-                    &raw mut d,
+                    &mut d,
                     best_diag,
                     gap_open,
                     gap_extend,
@@ -1364,7 +1394,7 @@ pub unsafe fn blast_affine_greedy_align(
                     last_seq2_off,
                     diag_lower,
                     diag_upper,
-                    &raw mut d,
+                    &mut d,
                     best_diag,
                     gap_open,
                     gap_extend,
@@ -1379,7 +1409,7 @@ pub unsafe fn blast_affine_greedy_align(
         gap_prelim_edit_block_add(
             edit_block,
             eGapAlignSub,
-            (*(*last_seq2_off.add(0)).offset(diag_origin as isize)).match_off,
+            (*(*last_seq2_off.add(0)).wrapping_offset(diag_origin as isize)).match_off,
         );
     }
 

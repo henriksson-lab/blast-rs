@@ -356,11 +356,11 @@ pub fn s_link_hsp_struct_reset(lhsp: &mut LinkHSPStruct, hsp: &mut BlastHSP) {
 /// @return 0 if linking succeeded, nonzero otherwise
 pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     program_number: EBlastProgramType,
-    hsp_list: *mut BlastHSPList,
-    query_info: *const BlastQueryInfo,
+    hsp_list: Option<&BlastHSPList>,
+    query_info: &BlastQueryInfo,
     mut subject_length: i32,
-    sbp: *const BlastScoreBlk,
-    link_hsp_params: *const BlastLinkHSPParameters,
+    sbp: &BlastScoreBlk,
+    link_hsp_params: &BlastLinkHSPParameters,
     gapped_calculation: Boolean,
 ) -> i16 {
     /// HSPs that are tested at once
@@ -407,13 +407,13 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let mut query_context: i32; /* AM: to support query concatenation. */
     let k_translated_query: Boolean = blast_query_is_translated(program_number);
 
-    if hsp_list.is_null() {
+    let Some(hsp_list) = hsp_list else {
         return -1;
-    }
+    };
 
-    hsp_array = (*hsp_list).hsps_ptr();
+    hsp_array = hsp_list.hsps_ptr();
 
-    lh_helper_size = MAX(1024, (*hsp_list).hspcnt + 5);
+    lh_helper_size = MAX(1024, hsp_list.hspcnt + 5);
     let mut helpers = vec![LinkHelpStruct::default(); lh_helper_size as usize];
     let lh_helper = helpers.as_mut_ptr();
     /* q_off_trim, s_off_trim and sum[0] of lh_helper once more, each in one piece, for the loop over H2 (not in the original) */
@@ -423,18 +423,18 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let sums: *mut i32 = s_offs.add(lh_helper_size as usize);
 
     if gapped_calculation != 0 {
-        kbp = (*sbp).kbp_gap;
+        kbp = sbp.kbp_gap;
     } else {
-        kbp = (*sbp).kbp;
+        kbp = sbp.kbp;
     }
 
-    total_number_of_hsps = (*hsp_list).hspcnt;
+    total_number_of_hsps = hsp_list.hspcnt;
 
     /* For RPS BLAST the contexts are those of the profiles, but the blocks those of the queries. C reads past their end. All valid ones
     are equal, so the first is used, as in Blast_HSPListGetEvalues. */
     let mut rps_kbp: Vec<*mut Blast_KarlinBlk> = Vec::new();
     if program_number == eBlastTypeRpsBlast || program_number == eBlastTypeRpsTblastn {
-        let blocks = core::slice::from_raw_parts(kbp, (*sbp).number_of_contexts as usize);
+        let blocks = core::slice::from_raw_parts(kbp, sbp.number_of_contexts as usize);
         let valid = blocks.iter().copied().find(|block| !block.is_null()).unwrap_or(null_mut());
         if valid.is_null() {
             return -1;
@@ -447,10 +447,10 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     number_of_hsps = total_number_of_hsps;
 
     /* For convenience, include overlap size into the gap size */
-    window_size = (*link_hsp_params).gap_size + (*link_hsp_params).overlap_size + 1;
-    trim_size = ((*link_hsp_params).overlap_size + 1) / 2;
-    gap_prob = (*link_hsp_params).gap_prob;
-    gap_decay_rate = (*link_hsp_params).gap_decay_rate;
+    window_size = link_hsp_params.gap_size + link_hsp_params.overlap_size + 1;
+    trim_size = (link_hsp_params.overlap_size + 1) / 2;
+    gap_prob = link_hsp_params.gap_prob;
+    gap_decay_rate = link_hsp_params.gap_decay_rate;
 
     if blast_subject_is_translated(program_number) != 0 {
         num_subject_frames = NUM_STRANDS;
@@ -474,16 +474,16 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbn(&*(**a).hsp, &*(**b).hsp));
     }
 
-    cutoff[0] = (*link_hsp_params).cutoff_small_gap;
-    cutoff[1] = (*link_hsp_params).cutoff_big_gap;
+    cutoff[0] = link_hsp_params.cutoff_small_gap;
+    cutoff[1] = link_hsp_params.cutoff_big_gap;
 
     ignore_small_gaps = (cutoff[0] == 0) as Boolean;
 
     /* If query is nucleotide, it has 2 strands that should be separated. */
     if blast_query_is_nucleotide(program_number) != 0 {
-        num_query_frames = NUM_STRANDS * (*query_info).num_queries;
+        num_query_frames = NUM_STRANDS * query_info.num_queries;
     } else {
-        num_query_frames = (*query_info).num_queries;
+        num_query_frames = query_info.num_queries;
     }
 
     let mut frame_starts = vec![null_mut::<LinkHSPStruct>(); (num_subject_frames * num_query_frames) as usize];
@@ -551,8 +551,8 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         (**hp_frame_start.offset(frame_index as isize)).prev = hp_start;
         number_of_hsps = *hp_frame_number.offset(frame_index as isize);
         query_context = (*(*(*hp_start).next).hsp).context;
-        length_adjustment = (*query_info).contexts()[query_context as usize].length_adjustment;
-        query_length = (*query_info).contexts()[query_context as usize].query_length;
+        length_adjustment = query_info.contexts()[query_context as usize].length_adjustment;
+        query_length = query_info.contexts()[query_context as usize].query_length;
         query_length = MAX(query_length - length_adjustment, 1);
         subject_length = subject_length_orig; /* in nucleotides even for tblast[nx] */
         /* If subject is translated, length adjustment is given in nucleotide
@@ -970,7 +970,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     (*best[0]).hsp_link.xsum[0],
                     query_length,
                     subject_length,
-                    (*query_info).contexts()[query_context as usize].eff_searchsp,
+                    query_info.contexts()[query_context as usize].eff_searchsp,
                     blast_gap_decay_divisor(gap_decay_rate, (*best[0]).hsp_link.num[0] as u32),
                 );
 
@@ -991,7 +991,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     (*best[1]).hsp_link.xsum[1],
                     query_length,
                     subject_length,
-                    (*query_info).contexts()[query_context as usize].eff_searchsp,
+                    query_info.contexts()[query_context as usize].eff_searchsp,
                     blast_gap_decay_divisor(gap_decay_rate, (*best[1]).hsp_link.num[1] as u32),
                 );
 
@@ -1017,7 +1017,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     (*best[1]).hsp_link.xsum[1],
                     query_length,
                     subject_length,
-                    (*query_info).contexts()[query_context as usize].eff_searchsp,
+                    query_info.contexts()[query_context as usize].eff_searchsp,
                     blast_gap_decay_divisor(gap_decay_rate, (*best[1]).hsp_link.num[1] as u32),
                 );
                 ordering_method = eLinkLargeGaps;
@@ -1162,8 +1162,8 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     but first_hsp contains the first one. */
     index = 0;
     h = first_hsp;
-    while index < (*hsp_list).hspcnt {
-        *(*hsp_list).hsps_ptr().offset(index as isize) = (*h).hsp;
+    while index < hsp_list.hspcnt {
+        *hsp_list.hsps_ptr().offset(index as isize) = (*h).hsp;
         h = (*h).next;
         index += 1;
     }
@@ -1198,12 +1198,12 @@ pub struct BlastLinkedHSPSet {
 /// @return E-value of all the HSPs together
 pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
     program_number: EBlastProgramType,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     subject_length: i32,
-    link_hsp_params: *const BlastLinkHSPParameters,
-    head_hsp: *mut BlastLinkedHSPSet,
-    new_hsp: *mut BlastLinkedHSPSet,
-    sum_score: *mut f64,
+    link_hsp_params: &BlastLinkHSPParameters,
+    head_hsp: &BlastLinkedHSPSet,
+    new_hsp: &BlastLinkedHSPSet,
+    sum_score: &mut f64,
 ) -> f64 {
     let gap_decay_rate: f64;
     let sum_evalue: f64;
@@ -1211,7 +1211,7 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
     let mut subject_eff_length: i32;
     let query_eff_length: i32;
     let len_adj: i32;
-    let context: i32 = (*(*head_hsp).hsp).context;
+    let context: i32 = (*head_hsp.hsp).context;
     let query_window_size: i32;
     let subject_window_size: i32;
 
@@ -1220,20 +1220,20 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
     subject_eff_length =
         if blast_subject_is_translated(program_number) != 0 { subject_length / 3 } else { subject_length };
 
-    gap_decay_rate = (*link_hsp_params).gap_decay_rate;
+    gap_decay_rate = link_hsp_params.gap_decay_rate;
 
-    num = ((*(*head_hsp).hsp).num + (*(*new_hsp).hsp).num) as i16;
+    num = ((*head_hsp.hsp).num + (*new_hsp.hsp).num) as i16;
 
-    len_adj = (*query_info).contexts()[context as usize].length_adjustment;
+    len_adj = query_info.contexts()[context as usize].length_adjustment;
 
-    query_eff_length = MAX((*query_info).contexts()[context as usize].query_length - len_adj, 1);
+    query_eff_length = MAX(query_info.contexts()[context as usize].query_length - len_adj, 1);
 
     subject_eff_length = MAX(subject_eff_length - len_adj, 1);
 
-    *sum_score = (*new_hsp).sum_score + (*head_hsp).sum_score;
+    *sum_score = new_hsp.sum_score + head_hsp.sum_score;
 
-    query_window_size = (*link_hsp_params).overlap_size + (*link_hsp_params).gap_size + 1;
-    subject_window_size = (*link_hsp_params).overlap_size + (*link_hsp_params).longest_intron + 1;
+    query_window_size = link_hsp_params.overlap_size + link_hsp_params.gap_size + 1;
+    subject_window_size = link_hsp_params.overlap_size + link_hsp_params.longest_intron + 1;
 
     sum_evalue = blast_uneven_gap_sum_e(
         query_window_size,
@@ -1242,7 +1242,7 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
         *sum_score,
         query_eff_length,
         subject_eff_length,
-        (*query_info).contexts()[context as usize].eff_searchsp,
+        query_info.contexts()[context as usize].eff_searchsp,
         blast_gap_decay_divisor(gap_decay_rate, num as u32),
     );
 
@@ -1487,14 +1487,17 @@ pub unsafe extern "C-unwind" fn s_combine_linked_hsp_sets(
 pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
     hsp_set1: *mut BlastLinkedHSPSet,
     mut hsp_set2: *mut BlastLinkedHSPSet,
-    link_hsp_params: *const BlastLinkHSPParameters,
+    link_hsp_params: Option<&BlastLinkHSPParameters>,
     program: EBlastProgramType,
 ) -> Boolean {
     let mut gap_s: i32;
     let mut gap_q: i32;
     let overlap: i32;
 
-    if hsp_set1.is_null() || hsp_set2.is_null() || link_hsp_params.is_null() {
+    let Some(link_hsp_params) = link_hsp_params else {
+        return FALSE;
+    };
+    if hsp_set1.is_null() || hsp_set2.is_null() {
         return FALSE;
     }
 
@@ -1531,17 +1534,17 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
 
     /* Maximal gap size in
     subject */
-    gap_s = (*link_hsp_params).longest_intron;
-    gap_q = (*link_hsp_params).gap_size; /* Maximal gap size in query */
+    gap_s = link_hsp_params.longest_intron;
+    gap_q = link_hsp_params.gap_size; /* Maximal gap size in query */
 
     /* Maximal overlap size in
     query or subject */
-    overlap = (*link_hsp_params).overlap_size;
+    overlap = link_hsp_params.overlap_size;
 
     /* swap gap_s and gap_q if blastx */
     if program == eBlastTypeBlastx {
-        gap_s = (*link_hsp_params).gap_size;
-        gap_q = (*link_hsp_params).longest_intron;
+        gap_s = link_hsp_params.gap_size;
+        gap_q = link_hsp_params.longest_intron;
     }
 
     for neighbors in merged_hsps.windows(2) {
@@ -1656,10 +1659,10 @@ pub unsafe fn s_linked_hsp_set_array_index_query_ends(hsp_array: &[*mut BlastLin
 pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     program: EBlastProgramType,
     hsp_list: *mut BlastHSPList,
-    query_info: *const BlastQueryInfo,
+    query_info: Option<&BlastQueryInfo>,
     subject_length: i32,
-    sbp: *const BlastScoreBlk,
-    link_hsp_params: *const BlastLinkHSPParameters,
+    sbp: Option<&BlastScoreBlk>,
+    link_hsp_params: Option<&BlastLinkHSPParameters>,
     gapped_calculation: Boolean,
 ) -> i16 {
     let hsp_array: *mut *mut BlastHSP;
@@ -1677,9 +1680,9 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     let kbp_array: *mut *mut Blast_KarlinBlk;
 
     /* Check input arguments. */
-    if link_hsp_params.is_null() || sbp.is_null() || query_info.is_null() {
+    let (Some(query_info), Some(sbp), Some(link_hsp_params)) = (query_info, sbp, link_hsp_params) else {
         return -1;
-    }
+    };
 
     /* If HSP list is not available or has <= 1 HSPs, there is nothing to do. */
     if hsp_list.is_null() || (*hsp_list).hspcnt <= 1 {
@@ -1687,16 +1690,16 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     }
 
     if gapped_calculation != 0 {
-        kbp_array = (*sbp).kbp_gap;
+        kbp_array = sbp.kbp_gap;
     } else {
-        kbp_array = (*sbp).kbp;
+        kbp_array = sbp.kbp;
     }
 
     /* max gap size in query */
     gap_size = if program == eBlastTypeBlastx {
-        (*link_hsp_params).longest_intron
+        link_hsp_params.longest_intron
     } else {
-        (*link_hsp_params).gap_size
+        link_hsp_params.gap_size
     };
 
     hspcnt = (*hsp_list).hspcnt;
@@ -1788,19 +1791,19 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
                 continue;
             }
 
-            if s_linked_hsp_sets_admissible(head_hsp, lhsp, link_hsp_params, program) != 0 {
+            if s_linked_hsp_sets_admissible(head_hsp, lhsp, Some(link_hsp_params), program) != 0 {
                 let evalue: f64;
                 let mut sum_score: f64 = 0.0;
                 /* Check if the e-value for the new combined HSP set is better
                 than for the previously obtained set. */
                 evalue = s_sum_hsp_evalue(
                     program,
-                    query_info,
+                    &*query_info,
                     subject_length,
                     link_hsp_params,
-                    head_hsp,
-                    lhsp,
-                    &raw mut sum_score,
+                    &*head_hsp,
+                    &*lhsp,
+                    &mut sum_score,
                 );
                 if evalue < MIN(best_evalue, (*(*lhsp).hsp).evalue) {
                     best_hsp = lhsp;
@@ -1826,34 +1829,36 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
 /// see description in link_hsps.h
 pub unsafe extern "C-unwind" fn blast_link_hsps(
     program_number: EBlastProgramType,
-    hsp_list: *mut BlastHSPList,
-    query_info: *const BlastQueryInfo,
+    hsp_list: Option<&mut BlastHSPList>,
+    query_info: &BlastQueryInfo,
     subject_length: i32,
-    sbp: *const BlastScoreBlk,
-    link_hsp_params: *const BlastLinkHSPParameters,
+    sbp: &BlastScoreBlk,
+    link_hsp_params: &BlastLinkHSPParameters,
     gapped_calculation: Boolean,
 ) -> i16 {
     let mut index: i32;
 
-    if hsp_list.is_null() || (*hsp_list).hspcnt == 0 {
+    let Some(hsp_list) = hsp_list else {
+        return 0;
+    };
+    if hsp_list.hspcnt == 0 {
         return 0;
     }
 
-    debug_assert!(!link_hsp_params.is_null());
 
     /* Remove any information on number of linked HSPs from previous
     linking. */
     index = 0;
-    while index < (*hsp_list).hspcnt {
-        (**(*hsp_list).hsps_ptr().offset(index as isize)).num = 1;
+    while index < hsp_list.hspcnt {
+        (**hsp_list.hsps_ptr().offset(index as isize)).num = 1;
         index += 1;
     }
 
     /* Link up the HSP's for this hsp_list. */
-    if (*link_hsp_params).longest_intron <= 0 {
+    if link_hsp_params.longest_intron <= 0 {
         s_blast_even_gap_link_hs_ps(
             program_number,
-            hsp_list,
+            Some(hsp_list),
             query_info,
             subject_length,
             sbp,
@@ -1863,7 +1868,7 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
     /* The HSP's may be in a different order than they were before,
     but hsp contains the first one. */
     } else {
-        blast_hsp_list_adjust_odd_blastn_scores(hsp_list, gapped_calculation, sbp);
+        blast_hsp_list_adjust_odd_blastn_scores(Some(hsp_list), gapped_calculation, sbp);
         /* Calculate individual HSP e-values first - they'll be needed to
         compare with sum e-values. Use decay rate to compensate for
         multiple tests. */
@@ -1879,30 +1884,30 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
             gapped_calculation,
             FALSE,
             sbp,
-            (*link_hsp_params).gap_decay_rate,
+            link_hsp_params.gap_decay_rate,
             1.0,
         );
 
         s_blast_uneven_gap_link_hs_ps(
             program_number,
             hsp_list,
-            query_info,
+            Some(query_info),
             subject_length,
-            sbp,
-            link_hsp_params,
+            Some(sbp),
+            Some(link_hsp_params),
             gapped_calculation,
         );
     }
 
     /* Sort the HSP array by score */
-    blast_hsp_list_sort_by_score(hsp_list);
+    blast_hsp_list_sort_by_score(Some(hsp_list));
 
     /* Find and fill the best e-value */
-    (*hsp_list).best_evalue = (**(*hsp_list).hsps_ptr().add(0)).evalue;
+    hsp_list.best_evalue = (**hsp_list.hsps_ptr().add(0)).evalue;
     index = 1;
-    while index < (*hsp_list).hspcnt {
-        if (**(*hsp_list).hsps_ptr().offset(index as isize)).evalue < (*hsp_list).best_evalue {
-            (*hsp_list).best_evalue = (**(*hsp_list).hsps_ptr().offset(index as isize)).evalue;
+    while index < hsp_list.hspcnt {
+        if (**hsp_list.hsps_ptr().offset(index as isize)).evalue < hsp_list.best_evalue {
+            hsp_list.best_evalue = (**hsp_list.hsps_ptr().offset(index as isize)).evalue;
         }
         index += 1;
     }
