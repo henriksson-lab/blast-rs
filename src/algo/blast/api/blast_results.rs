@@ -1,7 +1,6 @@
 //! algo/blast/api/blast_results: the results of a search.
 //!
 //! Objects of `CSearchResults` are shared by `Rc`, and like the original's can be changed by all who have one.
-use super::blast_aux::CSPHIQueryInfo;
 use super::blast_exception::CBlastException;
 use super::blast_types::*;
 use super::core_ref::*;
@@ -137,7 +136,7 @@ pub struct CSearchResults {
     /// RID.
     m_RID: RefCell<string>,
     /// PHI-BLAST information.
-    m_PhiQueryInfo: Option<CSPHIQueryInfo>,
+    m_PhiQueryInfo: Option<SPHIQueryInfo>,
 }
 
 impl CSearchResults {
@@ -151,7 +150,7 @@ impl CSearchResults {
             m_SubjectMasks: RefCell::default(),
             m_AncillaryData: ancillary_data,
             m_RID: RefCell::default(),
-            m_PhiQueryInfo: phi_query_info.map(|info| info.copy()),
+            m_PhiQueryInfo: phi_query_info.map(|info| SPHIQueryInfo::clone(&info)),
         }
     }
 
@@ -254,7 +253,7 @@ impl CSearchResults {
 
     /// Accessor for the pattern information
     pub fn get_phi_query_info(&self) -> Option<CCoreRef<'_, SPHIQueryInfo>> {
-        self.m_PhiQueryInfo.as_ref()?.view()
+        self.m_PhiQueryInfo.as_ref().map(CCoreRef::from)
     }
 
     /// Trims the number of subjects to at most `max_size`

@@ -1,4 +1,5 @@
 //! algo/blast/api/blast_nucl_options: options of blastn and megablast.
+use crate::algo::blast::core::c_array::CText;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_options::EAPILocality;
 use super::blast_types::*;
@@ -62,7 +63,7 @@ impl CBlastNucleotideOptionsHandle {
         Ok(retval)
     }
 
-    pub fn get_repeat_filtering_db(&self) -> Option<&CStr> {
+    pub fn get_repeat_filtering_db(&self) -> Option<CText> {
         self.m_Opts.get_repeat_filtering_db()
     }
 
@@ -70,7 +71,7 @@ impl CBlastNucleotideOptionsHandle {
         self.m_Opts.set_repeat_filtering_db(db)
     }
 
-    pub fn get_window_masker_database(&self) -> Option<&CStr> {
+    pub fn get_window_masker_database(&self) -> Option<CText> {
         self.m_Opts.get_window_masker_database()
     }
 
@@ -78,7 +79,7 @@ impl CBlastNucleotideOptionsHandle {
         self.m_Opts.set_window_masker_database(db)
     }
 
-    pub fn get_matrix_name(&self) -> Option<&CStr> {
+    pub fn get_matrix_name(&self) -> Option<CText> {
         self.m_Opts.get_matrix_name()
     }
 

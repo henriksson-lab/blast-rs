@@ -1,4 +1,5 @@
 //! algo/blast/api/blast_prot_options: options of protein searches.
+use crate::algo::blast::core::c_array::CText;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_options::EAPILocality;
 use super::blast_types::*;
@@ -72,7 +73,7 @@ impl CBlastProteinOptionsHandle {
         }
     }
 
-    pub fn get_matrix_name(&self) -> Option<&CStr> {
+    pub fn get_matrix_name(&self) -> Option<CText> {
         self.m_Opts.get_matrix_name()
     }
 

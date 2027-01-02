@@ -1,9 +1,9 @@
 //! algo/blast/api/blast_objmgr_priv.hpp and blast_objmgr_tools.cpp: sequences of the object manager as
 //! queries and subjects.
+use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use super::blast_aux_priv::*;
 use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
-use super::blast_aux::{CBLAST_SequenceBlk, CBlastQueryInfo};
 use super::blast_setup::*;
 use super::core_ref::CCoreMut;
 use super::blast_types::TSearchMessages;
@@ -253,18 +253,18 @@ impl IBlastQuerySource for CBlastQuerySourceOM {
 
 /// Allocates the query information structure and fills the context offsets, in case of multiple
 /// queries, frames, etc.
-pub fn setup_query_info(queries: Arc<TSeqLocVector>, prog: EBlastProgramType, strand_opt: ENa_strand) -> Result<CBlastQueryInfo, CException> {
+pub fn setup_query_info(queries: Arc<TSeqLocVector>, prog: EBlastProgramType, strand_opt: ENa_strand) -> Result<Box<BlastQueryInfo>, CException> {
     setup_query_info_omf(&CBlastQuerySourceOM::from_seq_locs(queries, prog)?, prog, strand_opt)
 }
 
 /// Populates BLAST_SequenceBlk with sequence data for use in CORE BLAST
-pub fn setup_queries(queries: Arc<TSeqLocVector>, qinfo: CCoreMut<BlastQueryInfo>, prog: EBlastProgramType, strand_opt: ENa_strand, messages: &mut TSearchMessages) -> Result<CBLAST_SequenceBlk, CException> {
+pub fn setup_queries(queries: Arc<TSeqLocVector>, qinfo: CCoreMut<BlastQueryInfo>, prog: EBlastProgramType, strand_opt: ENa_strand, messages: &mut TSearchMessages) -> Result<Box<BLAST_SequenceBlk>, CException> {
     let query_src = CBlastQuerySourceOM::from_seq_locs(queries, prog)?;
     setup_queries_omf(&query_src, qinfo, prog, strand_opt, messages)
 }
 
 /// Sets up internal subject data structure for the BLAST search.
-pub fn setup_subjects(subjects: Arc<TSeqLocVector>, prog: EBlastProgramType, seqblk_vec: &mut Vec<CBLAST_SequenceBlk>, max_subjlen: &mut u32) -> Result<(), CException> {
+pub fn setup_subjects(subjects: Arc<TSeqLocVector>, prog: EBlastProgramType, seqblk_vec: &mut Vec<Box<BLAST_SequenceBlk>>, max_subjlen: &mut u32) -> Result<(), CException> {
     let subj_src = CBlastQuerySourceOM::from_seq_locs(subjects, prog)?;
     setup_subjects_omf(&subj_src, prog, seqblk_vec, max_subjlen)
 }

@@ -842,7 +842,7 @@ impl CMakeProfileDBApp {
             let Some(lookup) = &mut rps_db_info.lookup else {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Empty database");
             };
-            blast_aa_lookup_index_query(lookup, pos_matrix, null_mut(), Some(&lookup_segment), rps_db_info.curr_seq_offset);
+            blast_aa_lookup_index_query(lookup, pos_matrix, None, Some(&lookup_segment), rps_db_info.curr_seq_offset);
         }
         Ok(())
     }

@@ -571,7 +571,7 @@ fn best_hits_of_profiles() {
         for (overhang, edge) in [(0.1, 0.1), (0.25, 0.05), (0.4, 0.3)] {
             let t = setup(s, eBlastTypeRpsBlast, 2, 300);
             let p = BlastHSPBestHitParams { program: eBlastTypeRpsBlast, prelim_hitlist_size: 500, hsp_num_max: 100, overhang, score_edge: edge };
-            let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: t.info, best_list: Some(CArray::with_defaults(2)), num_hsps: None, max_hsps: None });
+            let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: Box::from_raw(t.info), best_list: Some(CArray::with_defaults(2)), num_hsps: None, max_hsps: None });
             let mut g = Rng(60);
             say!(o, "{}", run(&mut d, null_mut()));
             for oid in 0..60 { for q in 0..2 {
@@ -585,7 +585,7 @@ fn best_hits_of_profiles() {
         let t = setup(s, eBlastTypeBlastp, 2, 300);
         let p = BlastHSPBestHitParams { program: eBlastTypeBlastp, prelim_hitlist_size: 500, hsp_num_max: 100, overhang: 0.1, score_edge: 0.1 };
         // The one of C has its own nodes, so it can't be dropped
-        let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: t.info, best_list: Some(CArray::with_defaults(2)), num_hsps: Some(CArray::new(0, 2)), max_hsps: Some(CArray::new(0, 2)) });
+        let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: Box::from_raw(t.info), best_list: Some(CArray::with_defaults(2)), num_hsps: Some(CArray::new(0, 2)), max_hsps: Some(CArray::new(0, 2)) });
         let r = results(s, 61, 2, 1, 20, 100);
         for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut *d, &mut **(*r).hit_lists_ptr().add(q as usize)))) }
         say!(o, "{:?} {:?}", d.num_hsps.as_deref(), d.max_hsps.as_deref());
@@ -702,8 +702,8 @@ fn unreachable_scanner() {
         t.x.blastn().lookup(false, 0., 9);
         let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
         (*t.x.qsup).filter_string = Some(c"F".into());
-        say!(o, "{}", with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B &*t.x.qsup, C t.x.score, D t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J None)));
-        say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
+        say!(o, "{}", with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B &*t.x.qsup, C t.x.score, D &mut *t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J None)));
+        say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk.as_mut(), B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
         give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
         give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
         let m = &mut *(*lut).table_ptr::<BlastMBLookupTable>();
@@ -745,8 +745,8 @@ fn batch_emptied() {
                 b.n as usize
             }
             Side::Rust => {
-                let mut b = blast_hsp_stream_result_batch_init(5);
-                b.hsplist_array.extend(lists().map(|l| Box::from_raw(l)));
+                // The lists first, as above, so that the traces are the same
+                let mut b = BlastHSPStreamResultBatch { hsplist_array: lists().map(|l| Box::from_raw(l)).collect() };
                 blast_hsp_stream_result_batch_reset(&mut b);
                 b.hsplist_array.len()
             }
@@ -788,8 +788,8 @@ fn chosen_scanners() {
             t.x.lookup(false, threshold, word);
             let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
             (*t.x.qsup).filter_string = Some(c"F".into());
-            with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastp, B &*t.x.qsup, C t.x.score, D t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J None));
-            say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
+            with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastp, B &*t.x.qsup, C t.x.score, D &mut *t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J None));
+            say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk.as_mut(), B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
             give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
             give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
             k!(s, blast_choose_protein_scan_subject(&mut *lut));
@@ -828,8 +828,8 @@ fn all_nucleotide_scanners() {
                     if let Some((a, b)) = lower { let m = Box::into_raw(k!(s, blast_mask_loc_new(2))); for i in 0..2 { add_range(s, slot(m, i), a, b); } ((*t.blk).lcase_mask, (*t.blk).lcase_mask_allocated) = (m, 1) }
                     let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
                     (*t.x.qsup).filter_string = Some(c"F".into());
-                    with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B &*t.x.qsup, C t.x.score, D t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J None));
-                    say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
+                    with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B &*t.x.qsup, C t.x.score, D &mut *t.blk, E &*t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J None));
+                    say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk.as_mut(), B &*t.x.lut, C t.x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G null(); msg; H null_mut())));
                     give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
                     give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
                     let other: unsafe extern "C-unwind" fn(&LookupTableWrap, &BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32 = no_scanner;

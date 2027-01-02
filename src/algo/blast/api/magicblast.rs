@@ -149,14 +149,15 @@ impl CMagicBlast {
     }
 
     /// The queries that were searched. Needs the internal data
-    fn x_query_info(&self) -> Result<CCoreRef<'_, BlastQueryInfo>, CException> {
-        // Safety: the data of the queries, which `m_PrelimSearch` keeps, owns it
-        deref(unsafe { CCoreRef::new(deref(self.m_InternalData.as_ref())?.borrow().m_QueryInfo) })
+    fn x_query_data(&self) -> Result<Arc<dyn ILocalQueryData>, CException> {
+        deref(deref(self.m_InternalData.as_ref())?.borrow().m_QueryInfo.clone())
     }
 
     fn x_build_seq_align_set(&self, results: &BlastMappingResults) -> Result<CSeq_align_set, CException> {
         let query_data = self.m_Queries.make_local_query_data(&self.m_Options)?;
-        let query_info = self.x_query_info()?;
+        let searched = self.x_query_data()?;
+        let query_info = searched.get_query_info()?;
+        let query_info = CCoreRef::from(&*query_info);
         let seqinfo_src = self.m_LocalDbAdapter.make_seq_info_src()?;
         debug_assert!(results.chain_array.len() == query_data.get_num_queries());
 
@@ -172,7 +173,9 @@ impl CMagicBlast {
         let query_data = self.m_Queries.make_local_query_data(&self.m_Options)?;
         let seqinfo_src = self.m_LocalDbAdapter.make_seq_info_src()?;
 
-        let query_info = self.x_query_info()?;
+        let searched = self.x_query_data()?;
+        let query_info = searched.get_query_info()?;
+        let query_info = CCoreRef::from(&*query_info);
         let num_queries = results.chain_array.len();
         debug_assert!(num_queries == query_data.get_num_queries());
         let context = |index: usize| &query_info.contexts()[index * NUM_STRANDS as usize];

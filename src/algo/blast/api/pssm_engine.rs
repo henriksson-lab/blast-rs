@@ -1,7 +1,8 @@
 //! algo/blast/api/pssm_engine: C++ API for the PSI-BLAST PSSM engine.
 //!
 //! `CScorematPssmConverter`, whose functions are in psiblast_aux_priv.cpp, is in psiblast_aux_priv.rs.
-use super::blast_aux::*;
+use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_new};
+use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use super::blast_exception::{CBlastException, CBlastSystemException};
 use super::blast_results::CBlastAncillaryData;
 use super::blast_setup::{blast_find_matrix_path, get_sentinel_byte};
@@ -204,11 +205,11 @@ impl<'a> CPssmEngine<'a> {
     }
 
     /// Initialiazes the core BlastQueryInfo structure for a single protein sequence.
-    fn x_initialize_query_info(query_length: u32) -> Result<CBlastQueryInfo, CException> {
-        let Some(mut retval) = CBlastQueryInfo::with_queries(eBlastTypeBlastp, 1) else {
+    fn x_initialize_query_info(query_length: u32) -> Result<Box<BlastQueryInfo>, CException> {
+        let Some(mut retval) = blast_query_info_new(eBlastTypeBlastp, 1) else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "BlastQueryInfo");
         };
-        let mut query_info = deref(retval.view_mut())?;
+        let mut query_info = CCoreMut::from(&mut *retval);
         query_info.contexts_mut()[0].query_offset = 0;
         query_info.contexts_mut()[0].query_length = query_length as i32;
         let min_length = query_info.min_length;
@@ -244,7 +245,7 @@ impl<'a> CPssmEngine<'a> {
         opts.gap_extend = gap_extension;
 
         // Setup the sequence block structure, which owns the guarded query then
-        let Some(mut query_blk) = CBLAST_SequenceBlk::with_nothing() else {
+        let Some(mut query_blk) = BLAST_SequenceBlk::with_nothing() else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "BLAST_SequenceBlk");
         };
         query_blk.set_sequence(Self::x_guard_protein_query(query)?, query.len() as i32);
@@ -256,7 +257,7 @@ impl<'a> CPssmEngine<'a> {
         let mut errors = vec![];
         const kScaleFactor: f64 = 1.0;
         // Safety: the structures were made above
-        let status = unsafe { blast_setup_score_blk_init(query_blk.get(), &*query_info.get(), &*opts, kProgramType, &mut retval, kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
+        let status = unsafe { blast_setup_score_blk_init(Some(&query_blk), &query_info, &*opts, kProgramType, &mut retval, kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
         if status != 0 {
             if !errors.is_empty() {
                 NCBI_THROW!(CBlastException, eCoreBlastError, s_message(&errors));

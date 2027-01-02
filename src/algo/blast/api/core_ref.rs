@@ -2,7 +2,6 @@
 //!
 //! A view is made once from a pointer, which is the unsafe step; what the structure points to is then reached without `unsafe`. A view derefs
 //! to its structure for the plain members, but can't replace pointers in it.
-use super::blast_aux::{CSPHIQueryInfo};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPMappingInfo, BlastHSPResults, BlastHitList, blast_hsp_get_query_coverage, blast_hsp_list_get_bit_scores, blast_hsp_list_sort_by_evalue, phi_blast_hsp_results_split};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows_mut;
 use crate::algo::blast::core::c_array::ptr;
@@ -97,10 +96,10 @@ impl<'a, T> CCoreMut<'a, T> {
     }
 }
 
-/// Results own all that they consist of, so there is nothing to promise
-impl<'a> From<&'a mut BlastHSPResults> for CCoreMut<'a, BlastHSPResults> {
-    fn from(results: &'a mut BlastHSPResults) -> Self {
-        CCoreMut(results)
+/// With a reference there is nothing to promise
+impl<'a, T> From<&'a mut T> for CCoreMut<'a, T> {
+    fn from(structure: &'a mut T) -> Self {
+        CCoreMut(structure)
     }
 }
 
@@ -283,12 +282,6 @@ impl<'a> CCoreRef<'a, BlastQueryInfo> {
 impl<'a> CCoreRef<'a, SPHIQueryInfo> {
     pub fn pattern(self) -> &'a [u8] {
         self.0.pattern.as_ref().map_or(&[], |pattern| pattern.to_bytes())
-    }
-
-    /// `SPHIQueryInfoCopy()`
-    pub fn copy(self) -> CSPHIQueryInfo {
-        // Safety: that of `new()`
-        unsafe { CSPHIQueryInfo::new(Box::into_raw(Box::new(self.0.clone()))) }
     }
 
     pub fn occurrences(self) -> &'a [SPHIPatternInfo] {

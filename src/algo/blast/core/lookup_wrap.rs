@@ -143,7 +143,7 @@ pub const OFFSET_ARRAY_SIZE: i32 = 4096;
 /// @param error_msg message with warning or errors [in|out]
 /// @param seqsrc Database sequences [in]
 pub unsafe fn lookup_table_wrap_init(
-    query: *mut BLAST_SequenceBlk,
+    query: Option<&mut BLAST_SequenceBlk>,
     lookup_options: &LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     lookup_segments: Option<&BlastSeqLoc>,
@@ -181,7 +181,7 @@ pub unsafe fn lookup_table_wrap_init(
 /// @param seqsrc Database sequences [in]
 /// @param num_threads Number of threads to use [in]
 pub unsafe fn lookup_table_wrap_init_mt(
-    query: *mut BLAST_SequenceBlk,
+    query: Option<&mut BLAST_SequenceBlk>,
     lookup_options: &LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     lookup_segments: Option<&BlastSeqLoc>,
@@ -205,6 +205,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
 
     match (*lookup_options).lut_type {
         eAaLookupTable => {
+            let query = query.unwrap();
             {
                 let mut matrix: *mut *mut i32 = null_mut();
                 let mut has_pssm: Boolean = FALSE;
@@ -218,7 +219,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                 blast_aa_lookup_table_new(lookup_options, &mut lut);
                 let lookup = lut.as_deref_mut().unwrap();
                 lookup.use_pssm = has_pssm;
-                blast_aa_lookup_index_query(lookup, matrix, query, lookup_segments, 0);
+                blast_aa_lookup_index_query(lookup, matrix, Some(query), lookup_segments, 0);
                 /* if query length less than 64k, we can save cache by using small bone */
                 bone_type =
                     (if (*query).length >= INT2_MAX * 2 { eBackbone as i32 } else { eSmallbone as i32 })
@@ -228,9 +229,10 @@ pub unsafe fn lookup_table_wrap_init_mt(
             }
         }
         eCompressedAaLookupTable => {
+            let query = query.unwrap();
             /* C ignores the status, and crashes with the unfinished table */
             let mut lut = None;
-            status = blast_compressed_aa_lookup_table_new(&*query, lookup_segments, &mut lut, lookup_options, sbp) as i16;
+            status = blast_compressed_aa_lookup_table_new(query, lookup_segments, &mut lut, lookup_options, sbp) as i16;
             lookup_wrap.set_table(lut);
             if status != 0 {
                 blast_message_write(
@@ -247,6 +249,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
             lookup_wrap.lut = null_mut();
         }
         eMixedMBLookupTable | eSmallNaLookupTable | eNaLookupTable | eMBLookupTable | eNaHashLookupTable => {
+            let query = query.unwrap();
             {
                 let mut lut_width: i32 = 0;
                 let mut max_q_off: i32 = 0;
@@ -294,7 +297,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                         lookup_wrap.lut_type = eNaLookupTable;
                         let mut lut = None;
                         status = blast_na_lookup_table_new(
-                            &*query,
+                            query,
                             lookup_segments,
                             &mut lut,
                             lookup_options,
@@ -306,7 +309,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                 } else if lookup_wrap.lut_type == eNaHashLookupTable {
                     let mut lut = None;
                     status = blast_na_hash_lookup_table_new(
-                        &*query,
+                        query,
                         lookup_segments,
                         &mut lut,
                         lookup_options,
@@ -318,7 +321,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                 } else {
                     let mut lut = None;
                     blast_na_lookup_table_new(
-                        &*query,
+                        query,
                         lookup_segments,
                         &mut lut,
                         lookup_options,
@@ -352,7 +355,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                 let alphabet_size: i32 = lut.as_deref().map_or(0, |lookup| lookup.alphabet_size);
                 lookup_wrap.set_table(lut);
                 if alphabet_size < BLASTAA_SIZE {
-                    blast_mask_unsupported_aa(&*query, alphabet_size as u8);
+                    blast_mask_unsupported_aa(query.unwrap(), alphabet_size as u8);
                 }
             }
         }

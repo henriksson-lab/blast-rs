@@ -1217,7 +1217,7 @@ pub unsafe extern "C-unwind" fn blast_mask_unsupported_aa(seq: &BLAST_SequenceBl
 /// @param filter_maskloc Locations to filter [in]
 /// @param program_number one of blastn,blastp,blastx,etc. [in]
 pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
-    query_blk: *mut BLAST_SequenceBlk,
+    query_blk: &mut BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     filter_maskloc: &BlastMaskLoc,
     program_number: EBlastProgramType,
@@ -1227,7 +1227,6 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
     let mut context: i32; /* loop variable. */
     let total_length: i32;
 
-    debug_assert!(!query_blk.is_null());
 
     /* Check for whether filter_maskloc is empty. */
     if filter_maskloc.locs().iter().all(|loc| loc.is_none()) {

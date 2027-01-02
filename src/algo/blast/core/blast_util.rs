@@ -147,6 +147,10 @@ impl BLAST_SequenceBlk {
 }
 
 /// `BlastSequenceBlkFree()`
+// Safety: its pointers are to what it owns, or to what its maker promises to keep without changes
+unsafe impl Send for BLAST_SequenceBlk {}
+unsafe impl Sync for BLAST_SequenceBlk {}
+
 impl Drop for BLAST_SequenceBlk {
     fn drop(&mut self) {
         blast_sequence_blk_clean(self);

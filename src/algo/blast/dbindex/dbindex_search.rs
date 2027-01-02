@@ -537,7 +537,7 @@ struct CSearch<'a, const LEGACY: bool, N: NHits> {
     /// The index implementation object.
     index_impl_: &'a CDbIndex_Impl<LEGACY>,
     /// The query sequence encoded in BLASTNA.
-    query_: *const BLAST_SequenceBlk,
+    query_: &'a BLAST_SequenceBlk,
     /// Set of query locations to search.
     locs_: Option<&'a BlastSeqLoc>,
     /// Search options.
@@ -567,7 +567,7 @@ struct CSearch<'a, const LEGACY: bool, N: NHits> {
 }
 
 impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
-    unsafe fn new(index_impl: &'a CDbIndex_Impl<LEGACY>, query: *const BLAST_SequenceBlk, locs: Option<&'a BlastSeqLoc>, options: &SSearchOptions) -> Self {
+    unsafe fn new(index_impl: &'a CDbIndex_Impl<LEGACY>, query: &'a BLAST_SequenceBlk, locs: Option<&'a BlastSeqLoc>, options: &SSearchOptions) -> Self {
         let subject_map = index_impl.get_subject_map();
         let seeds_ = (0..index_impl.num_subjects() - 1)
             .map(|i| {
@@ -618,7 +618,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
         let sstart = self.index_impl_.get_seq_store_base().add(self.subj_start_ as usize);
         let soff = (seed.soff_ as u64).wrapping_sub(hkey_width - 1);
         let mut spos = sstart.wrapping_add((soff / CR as u64) as usize);
-        let mut qstart: *const u8 = (*self.query_).sequence;
+        let mut qstart: *const u8 = self.query_.sequence;
         let mut qpos = qstart.wrapping_add(seed.qoff_ as usize).wrapping_sub(hkey_width as usize - 1);
         let mut incomplete = (soff % CR as u64) as u32;
         qstart = qstart.add(self.qstart_ as usize);
@@ -695,7 +695,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
         let sbase = self.index_impl_.get_seq_store_base();
         let send = sbase.add(self.subj_end_ as usize);
         let mut spos = sbase.add(self.subj_start_ as usize).add((seed.soff_ / CR) as usize);
-        let sequence: *const u8 = (*self.query_).sequence;
+        let sequence: *const u8 = self.query_.sequence;
         let qend = sequence.add(self.qstop_ as usize);
         let mut qpos = sequence.add(seed.qoff_ as usize).add(1);
         let mut incomplete = seed.soff_ % CR;
@@ -874,7 +874,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
 
     /// Search the current segment of the query.
     unsafe fn search_int(&mut self) {
-        let mut nmer_it = CNmerIterator::new(self.index_impl_.hkey_width(), (*self.query_).sequence, self.qstart_, self.qstop_);
+        let mut nmer_it = CNmerIterator::new(self.index_impl_.hkey_width(), self.query_.sequence, self.qstart_, self.qstop_);
 
         while nmer_it.next() {
             let mut off_it = self.index_impl_.offset_iterator(nmer_it.nmer(), self.options_.word_size);
@@ -945,7 +945,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
 }
 
 /// `CDbIndex::Search`
-pub(super) unsafe fn s_search<const LEGACY: bool>(index: &CDbIndex_Impl<LEGACY>, query: *const BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, search_options: &SSearchOptions) -> CSearchResults {
+pub(super) unsafe fn s_search<const LEGACY: bool>(index: &CDbIndex_Impl<LEGACY>, query: &BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, search_options: &SSearchOptions) -> CSearchResults {
     if search_options.two_hits == 0 {
         CSearch::<LEGACY, OneHit>::new(index, query, locs, search_options).run()
     } else {

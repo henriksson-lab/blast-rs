@@ -2313,10 +2313,10 @@ pub unsafe extern "C-unwind" fn s_adjust_initial_hsp_offsets(init_hsp: &mut Blas
 /// @param query_start Starting offset of the single query sequence in the
 /// concatenated query [out]
 pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
-    concatenated_query: *const BLAST_SequenceBlk,
+    concatenated_query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     context: i32,
-    single_query: *mut BLAST_SequenceBlk,
+    single_query: &mut BLAST_SequenceBlk,
     query_start: &mut i32,
 ) {
     let mut query_length: i32 = 0;
@@ -2358,12 +2358,11 @@ pub unsafe extern "C-unwind" fn s_adjust_hsp_offsets_and_get_query_data(
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     init_hsp: &mut BlastInitHSP,
-    query_out: *mut BLAST_SequenceBlk,
+    query_out: &mut BLAST_SequenceBlk,
     context: &mut i32,
 ) {
     let mut query_start: i32 = 0;
 
-    debug_assert!(!query_out.is_null());
 
     debug_assert!((*init_hsp).ungapped_data.is_none() || (*init_hsp).ungapped().q_start >= 0);
     *context = s_get_ungapped_hsp_context(query_info, &*init_hsp);
@@ -4042,7 +4041,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             &*query,
             query_info,
             &mut *init_hsp,
-            &raw mut query_tmp,
+            &mut query_tmp,
             &mut context,
         );
 

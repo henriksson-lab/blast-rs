@@ -95,7 +95,7 @@ impl<'a> CCmdLineBlastXML2ReportData<'a> {
 
     fn x_init_common(&mut self) -> Result<(), CException> {
         // For blastn with a matrix, the original makes one from memory that isn't initialized; nothing uses it.
-        if let Some(matrix) = x_fill_score_matrix(self.m_Options.get_matrix_name(), self.m_Options.get_program_type())? {
+        if let Some(matrix) = x_fill_score_matrix(self.m_Options.get_matrix_name().as_deref(), self.m_Options.get_program_type())? {
             self.m_Matrix = Some(cblast_formatting_matrix(&matrix)?);
         }
         // Check to see if tax db info is available
@@ -164,13 +164,13 @@ impl IBlastXML2ReportData for CCmdLineBlastXML2ReportData<'_> {
         self.m_Options.get_mismatch_penalty()
     }
     fn get_phi_pattern(&self) -> string {
-        s_c_string(self.m_Options.get_phi_pattern())
+        s_c_string(self.m_Options.get_phi_pattern().as_deref())
     }
     fn get_filter_string(&self) -> string {
         s_filter_string(self.m_Options)
     }
     fn get_matrix_name(&self) -> string {
-        s_c_string(self.m_Options.get_matrix_name())
+        s_c_string(self.m_Options.get_matrix_name().as_deref())
     }
     fn get_matrix(&self) -> Option<&CBlastFormattingMatrix> {
         self.m_Matrix.as_ref()

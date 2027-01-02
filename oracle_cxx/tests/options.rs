@@ -119,7 +119,7 @@ fn line(out: &mut Vec<u8>, name: &str, v: String) {
 /// The memory of a structure: these members, and 0 for the others and between them
 macro_rules! bytes {
     ($out:expr, $name:expr, $x:expr, $t:ident: $($f:ident),*) => {{
-        let (x, mut memory): (&$t, _) = (&*$x, [0u8; size_of::<$t>()]);
+        let (x, mut memory): (&$t, _) = (&$x, [0u8; size_of::<$t>()]);
         $(std::ptr::copy_nonoverlapping((&raw const x.$f).cast::<u8>(), memory.as_mut_ptr().add(std::mem::offset_of!($t, $f)), size_of_val(&x.$f));)*
         line($out, $name, memory.iter().map(|b| format!("{b:02x}")).collect());
     }};
@@ -145,9 +145,9 @@ fn dump(out: &mut Vec<u8>, o: &CBlastOptions) {
     line(out, "SegFilteringLocut", num(o.get_seg_filtering_locut()));
     line(out, "SegFilteringHicut", num(o.get_seg_filtering_hicut()));
     line(out, "RepeatFiltering", (o.get_repeat_filtering() as i32).to_string());
-    line(out, "RepeatFilteringDB", string(o.get_repeat_filtering_db()));
+    line(out, "RepeatFilteringDB", string(o.get_repeat_filtering_db().as_deref()));
     line(out, "WindowMaskerTaxId", o.get_window_masker_tax_id().to_string());
-    line(out, "WindowMaskerDatabase", string(o.get_window_masker_database()));
+    line(out, "WindowMaskerDatabase", string(o.get_window_masker_database().as_deref()));
     line(out, "ReadQualityFiltering", (o.get_read_quality_filtering() as i32).to_string());
     line(out, "ReadMaxFractionAmbiguous", num(o.get_read_max_fraction_ambiguous()));
     line(out, "ReadMinDimerEntropy", o.get_read_min_dimer_entropy().to_string());
@@ -187,7 +187,7 @@ fn dump(out: &mut Vec<u8>, o: &CBlastOptions) {
     line(out, "LowScorePerc", num(o.get_low_score_perc()));
     line(out, "Paired", (o.get_paired() as i32).to_string());
     line(out, "SpliceAlignments", (o.get_splice_alignments() as i32).to_string());
-    line(out, "MatrixName", string(o.get_matrix_name()));
+    line(out, "MatrixName", string(o.get_matrix_name().as_deref()));
     line(out, "MatchReward", o.get_match_reward().to_string());
     line(out, "MismatchPenalty", o.get_mismatch_penalty().to_string());
     line(out, "GapOpeningCost", o.get_gap_opening_cost().to_string());
@@ -204,7 +204,7 @@ fn dump(out: &mut Vec<u8>, o: &CBlastOptions) {
     line(out, "DomainInclusionThreshold", num(o.get_domain_inclusion_threshold()));
     unsafe {
         line(out, "FilterString", string(o.get_filter_string().as_deref()));
-        line(out, "PHIPattern", string(o.get_phi_pattern()));
+        line(out, "PHIPattern", string(o.get_phi_pattern().as_deref()));
         line(out, "SubjectBestHit", (o.get_subject_best_hit() as i32).to_string());
         let c = o.get_cutoff_score_coeffs();
         line(out, "CutoffScoreCoeffs", format!("{} {}", num(c[0]), num(c[1])));
@@ -213,20 +213,21 @@ fn dump(out: &mut Vec<u8>, o: &CBlastOptions) {
         let (p, s) = o.x_remote_names();
         let (p, s) = (String::from_utf8(p).unwrap(), String::from_utf8(s).unwrap());
         line(out, "Remote", format!("{p} {s} {}{}", o.get_defaults_mode() as i32, o.get_locality() as i32));
-        bytes!(out, "lut", o.get_lut_opts(), LookupTableOptions: threshold, lut_type, word_size, mb_template_length, mb_template_type, program_number, stride, db_filter, max_db_word_count);
-        bytes!(out, "word", o.get_init_word_opts(), BlastInitialWordOptions: gap_trigger, window_size, scan_range, x_dropoff, program_number);
-        bytes!(out, "extn", o.get_extn_opts(), BlastExtensionOptions: gap_x_dropoff, gap_x_dropoff_final, e_prelim_gap_ext, e_tback_ext, composition_based_stats, unified_p, max_mismatches, mismatch_window, chaining, program_number);
-        bytes!(out, "hit", o.get_hit_save_opts(), BlastHitSavingOptions: expect_value, cutoff_score, cutoff_score_fun, percent_identity, max_edit_distance, hitlist_size, hsp_num_max, total_hsp_limit, culling_limit, mask_level, do_sum_stats, longest_intron, min_hit_length, min_diag_separation, program_number, low_score_perc, query_cov_hsp_perc, max_hsps_per_subject, paired, splice);
-        if let Some(p) = &(&*o.get_hit_save_opts()).hsp_filt_opt {
+        let opts = o.read();
+        bytes!(out, "lut", opts.m_LutOpts, LookupTableOptions: threshold, lut_type, word_size, mb_template_length, mb_template_type, program_number, stride, db_filter, max_db_word_count);
+        bytes!(out, "word", opts.m_InitWordOpts, BlastInitialWordOptions: gap_trigger, window_size, scan_range, x_dropoff, program_number);
+        bytes!(out, "extn", opts.m_ExtnOpts, BlastExtensionOptions: gap_x_dropoff, gap_x_dropoff_final, e_prelim_gap_ext, e_tback_ext, composition_based_stats, unified_p, max_mismatches, mismatch_window, chaining, program_number);
+        bytes!(out, "hit", opts.m_HitSaveOpts, BlastHitSavingOptions: expect_value, cutoff_score, cutoff_score_fun, percent_identity, max_edit_distance, hitlist_size, hsp_num_max, total_hsp_limit, culling_limit, mask_level, do_sum_stats, longest_intron, min_hit_length, min_diag_separation, program_number, low_score_perc, query_cov_hsp_perc, max_hsps_per_subject, paired, splice);
+        if let Some(p) = &opts.m_HitSaveOpts.hsp_filt_opt {
             let s = p.subject_besthit_opts.as_ref().map_or(String::new(), |x| format!(" {}", x.max_range_diff));
             line(out, "filt", format!("{} {}{s}", p.best_hit_stage, p.culling_stage));
         }
-        bytes!(out, "psi", o.get_psi_blast_opts(), PSIBlastOptions: pseudo_count, inclusion_ethresh, use_best_alignment, nsg_compatibility_mode, impala_scaling_factor, ignore_unaligned_positions);
-        bytes!(out, "delta", o.x_delta_blast_opts(), PSIBlastOptions: pseudo_count, inclusion_ethresh, use_best_alignment, nsg_compatibility_mode, impala_scaling_factor, ignore_unaligned_positions);
-        bytes!(out, "db", o.get_db_opts(), BlastDatabaseOptions: genetic_code);
-        line(out, "path", string((&*o.get_scoring_opts()).matrix_path.as_deref()));
-        bytes!(out, "scoring", o.get_scoring_opts(), BlastScoringOptions: reward, penalty, gapped_calculation, complexity_adjusted_scoring, gap_open, gap_extend, is_ooframe, shift_pen, program_number);
-        for space in (&*o.get_eff_len_opts()).searchsp_eff.iter().flat_map(|s| s.iter()) {
+        bytes!(out, "psi", opts.m_PSIBlastOpts, PSIBlastOptions: pseudo_count, inclusion_ethresh, use_best_alignment, nsg_compatibility_mode, impala_scaling_factor, ignore_unaligned_positions);
+        bytes!(out, "delta", opts.m_DeltaBlastOpts, PSIBlastOptions: pseudo_count, inclusion_ethresh, use_best_alignment, nsg_compatibility_mode, impala_scaling_factor, ignore_unaligned_positions);
+        bytes!(out, "db", opts.m_DbOpts, BlastDatabaseOptions: genetic_code);
+        line(out, "path", string(opts.m_ScoringOpts.matrix_path.as_deref()));
+        bytes!(out, "scoring", opts.m_ScoringOpts, BlastScoringOptions: reward, penalty, gapped_calculation, complexity_adjusted_scoring, gap_open, gap_extend, is_ooframe, shift_pen, program_number);
+        for space in opts.m_EffLenOpts.searchsp_eff.iter().flat_map(|s| s.iter()) {
             out.extend(format!("{space} ").bytes());
         }
         out.push(b'\n');

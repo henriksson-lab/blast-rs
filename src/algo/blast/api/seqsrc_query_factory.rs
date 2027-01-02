@@ -3,7 +3,7 @@
 //! Set-up of subject sequences, which is the same as in seqsrc_multiseq.cpp, is used from there.
 use super::bioseq_extract_data_priv::CBlastQuerySourceBioseqSet;
 use super::blast_exception::CBlastException;
-use super::blast_aux::CBLAST_SequenceBlk;
+use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use super::blast_setup::*;
 use super::query_data::IQueryFactory;
 use super::seqsrc_multiseq::s_setup_subjects;
@@ -21,7 +21,7 @@ struct CQueryFactoryInfo {
     /// Are these sequences protein or nucleotide?
     m_IsProt: bool,
     /// Vector of sequence blocks
-    m_SeqBlkVector: Vec<CBLAST_SequenceBlk>,
+    m_SeqBlkVector: Vec<Box<BLAST_SequenceBlk>>,
     /// Length of the longest sequence in this set
     m_MaxLength: u32,
     /// Length of the shortest sequence in this set
@@ -60,7 +60,7 @@ impl CQueryFactoryInfo {
     }
 
     /// `None` where the original throws `out_of_range`
-    fn get_seq_blk(&self, index: u32) -> Option<&CBLAST_SequenceBlk> {
+    fn get_seq_blk(&self, index: u32) -> Option<&BLAST_SequenceBlk> {
         if index >= self.m_NumSeqs { None } else { Some(&self.m_SeqBlkVector[index as usize]) }
     }
 }
@@ -91,7 +91,7 @@ impl ISeqSrc for THandle {
         if seq_info.m_AvgLength.load(Relaxed) == 0 {
             let num_seqs = seq_info.m_NumSeqs;
             debug_assert!(num_seqs > 0);
-            let total_length: i64 = seq_info.m_SeqBlkVector[..num_seqs as usize].iter().map(|blk| blk.length() as i64).sum();
+            let total_length: i64 = seq_info.m_SeqBlkVector[..num_seqs as usize].iter().map(|blk| blk.length as i64).sum();
             seq_info.m_AvgLength.store((total_length / num_seqs as i64) as u32, Relaxed);
         }
         seq_info.m_AvgLength.load(Relaxed) as i32
@@ -128,7 +128,7 @@ impl ISeqSrc for THandle {
     }
 
     fn get_seq_len(&self, oid: i32) -> Result<i32, CException> {
-        Ok(s_seq_info(self).get_seq_blk(oid as u32).expect("a sequence of the set").length())
+        Ok(s_seq_info(self).get_seq_blk(oid as u32).expect("a sequence of the set").length)
     }
 
     fn iterator_next(&self, itr: &mut CSeqSrcItr) -> Result<i32, CException> {

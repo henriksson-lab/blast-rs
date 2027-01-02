@@ -347,7 +347,7 @@ pub struct BlastHSPCullingData {
     /// parameters for culling.
     pub params: Option<Box<BlastHSPCullingParams>>,
     /// information about queries
-    pub query_info: *mut BlastQueryInfo,
+    pub query_info: Box<BlastQueryInfo>,
     /// number of contexts
     pub num_contexts: i32,
     /// forest of culling trees
@@ -476,11 +476,11 @@ pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: 
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return writer
-pub unsafe fn s_blast_hsp_culling_new(params: Box<BlastHSPCullingParams>, query_info: *mut BlastQueryInfo) -> Box<BlastHSPWriter> {
+pub fn s_blast_hsp_culling_new(params: Box<BlastHSPCullingParams>, query_info: &BlastQueryInfo) -> Box<BlastHSPWriter> {
     Box::new(BlastHSPWriter::Culling(BlastHSPCullingData {
         params: Some(params),
-        query_info,
-        num_contexts: (*query_info).last_context() + 1,
+        query_info: Box::new(query_info.clone()),
+        num_contexts: query_info.last_context() + 1,
         c_tree: None,
     }))
 }
@@ -517,12 +517,12 @@ pub unsafe fn s_blast_hsp_culling_pipe_run(
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return pipe
-pub unsafe fn s_blast_hsp_culling_pipe_new(params: Box<BlastHSPCullingParams>, query_info: *mut BlastQueryInfo) -> Box<BlastHSPPipe> {
+pub fn s_blast_hsp_culling_pipe_new(params: Box<BlastHSPCullingParams>, query_info: &BlastQueryInfo) -> Box<BlastHSPPipe> {
     Box::new(BlastHSPPipe {
         filter: BlastHSPPipeFilter::Culling(BlastHSPCullingData {
             params: Some(params),
-            query_info,
-            num_contexts: (*query_info).last_context() + 1,
+            query_info: Box::new(query_info.clone()),
+            num_contexts: query_info.last_context() + 1,
             c_tree: None,
         }),
         next: None,

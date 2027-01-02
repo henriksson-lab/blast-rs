@@ -1,5 +1,6 @@
 //! algo/blast/api/deltablast: DELTA-BLAST, which makes a PSSM from the conserved domains found in the query and searches
 //! with it.
+use super::core_ref::CCoreRef;
 use super::blast_exception::CBlastException;
 use super::blast_options::EAPILocality;
 use super::blast_options_handle::{CBlastOptionsFactory, CBlastOptionsHandle};
@@ -80,9 +81,10 @@ impl CDeltaBlast {
         let query_data = self.m_Queries.make_local_query_data(self.m_Options.set_options())?;
         let seq_blk = query_data.get_sequence_blk()?;
         let query_info = query_data.get_query_info()?;
-        let query_seq = |i: usize| unsafe {
-            let context = &(*query_info).contexts()[i];
-            core::slice::from_raw_parts((*seq_blk).sequence_start.add(context.query_offset as usize + 1), context.query_length as usize)
+        let query_seq = |i: usize| {
+            let context = &query_info.contexts()[i];
+            let from = context.query_offset as usize;
+            &CCoreRef::from(&*seq_blk).residues()[from..from + context.query_length as usize]
         };
         debug_assert!(domain_results.size() == query_data.get_num_queries());
 

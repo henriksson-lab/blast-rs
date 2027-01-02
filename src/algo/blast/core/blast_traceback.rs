@@ -220,7 +220,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     hsp_list: &mut BlastHSPList,
     query_blk: &BLAST_SequenceBlk,
     subject_blk: &mut BLAST_SequenceBlk,
-    query_info_in: *const BlastQueryInfo,
+    query_info_in: &BlastQueryInfo,
     gap_align: &mut BlastGapAlignStruct,
     sbp: *const BlastScoreBlk,
     score_params: &BlastScoringParameters,
@@ -257,8 +257,10 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         || program_number == eBlastTypeRpsTblastn) as Boolean;
     let k_full_translation: Boolean = (!fence_hit.is_null() && *fence_hit != 0) as Boolean;
     let k_smith_waterman: Boolean = (ext_options.e_tback_ext == eSmithWatermanTbckFull) as Boolean;
-    let mut query_info: *const BlastQueryInfo = query_info_in;
-    let mut local_query_info: Option<Box<BlastQueryInfo>> = None;
+    let mut query_info: &BlastQueryInfo = query_info_in;
+    let mut evalue_query_info: &BlastQueryInfo = query_info_in;
+    let mut local_query_info: BlastQueryInfo;
+    let mut local_evalue_query_info: BlastQueryInfo;
     let mut stat_length: i32 = subject_blk.length;
     let mut offsets: [i32; 2] = [0; 2];
     let num_initial_hsps: i32 = hsp_list.hspcnt;
@@ -316,14 +318,17 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     if blast_program_is_rps_blast(program_number) != 0 {
         /* Create a local BlastQueryInfo structure for this subject sequence
         that has been switched with the query. */
-        let qi = local_query_info.insert(Box::new((*query_info_in).clone()));
+        local_query_info = query_info_in.clone();
+        let qi = &mut local_query_info;
         qi.set_one_context();
         offsets[0] = 0;
         offsets[1] = query_blk.length + 1;
         offset_array_to_context_offsets(qi, &offsets, program_number);
-        /* In the original both have the same contexts, so this changes those of the caller, which the E-values below use */
-        (*query_info_in.cast_mut()).contexts_mut()[0] = qi.contexts()[0];
-        query_info = &raw const **qi;
+        /* In the original both have the same contexts, so this changes those that the E-values below use */
+        local_evalue_query_info = query_info_in.clone();
+        local_evalue_query_info.contexts_mut()[0] = qi.contexts()[0];
+        query_info = &local_query_info;
+        evalue_query_info = &local_evalue_query_info;
     }
 
     /* Make sure the HSPs in the HSP list are sorted by score, as they should
@@ -731,7 +736,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         s_hsp_list_post_traceback_update(
             program_number,
             hsp_list,
-            &*query_info_in,
+            evalue_query_info,
             score_params,
             hit_params,
             &*sbp,
@@ -938,7 +943,7 @@ pub unsafe extern "C-unwind" fn rps_psi_matrix_detach(sbp: *mut BlastScoreBlk) {
 /// @param rps_pssm The columns of the matrices in the database: `sbp` of `gap_align` uses them [out]
 /// @param rps_freq Those of the frequency ratios, if there are any [out]
 pub unsafe fn s_rps_gap_align_data_prepare(
-    concat_db_info: *mut BlastQueryInfo,
+    concat_db_info: &mut BlastQueryInfo,
     gap_align: &mut BlastGapAlignStruct,
     rps_info: Option<&BlastRPSInfo>,
     rps_pssm: &mut Vec<*mut i32>,
@@ -957,7 +962,6 @@ pub unsafe fn s_rps_gap_align_data_prepare(
         return -1;
     };
 
-    debug_assert!(!concat_db_info.is_null());
 
     profile_header = rps_info.profile_header;
     freq_header = rps_info.freq_ratios_header;
@@ -974,7 +978,7 @@ pub unsafe fn s_rps_gap_align_data_prepare(
     database. */
     let start_offsets = (&raw const (*profile_header).start_offsets).cast::<i32>();
     offset_array_to_context_offsets(
-        &mut *concat_db_info,
+        concat_db_info,
         core::slice::from_raw_parts(start_offsets, ((*concat_db_info).last_context() + 2) as usize),
         eBlastTypeRpsBlast,
     );
@@ -1284,7 +1288,7 @@ pub unsafe fn s_rps_compute_traceback(
                 &mut hsp_list,
                 &*ptr_mut(&mut seq_arg.seq),
                 &mut *ptr_mut(&mut one_query),
-                ptr_mut(&mut one_query_info),
+                one_query_info.as_deref().unwrap(),
                 gap_align,
                 sbp,
                 &*score_params,
@@ -1408,7 +1412,7 @@ pub unsafe fn blast_compute_traceback(
     program_number: EBlastProgramType,
     hsp_stream: &mut BlastHSPStream,
     query: &BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     seq_src: *const BlastSeqSrc,
     gap_align: &BlastGapAlignStruct,
     score_params: &BlastScoringParameters,
@@ -1443,7 +1447,7 @@ pub unsafe fn blast_compute_traceback(
         program_number,
         hsp_stream,
         query,
-        query_info.as_ref(),
+        Some(query_info),
         &mut *thread_data,
         db_options,
         psi_options,
@@ -1662,7 +1666,7 @@ pub unsafe fn blast_compute_traceback_mt(
                         program_number,
                         seq_arg.seq.as_mut().unwrap().length as u32,
                         &*(*score_params).options,
-                        qi,
+                        &mut *qi,
                         &*sbp,
                         &mut *hp,
                         null_mut(),
@@ -1849,7 +1853,7 @@ pub unsafe fn blast_compute_traceback_mt(
 pub unsafe fn blast_run_traceback_search(
     program: EBlastProgramType,
     query: &BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     seq_src: *const BlastSeqSrc,
     score_options: &BlastScoringOptions,
     ext_options: &BlastExtensionOptions,
@@ -1913,7 +1917,7 @@ pub unsafe fn blast_run_traceback_search(
 pub unsafe fn blast_run_traceback_search_with_interrupt(
     program: EBlastProgramType,
     query: &BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     seq_src: *const BlastSeqSrc,
     score_options: &BlastScoringOptions,
     ext_options: &BlastExtensionOptions,
@@ -1965,7 +1969,7 @@ pub unsafe fn blast_run_traceback_search_with_interrupt(
         program,
         hsp_stream,
         query,
-        query_info.as_ref(),
+        Some(query_info),
         &mut *thread_data,
         db_options,
         psi_options,

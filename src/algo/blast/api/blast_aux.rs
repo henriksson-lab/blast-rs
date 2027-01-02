@@ -6,17 +6,11 @@ use super::blast_options_handle::{CBlastOptionsFactory, eAll};
 use super::blast_types::*;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use crate::algo::blast::core::blast_def::*;
-use crate::algo::blast::core::blast_extend::*;
 use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
-use crate::algo::blast::core::blast_query_info::*;
-use crate::algo::blast::core::blast_seqsrc::*;
-use crate::algo::blast::core::blast_seqsrc_impl::BlastSeqSrcIterator;
-use crate::algo::blast::core::blast_stat::*;
 use crate::algo::blast::core::blast_util::*;
 use crate::algo::blast::core::gencode_singleton::*;
-use crate::algo::blast::core::lookup_wrap::*;
 use crate::algo::blast::core::ncbi_std::INT1_MAX;
 use ncbi_toolkit::corelib::ncbidiag::{CDiagHandler, SDiagMessage, get_diag_handler};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -35,106 +29,8 @@ use ncbi_toolkit::objects::seqfeat::genetic_code_table::CGen_code_table;
 use ncbi_toolkit::objects::seqloc::*;
 use ncbi_toolkit::util::range::{CRange, TSeqRange};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::cell::Cell;
-use core::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-
-/// Declares class to handle deallocating of the structure using the appropriate function
-#[doc(hidden)]
-#[macro_export]
-macro_rules! DECLARE_AUTO_CLASS_WRAPPER {
-    ($($c:ident, $t:ty, $free:path;)*) => { $(
-        /// Wrapper class for the structure of the same name in the C core
-        pub struct $c {
-            m_Ptr: Cell<*mut $t>,
-        }
-
-        unsafe impl Send for $c {}
-        unsafe impl Sync for $c {}
-
-        impl Default for $c {
-            fn default() -> Self {
-                $c { m_Ptr: Cell::new(null_mut()) }
-            }
-        }
-
-        impl $c {
-            /// Takes ownership of `p`, which can be null.
-            ///
-            /// # Safety
-            /// The structure has to come from the core, and nothing else may free it.
-            pub unsafe fn new(p: *mut $t) -> Self {
-                $c { m_Ptr: Cell::new(p) }
-            }
-
-            /// # Safety
-            /// As for `new()`. Nobody may use the structure there was.
-            pub unsafe fn reset(&self, p: *mut $t) {
-                let old = self.m_Ptr.replace(p);
-                if !old.is_null() {
-                    unsafe { $free(old) };
-                }
-            }
-
-            pub fn release(&self) -> *mut $t {
-                self.m_Ptr.replace(null_mut())
-            }
-
-            pub fn get(&self) -> *mut $t {
-                self.m_Ptr.get()
-            }
-
-            /// The structure, for reading. None if there is none
-            pub fn view(&self) -> Option<$crate::algo::blast::api::core_ref::CCoreRef<'_, $t>> {
-                // Safety: this object owns the structure
-                unsafe { $crate::algo::blast::api::core_ref::CCoreRef::new(self.get()) }
-            }
-
-            /// The same for changes
-            pub fn view_mut(&mut self) -> Option<$crate::algo::blast::api::core_ref::CCoreMut<'_, $t>> {
-                // Safety: this object owns the structure
-                unsafe { $crate::algo::blast::api::core_ref::CCoreMut::new(self.get()) }
-            }
-
-            /// `operator&`: for functions that create the structure.
-            pub fn as_ptr(&self) -> *mut *mut $t {
-                self.m_Ptr.as_ptr()
-            }
-        }
-
-        impl Drop for $c {
-            fn drop(&mut self) {
-                // Safety: this object owned the structure
-                unsafe { self.reset(null_mut()) };
-            }
-        }
-    )* };
-}
-
-use crate::algo::blast::core::c_array::free_box;
-
-DECLARE_AUTO_CLASS_WRAPPER! {
-    CBLAST_SequenceBlk, BLAST_SequenceBlk, free_box;
-    CBlastQueryInfo, BlastQueryInfo, free_box;
-    CQuerySetUpOptions, QuerySetUpOptions, free_box;
-    CLookupTableOptions, LookupTableOptions, free_box;
-    CLookupTableWrap, LookupTableWrap, free_box;
-    CBlastInitialWordOptions, BlastInitialWordOptions, free_box;
-    CBlast_ExtendWord, Blast_ExtendWord, free_box;
-    CBlastExtensionOptions, BlastExtensionOptions, free_box;
-    CBlastHitSavingOptions, BlastHitSavingOptions, free_box;
-    CPSIBlastOptions, PSIBlastOptions, free_box;
-    CBlastDatabaseOptions, BlastDatabaseOptions, free_box;
-    CBlastScoreBlk, BlastScoreBlk, free_box;
-    CBlastScoringOptions, BlastScoringOptions, free_box;
-    CBlastEffectiveLengthsOptions, BlastEffectiveLengthsOptions, free_box;
-    CBlastSeqSrc, BlastSeqSrc, free_box;
-    CBlastSeqSrcIterator, BlastSeqSrcIterator, free_box;
-    CBlastMaskLoc, BlastMaskLoc, free_box;
-    CSBlastProgress, SBlastProgress, free_box;
-    CSPHIQueryInfo, SPHIQueryInfo, free_box;
-}
 
 /// Function object to assist in finding all CSeqLocInfo objects which corresponds to a given frame:
 /// true if the frame is the one searched for.

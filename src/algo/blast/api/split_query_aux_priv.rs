@@ -111,9 +111,9 @@ pub fn split_query_create_chunk_data(qf: &Arc<dyn IQueryFactory>, options: &Arc<
 
     debug_assert!(!setup_data.m_QuerySplitter.is_query_split());
 
-    if let Some(progress) = deref(full_data.m_ProgressMonitor.as_ref())?.renew() {
+    if let Some(progress) = full_data.m_ProgressMonitor {
         chunk_data.m_FnInterrupt = full_data.m_FnInterrupt;
-        chunk_data.m_ProgressMonitor = Some(Arc::new(progress));
+        chunk_data.m_ProgressMonitor = Some(progress);
     }
     drop(chunk_data);
     Ok(setup_data.m_InternalData)

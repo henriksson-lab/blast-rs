@@ -232,7 +232,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             let mut so = null_mut();
             f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, own(&mut so));
             let (mut sbp, mut msg) = (null_mut(), Messages::new(side));
-            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B &*info, C so, D eBlastTypePsiBlast, E own(&mut sbp), F 1.0; mut msg; G None));
+            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk.as_ref(), B &*info, C so, D eBlastTypePsiBlast, E own(&mut sbp), F 1.0; mut msg; G None));
             assert_eq!(st, 0);
             let p = profile(side, d, 77 + k as u64, 12, From::Msa, sbp, opt);
             karlin.push(p.kappa);
@@ -241,7 +241,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             let mut ptrs: Vec<*mut i32> = rows.iter_mut().map(|r| r.as_mut_ptr()).collect();
             let mut loc = null_mut();
             add_range(side, &mut loc, 0, d.len() as i32 - 1);
-            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(&mut *lut, ptrs.as_mut_ptr(), null_mut(), loc.as_ref(), *offsets.last().unwrap());
+            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(&mut *lut, ptrs.as_mut_ptr(), None, loc.as_ref(), *offsets.last().unwrap());
             give_back(side, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, own(&mut loc).take());
             pssm.extend(rows.concat());
             for r in &p.ratios { freq.extend(r.iter().map(|&v| (v * 1e9).round() as i32)) }

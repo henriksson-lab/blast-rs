@@ -646,7 +646,7 @@ pub unsafe fn phi_get_pattern_occurrences(
     query: &BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
     is_dna: Boolean,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
 ) -> i32 {
     let mut loc: Option<&BlastSeqLoc>;
     let program: EBlastProgramType =

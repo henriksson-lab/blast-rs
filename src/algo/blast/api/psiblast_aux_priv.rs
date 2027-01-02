@@ -259,12 +259,13 @@ pub fn psi_blast_compute_pssm_scores(pssm: &mut CPssmWithParameters, opts: &Arc<
     // the query as the core has it, without sentinels
     let seq_fetcher = CObjMgrFree_QueryFactory::from_bioseq(query);
     let query_data = seq_fetcher.make_local_query_data(opts)?;
-    let query = deref(query_data.sequence_blk()?)?.residues();
+    let query_blk = query_data.get_sequence_blk()?;
+    let query = CCoreRef::from(&*query_blk).residues();
     debug_assert!(query_data.get_seq_length(0)? == query.len());
     debug_assert!(query.len() == pssm.pssm.num_columns as usize);
     let freq_ratios = CScorematPssmConverter::get_freq_ratios(pssm)?;
 
-    let mut pssm_engine_input = CPsiBlastInputFreqRatios::new(query, freq_ratios, opts.get_matrix_name(), 0, 0, 0.0);
+    let mut pssm_engine_input = CPsiBlastInputFreqRatios::new(query, freq_ratios, opts.get_matrix_name().as_deref(), 0, 0, 0.0);
     let pssm_with_scores = CPssmEngine::from_freq_ratios(&mut pssm_engine_input)?.run()?;
 
     if pssm.pssm.num_rows != pssm_with_scores.pssm.num_rows {
@@ -381,7 +382,7 @@ impl CPsiBlastValidate {
             NCBI_THROW!(CBlastException, eInvalidArgument, excpt_msg);
         }
 
-        let sblk = match query_data.sequence_blk() {
+        let sblk = match query_data.get_sequence_blk() {
             Ok(sblk) => sblk,
             Err(e) if e.is_a("CBlastException") => {
                 if e.get_msg().windows(29).any(|w| w == b"Incompatible sequence codings") {
@@ -393,7 +394,7 @@ impl CPsiBlastValidate {
             Err(e) => return Err(e),
         };
         // the original starts at the sentinel byte
-        let sequence = deref(sblk)?.residues_from_start();
+        let sequence = CCoreRef::from(&*sblk).residues_from_start();
 
         if CFormatGuess::sequence_type(sequence, ESTStrictness::eST_Default) == ESequenceType::eNucleotide {
             NCBI_THROW!(CBlastException, eInvalidArgument, STR!("PSI-BLAST cannot accept nucleotide ", if is_query { "queries" } else { "subjects" }));

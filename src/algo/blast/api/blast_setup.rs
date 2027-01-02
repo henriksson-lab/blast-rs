@@ -2,6 +2,7 @@
 //! masks to the structures of the C core.
 //!
 //! Left out, as only NCBI's unit tests call it: `FindBlastDbPath`.
+use crate::algo::blast::core::blast_filter::blast_mask_loc_new;
 use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::blast_aux::*;
@@ -21,7 +22,6 @@ use ncbi_toolkit::corelib::ncbi_param::get_env;
 use ncbi_toolkit::corelib::ncbiapp::CNcbiApplicationAPI;
 use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
-use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::ncbifile::{CDir, CDirEntry, CFile};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seq::seqlocinfo::*;
@@ -232,11 +232,11 @@ pub fn setup_query_info_omf(
     queries: &dyn IBlastQuerySource,
     prog: EBlastProgramType,
     strand_opt: ENa_strand,
-) -> Result<CBlastQueryInfo, CException> {
-    let Some(mut retval) = CBlastQueryInfo::with_queries(prog, queries.size() as i32) else {
+) -> Result<Box<BlastQueryInfo>, CException> {
+    let Some(mut retval) = blast_query_info_new(prog, queries.size() as i32) else {
         NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Query info");
     };
-    let mut query_info = deref(retval.view_mut())?;
+    let mut query_info = CCoreMut::from(&mut *retval);
 
     let k_num_contexts = get_number_of_contexts(prog)?;
     let is_na = s_is_na(prog);
@@ -332,7 +332,7 @@ fn s_compute_start_end_contexts(strand: ENa_strand, num_contexts: i32) -> (i32, 
 /// Adds the masked regions of a query to `mask`, which takes ownership of them.
 fn s_add_mask(
     prog: EBlastProgramType,
-    mask: &mut CBlastMaskLoc,
+    mask: &mut BlastMaskLoc,
     query_index: i32,
     seqloc_frames: &mut CBlastQueryFilteredFrames,
     strand: ENa_strand,
@@ -352,23 +352,23 @@ fn s_add_mask(
 
         for i in starting_context..ending_context {
             let frame = blast_context_to_frame(eBlastTypeBlastx, i as u32) as i32;
-            mask.set(first + i as usize, seqloc_frames.take(frame)?);
+            mask.locs_mut()[first + i as usize] = seqloc_frames.take(frame)?.into_list();
         }
     } else if blast_query_is_nucleotide(prog) != 0 && blast_program_is_phi_blast(prog) == 0 {
         let posframe = eFramePlus1;
         let negframe = eFrameMinus1;
 
         match strand {
-            eNa_strand_plus => mask.set(first, seqloc_frames.take(posframe)?),
-            eNa_strand_minus => mask.set(first + 1, seqloc_frames.take(negframe)?),
+            eNa_strand_plus => mask.locs_mut()[first] = seqloc_frames.take(posframe)?.into_list(),
+            eNa_strand_minus => mask.locs_mut()[first + 1] = seqloc_frames.take(negframe)?.into_list(),
             eNa_strand_both => {
-                mask.set(first, seqloc_frames.take(posframe)?);
-                mask.set(first + 1, seqloc_frames.take(negframe)?);
+                mask.locs_mut()[first] = seqloc_frames.take(posframe)?.into_list();
+                mask.locs_mut()[first + 1] = seqloc_frames.take(negframe)?.into_list();
             }
             _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
         }
     } else {
-        mask.set(query_index as usize, seqloc_frames.take(0)?);
+        mask.locs_mut()[query_index as usize] = seqloc_frames.take(0)?.into_list();
     }
     Ok(())
 }
@@ -445,7 +445,7 @@ fn x_setup_query(
     strand_opt: ENa_strand,
     encoding: EBlastEncoding,
     buf: &mut [u8],
-    mask: &mut CBlastMaskLoc,
+    mask: &mut BlastMaskLoc,
     messages: &mut TQueryMessages,
 ) -> Result<(), CException> {
     let is_na = s_is_na(prog);
@@ -541,7 +541,7 @@ pub fn setup_queries_omf(
     prog: EBlastProgramType,
     strand_opt: ENa_strand,
     messages: &mut TSearchMessages,
-) -> Result<CBLAST_SequenceBlk, CException> {
+) -> Result<Box<BLAST_SequenceBlk>, CException> {
     debug_assert!(!queries.empty());
     if messages.len() != queries.size() as usize {
         messages.resize(queries.size() as usize, TQueryMessages::default());
@@ -557,7 +557,7 @@ pub fn setup_queries_omf(
     let mut ctx_index: u32 = 0; // index into context_offsets array
     let k_num_contexts = get_number_of_contexts(prog)?;
 
-    let mut mask = CBlastMaskLoc::with_size(qinfo.num_queries * k_num_contexts as i32);
+    let mut mask = blast_mask_loc_new(qinfo.num_queries * k_num_contexts as i32);
 
     for index in 0..queries.size() as i32 {
         let msg = &mut messages[index as usize];
@@ -570,7 +570,7 @@ pub fn setup_queries_omf(
         ctx_index += k_num_contexts;
     }
 
-    let Some(mut seqblk) = CBLAST_SequenceBlk::with_nothing() else {
+    let Some(mut seqblk) = BLAST_SequenceBlk::with_nothing() else {
         NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Query sequence block");
     };
 
@@ -626,7 +626,7 @@ fn s_seq_loc2_masked_subj_ranges(
 pub fn setup_subjects_omf(
     subjects: &dyn IBlastQuerySource,
     prog: EBlastProgramType,
-    seqblk_vec: &mut Vec<CBLAST_SequenceBlk>,
+    seqblk_vec: &mut Vec<Box<BLAST_SequenceBlk>>,
     max_subjlen: &mut u32,
 ) -> Result<(), CException> {
     debug_assert!(!subjects.empty());
@@ -646,7 +646,7 @@ pub fn setup_subjects_omf(
     *max_subjlen = 0;
 
     for i in 0..subjects.size() as i32 {
-        let Some(mut subj) = CBLAST_SequenceBlk::with_nothing() else {
+        let Some(mut subj) = BLAST_SequenceBlk::with_nothing() else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Subject sequence block");
         };
         let sequence = match subjects.get_blast_sequence(i, encoding, eNa_strand_plus, sentinels, None) {
@@ -1037,12 +1037,12 @@ pub fn safe_setup_queries(
     options: &CBlastOptions,
     query_info: CCoreMut<BlastQueryInfo>,
     messages: &mut TSearchMessages,
-) -> Result<CBLAST_SequenceBlk, CException> {
+) -> Result<Box<BLAST_SequenceBlk>, CException> {
     setup_queries_omf(queries, query_info, options.get_program_type(), options.get_strand_option(), messages)
 }
 
 /// Wrapper around SetupQueryInfo
-pub fn safe_setup_query_info(queries: &dyn IBlastQuerySource, options: &CBlastOptions) -> Result<CBlastQueryInfo, CException> {
+pub fn safe_setup_query_info(queries: &dyn IBlastQuerySource, options: &CBlastOptions) -> Result<Box<BlastQueryInfo>, CException> {
     debug_assert!(!queries.empty());
     setup_query_info_omf(queries, options.get_program_type(), options.get_strand_option())
 }

@@ -3136,8 +3136,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     score_params: &BlastScoringParameters,
     hit_params: &BlastHitSavingParameters,
     lookup_wrap: &LookupTableWrap,
-    query: *mut BLAST_SequenceBlk,
-    subject: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     gap_align: &mut BlastGapAlignStruct,
     hsp_list: &mut BlastHSPList,
@@ -4245,8 +4245,8 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
 ///  new hits will be written to it [in|out]
 ///  @return Status
 pub unsafe fn do_anchored_search(
-    query: *mut BLAST_SequenceBlk,
-    subject: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
     word_size: i32,
     query_info: Option<&BlastQueryInfo>,
     gap_align: Option<&mut BlastGapAlignStruct>,
@@ -4259,9 +4259,6 @@ pub unsafe fn do_anchored_search(
     else {
         return -1;
     };
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
 
     let mut hsp_list = blast_hsp_list_new(MAX((*query_info).num_queries, 100));
     hsp_list.oid = (*subject).oid;

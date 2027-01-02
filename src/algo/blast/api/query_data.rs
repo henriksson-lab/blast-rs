@@ -1,47 +1,110 @@
 //! algo/blast/api/query_data: the queries of a search, in the forms that a local and a remote search use.
-use super::blast_aux::{CBLAST_SequenceBlk, CBlastQueryInfo};
 use super::blast_options::CBlastOptions;
-use super::core_ref::CCoreRef;
 use super::blast_types::{TQueryMessages, TSearchMessages};
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
-use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::objects::seqloc::CSeq_loc;
 use ncbi_toolkit::objects::seqset::CBioseq_set;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock, RwLock};
+use core::ops::{Deref, DerefMut};
+use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// The data members of `ILocalQueryData`
 #[derive(Default)]
 pub struct SLocalQueryData {
     /// Sequence data for all queries
-    pub m_SeqBlk: CBLAST_SequenceBlk,
+    m_SeqBlk: RwLock<Option<Box<BLAST_SequenceBlk>>>,
     /// Context/offset data for all queries
-    pub m_QueryInfo: CBlastQueryInfo,
+    m_QueryInfo: RwLock<Option<Box<BlastQueryInfo>>>,
     /// Error/warning messages are stored here
     pub m_Messages: RwLock<TSearchMessages>,
     m_SumOfSequenceLengths: AtomicUsize,
+}
+
+/// A structure of the query data, for reading. Nobody can change it while this exists.
+pub struct CQueryPart<'a, T>(RwLockReadGuard<'a, Option<Box<T>>>);
+
+impl<T> Deref for CQueryPart<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0.as_deref().expect("made before")
+    }
+}
+
+/// The same for changes. Nobody else can use it while this exists.
+pub struct CQueryPartMut<'a, T>(RwLockWriteGuard<'a, Option<Box<T>>>);
+
+impl<T> Deref for CQueryPartMut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0.as_deref().expect("made before")
+    }
+}
+
+impl<T> DerefMut for CQueryPartMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.0.as_deref_mut().expect("made before")
+    }
+}
+
+fn s_read<T>(part: &RwLock<Option<Box<T>>>) -> RwLockReadGuard<'_, Option<Box<T>>> {
+    part.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn s_write<T>(part: &RwLock<Option<Box<T>>>) -> RwLockWriteGuard<'_, Option<Box<T>>> {
+    part.write().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Provides access (not ownership) to the C structures used to configure local BLAST search class implementations
 pub trait ILocalQueryData: Send + Sync {
     fn base(&self) -> &SLocalQueryData;
 
-    /// Accessor for the BLAST_SequenceBlk structure
-    fn get_sequence_blk(&self) -> Result<*mut BLAST_SequenceBlk, CException>;
-    /// The same for reading
-    fn sequence_blk(&self) -> Result<Option<CCoreRef<'_, BLAST_SequenceBlk>>, CException> {
-        // Safety: this object owns it, and it doesn't change after it was made
-        Ok(unsafe { CCoreRef::new(self.get_sequence_blk()?) })
+    /// Makes the BLAST_SequenceBlk structure, and marks the contexts that are invalid
+    fn x_make_sequence_blk(&self, query_info: &mut BlastQueryInfo) -> Result<Box<BLAST_SequenceBlk>, CException>;
+    /// Makes the BlastQueryInfo structure
+    fn x_make_query_info(&self) -> Result<Box<BlastQueryInfo>, CException>;
+
+    // Who needs both structures gets the sequences first, as they do here: then nobody waits for somebody who waits.
+
+    /// Accessor for the BLAST_SequenceBlk structure, which is made when it's needed
+    fn get_sequence_blk(&self) -> Result<CQueryPart<'_, BLAST_SequenceBlk>, CException> {
+        loop {
+            let part = s_read(&self.base().m_SeqBlk);
+            if part.is_some() {
+                return Ok(CQueryPart(part));
+            }
+            drop(part);
+            self.set_sequence_blk()?;
+        }
     }
-    /// Accessor for the BlastQueryInfo structure
-    fn get_query_info(&self) -> Result<*mut BlastQueryInfo, CException>;
-    /// The same for reading
-    fn query_info(&self) -> Result<Option<CCoreRef<'_, BlastQueryInfo>>, CException> {
-        // Safety: this object owns it, and it doesn't change after it was made
-        Ok(unsafe { CCoreRef::new(self.get_query_info()?) })
+    /// The same for changes
+    fn set_sequence_blk(&self) -> Result<CQueryPartMut<'_, BLAST_SequenceBlk>, CException> {
+        let mut part = s_write(&self.base().m_SeqBlk);
+        if part.is_none() {
+            *part = Some(self.x_make_sequence_blk(&mut *self.set_query_info()?)?);
+        }
+        Ok(CQueryPartMut(part))
+    }
+    /// Accessor for the BlastQueryInfo structure, which is made when it's needed
+    fn get_query_info(&self) -> Result<CQueryPart<'_, BlastQueryInfo>, CException> {
+        loop {
+            let part = s_read(&self.base().m_QueryInfo);
+            if part.is_some() {
+                return Ok(CQueryPart(part));
+            }
+            drop(part);
+            self.set_query_info()?;
+        }
+    }
+    /// The same for changes
+    fn set_query_info(&self) -> Result<CQueryPartMut<'_, BlastQueryInfo>, CException> {
+        let mut part = s_write(&self.base().m_QueryInfo);
+        if part.is_none() {
+            *part = Some(self.x_make_query_info()?);
+        }
+        Ok(CQueryPartMut(part))
     }
     /// Get the number of queries.
     fn get_num_queries(&self) -> usize;
@@ -82,7 +145,7 @@ pub trait ILocalQueryData: Send + Sync {
     fn is_valid_query(&self, index: usize) -> Result<bool, CException> {
         self.x_validate_index(index)?;
 
-        let query_info = deref(self.query_info()?)?;
+        let query_info = self.get_query_info()?;
         Ok(!query_info.contexts()[query_info.first_context as usize..].iter().any(|context| context.query_index == index as i32 && context.is_valid == 0))
     }
 
@@ -100,8 +163,7 @@ pub trait ILocalQueryData: Send + Sync {
     /// to be used in the context of query splitting ONLY, as the sequence data for the full query is
     /// only needed to set up the BlastScoreBlk and Blast_KarlinBlks, and can be deleted afterwards.
     fn flush_sequence_data(&self) {
-        // Safety: nobody uses the pointer from `get_sequence_blk()` any more
-        unsafe { self.base().m_SeqBlk.reset(core::ptr::null_mut()) };
+        *s_write(&self.base().m_SeqBlk) = None;
     }
 
     /// Validate offset in query vector; as in the original the number of queries itself passes.

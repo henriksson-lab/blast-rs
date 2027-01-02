@@ -2,7 +2,6 @@
 //!
 //! In the original each source of sequences has C functions that cast the pointer to their data. Here these functions exist once for all types
 //! that implement `ISeqSrc`, and the types need no `unsafe`.
-use super::blast_aux::CBLAST_SequenceBlk;
 use super::core_ref::CCoreRef;
 use crate::algo::blast::core::c_array::{CArray, CText, ptr};
 use crate::algo::blast::core::blast_def::*;
@@ -120,9 +119,8 @@ impl CSeqSrcArg<'_> {
     }
 
     /// Copies a sequence block, and puts the sequence where the encoding has it.
-    pub fn copy_seq_blk(&mut self, seq_blk: &CBLAST_SequenceBlk) {
-        let seq_blk = seq_blk.view().expect("the structure exists");
-        blast_sequence_blk_copy(&mut self.0.seq, &seq_blk);
+    pub fn copy_seq_blk(&mut self, seq_blk: &BLAST_SequenceBlk) {
+        blast_sequence_blk_copy(&mut self.0.seq, seq_blk);
         let (encoding, oid) = (self.encoding, self.oid);
         self.with_seq(|seq| {
             // If this is a nucleotide sequence, and it is the traceback stage, we need the uncompressed buffer,

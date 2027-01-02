@@ -1,5 +1,4 @@
 //! algo/blast/api/seedtop: finds the places of a PHI-BLAST pattern in sequences.
-use super::blast_aux::*;
 use super::blast_exception::CBlastException;
 use super::blast_options::EAPILocality;
 use super::blast_options_handle::CBlastOptionsFactory;
@@ -103,7 +102,7 @@ pub type TSeedTopResults = Vec<CSeq_loc>;
 pub struct CSeedTop {
     /// seedtop pattern
     m_Pattern: string,
-    m_Lookup: CLookupTableWrap,
+    m_Lookup: Option<Box<LookupTableWrap>>,
     m_ScoreBlk: Option<Box<BlastScoreBlk>>,
     m_Units: Vec<SPatternUnit>,
 }
@@ -112,7 +111,7 @@ const m_Program: EBlastProgramType = eBlastTypePhiBlastp;
 
 impl CSeedTop {
     pub fn new(pattern: &string) -> Result<Self, CException> {
-        let mut r = CSeedTop { m_Pattern: pattern.clone(), m_Lookup: CLookupTableWrap::default(), m_ScoreBlk: None, m_Units: vec![] };
+        let mut r = CSeedTop { m_Pattern: pattern.clone(), m_Lookup: None, m_ScoreBlk: None, m_Units: vec![] };
         r.x_parse_pattern()?;
         r.x_make_score_blk();
         r.x_make_lookup_table();
@@ -139,17 +138,15 @@ impl CSeedTop {
         Ok(())
     }
 
-    fn x_make_lookup_table(&self) {
+    fn x_make_lookup_table(&mut self) {
         let mut lookup_options = None;
         lookup_table_options_new(m_Program, &mut lookup_options);
         if let Some(lookup_options) = &mut lookup_options {
             lookup_options.phi_pattern = Some(self.m_Pattern[..].into());
         }
-        let mut lookup = None;
         // Safety: the table of PHI-BLAST needs the pattern and the scores only
         unsafe {
-            lookup_table_wrap_init(null_mut(), &*ptr(&lookup_options), null(), None, self.m_ScoreBlk.as_deref().unwrap(), &mut lookup, null(), None, null_mut());
-            self.m_Lookup.reset(lookup.map_or(null_mut(), Box::into_raw));
+            lookup_table_wrap_init(None, &*ptr(&lookup_options), null(), None, self.m_ScoreBlk.as_deref().unwrap(), &mut self.m_Lookup, null(), None, null_mut());
         }
     }
 
@@ -159,8 +156,8 @@ impl CSeedTop {
         let mut msg = vec![];
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
-            let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1).map_or(null_mut(), Box::into_raw));
-            blast_setup_score_blk_init(null_mut(), &*query_info.get(), ptr(&score_options), m_Program, &mut self.m_ScoreBlk, 1.0, &mut msg, Some(blast_find_matrix_path));
+            let query_info = blast_query_info_new(m_Program, 1).unwrap();
+            blast_setup_score_blk_init(None, &query_info, ptr(&score_options), m_Program, &mut self.m_ScoreBlk, 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }
 
@@ -172,7 +169,7 @@ impl CSeedTop {
     fn x_run(&self, db: &CLocalDbAdapter) -> Result<TSeedTopResults, CException> {
         let mut retv = vec![];
         // Safety: the elements are numbers, and the function reads the table
-        let mut offset_pairs = unsafe { vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(&*self.m_Lookup.get()) as usize] };
+        let mut offset_pairs = unsafe { vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(self.m_Lookup.as_deref().unwrap()) as usize] };
 
         let seq_src = db.make_seq_src()?;
         let seq_info_src = db.make_seq_info_src()?;
@@ -195,7 +192,7 @@ impl CSeedTop {
         let (sid, _slen) = get_sequence_length_and_id(seq_info_src, oid)?;
         while start_offset < seq.length {
             // Safety: there are as many offset pairs as the table says
-            let hit_count = unsafe { phi_blast_scan_subject(&*self.m_Lookup.get(), null(), &*seq.as_ptr(), &mut start_offset, offset_pairs.as_mut_ptr(), 0) };
+            let hit_count = unsafe { phi_blast_scan_subject(self.m_Lookup.as_deref().unwrap(), &BLAST_SequenceBlk::default(), &*seq.as_ptr(), &mut start_offset, offset_pairs.as_mut_ptr(), 0) };
             if hit_count == 0 {
                 break;
             }

@@ -716,15 +716,14 @@ pub extern "C-unwind" fn blast_aa_lookup_finalize(
 pub unsafe extern "C-unwind" fn blast_aa_lookup_index_query(
     lookup: &mut BlastAaLookupTable,
     matrix: *mut *mut i32,
-    query: *mut BLAST_SequenceBlk,
+    query: Option<&BLAST_SequenceBlk>,
     location: Option<&BlastSeqLoc>,
     query_bias: i32,
 ) {
     if lookup.use_pssm != 0 {
         s_add_pssm_neighboring_words(lookup, matrix, query_bias, location);
     } else {
-        debug_assert!(!query.is_null());
-        s_add_neighboring_words(lookup, matrix, &*query, query_bias, location);
+        s_add_neighboring_words(lookup, matrix, query.unwrap(), query_bias, location);
     }
 }
 

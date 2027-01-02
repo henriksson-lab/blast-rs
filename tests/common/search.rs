@@ -440,7 +440,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let rps = (p & 128 != 0).then(|| rps_database(side, &spec.db, 100.));
         let rps_info = rps.as_ref().map_or(null(), |r| &raw const r.info);
         let (mut segs, mut mask, mut sbp, mut lut) = (None, None, null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
-        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B &*x.qsup, C x.score, D blk, E &*info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J matrix_dir(side)));
+        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B &*x.qsup, C x.score, D &mut *blk, E &*info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J matrix_dir(side)));
         writeln!(o, "setup {st0}").unwrap();
         for (severity, context, message, _) in msg.list() { writeln!(o, "message {severity} {context} {message:?}").unwrap() }
         if st == 0 && st0 == 0 {
@@ -449,17 +449,17 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 let mut so = (*x.score).clone();
                 so.gapped_calculation = 1;
                 let mut own = null_mut();
-                let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B &*info, C &so, D eBlastTypePsiBlast, E crate::common::search::own(&mut own), F 1.0; mut msg; G None));
+                let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk.as_ref(), B &*info, C &so, D eBlastTypePsiBlast, E crate::common::search::own(&mut own), F 1.0; mut msg; G None));
                 writeln!(o, "own scores {st}").unwrap();
                 let made = profile(side, &spec.queries[0], 5, 14, spec.from, own, x.psi);
                 free_score_blk(side, own);
                 o.push_str(&made.text);
                 use_profile(side, &made, sbp);
             }
-            let st = with_messages!(side, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A blk, B &*x.lut, C x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G rps_info; msg; H if mapping { src } else { null_mut() }));
+            let st = with_messages!(side, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A blk.as_mut(), B &*x.lut, C x.qsup, D segs.as_deref(), E &*sbp, F own(&mut lut), G rps_info; msg; H if mapping { src } else { null_mut() }));
             writeln!(o, "lookup {st} type {}", if lut.is_null() { 99 } else { (*lut).lut_type() }).unwrap();
             if p & 256 != 0 {
-                let st = with_messages!(side, blast_setup::blast_set_phi_pattern_info, oracle_blast_setup__Blast_SetPHIPatternInfo, (A p, B (*lut).table_ptr(), C &*blk, D segs.as_deref(), E info; msg));
+                let st = with_messages!(side, blast_setup::blast_set_phi_pattern_info, oracle_blast_setup__Blast_SetPHIPatternInfo, (A p, B (*lut).table_ptr(), C &*blk, D segs.as_deref(), E &mut *info; msg));
                 let i = (&(*info).pattern_info).as_ref().unwrap();
                 let occurrences = i.occurrences.raw();
                 writeln!(o, "pattern {st} {} {}", i.num_patterns, hex(i.probability)).unwrap();
@@ -480,13 +480,13 @@ pub fn search(side: Side, spec: &Spec) -> String {
             let culling_params = |o| f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(&*x.hit, o, cbs, gapped);
             let writer = if mapping {
                 let q = f!(side, hspfilter_mapper::blast_hsp_mapper_params_new, oracle_hspfilter_mapper__BlastHSPMapperParamsNew, (_, _))(x.hit.as_ref(), &*x.score).unwrap();
-                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_mapper__BlastHSPMapperInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_mapper::s_blast_hsp_mapper_paired_new(q, info, blk) }
+                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_mapper__BlastHSPMapperInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_mapper::s_blast_hsp_mapper_paired_new(q, &*info, blk) }
             } else if let Some(best_hit) = best_hit.filter(|_| stage(ePrelimSearch) != 0) {
                 let q = best_hit_params(best_hit);
-                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_besthit__BlastHSPBestHitInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_besthit::s_blast_hsp_best_hit_new(q, info) }
+                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_besthit__BlastHSPBestHitInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_besthit::s_blast_hsp_best_hit_new(q, &*info) }
             } else if let Some(culling) = culling.filter(|_| stage(ePrelimSearch) != 0) {
                 let q = culling_params(culling);
-                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_culling__BlastHSPCullingInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_culling::s_blast_hsp_culling_new(q, info) }
+                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_culling__BlastHSPCullingInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_culling::s_blast_hsp_culling_new(q, &*info) }
             } else {
                 collector(side, x.hit, cbs, gapped, info, blk)
             };
@@ -494,10 +494,10 @@ pub fn search(side: Side, spec: &Spec) -> String {
             if stage(eTracebackSearch) != 0 {
                 let pipe = if let Some(culling) = culling.filter(|_| best_hit.is_none()) {
                     let q = culling_params(culling);
-                    if side == Side::C { c_pipe(crate::c_fn!(oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew: CInfo<_>)(q), info) } else { hspfilter_culling::s_blast_hsp_culling_pipe_new(q, info) }
+                    if side == Side::C { c_pipe(crate::c_fn!(oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew: CInfo<_>)(q), info) } else { hspfilter_culling::s_blast_hsp_culling_pipe_new(q, &*info) }
                 } else {
                     let q = best_hit_params(best_hit.unwrap());
-                    if side == Side::C { c_pipe(crate::c_fn!(oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew: CInfo<_>)(q), info) } else { hspfilter_besthit::s_blast_hsp_best_hit_pipe_new(q, info) }
+                    if side == Side::C { c_pipe(crate::c_fn!(oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew: CInfo<_>)(q), info) } else { hspfilter_besthit::s_blast_hsp_best_hit_pipe_new(q, &*info) }
                 };
                 stream.register_pipe(pipe, eTracebackSearch);
             }
@@ -507,18 +507,18 @@ pub fn search(side: Side, spec: &Spec) -> String {
             let mut map = mapping.then(|| super::hits::Mapping::new(side));
             let st = if mapping {
                 let st = swapped!(side, blast_engine::blast_run_preliminary_search, oracle_blast_engine__Blast_RunPreliminarySearch,
-                    (A p, B blk, C info, D src, E &*x.score, F sbp, G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
+                    (A p, B &*blk, C &mut *info, D src, E &*x.score, F sbp, G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
                 stream.mapping_close(map.as_mut().unwrap());
                 st
             } else if spec.steps == Steps::Two {
                 let a = swapped!(side, blast_engine::blast_run_preliminary_search, oracle_blast_engine__Blast_RunPreliminarySearch,
-                    (A p, B blk, C info, D src, E &*x.score, F sbp, G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
+                    (A p, B &*blk, C &mut *info, D src, E &*x.score, F sbp, G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
                 writeln!(o, "preliminary {a}").unwrap();
                 let mut guard = if side == Side::Rust { Some(stream.rust().lock().unwrap()) } else { None };
                 swapped!(side, blast_traceback::blast_run_traceback_search, oracle_blast_traceback__Blast_RunTracebackSearch,
-                    (A p, B &*blk, C info, D src, E &*x.score, F &*x.ext, G &*x.hit, H &*x.eff, I &*x.db, J x.psi, K sbp; &mut BlastHSPStream, guard.as_mut().unwrap(); *mut CStream, stream.c(); M rps_info, N if p & 256 != 0 { (*lut).table_ptr() } else { null_mut() }, O own(&mut res), P 1))
+                    (A p, B &*blk, C &mut *info, D src, E &*x.score, F &*x.ext, G &*x.hit, H &*x.eff, I &*x.db, J x.psi, K sbp; &mut BlastHSPStream, guard.as_mut().unwrap(); *mut CStream, stream.c(); M rps_info, N if p & 256 != 0 { (*lut).table_ptr() } else { null_mut() }, O own(&mut res), P 1))
             } else { swapped!(side, blast_engine::blast_run_full_search, oracle_blast_engine__Blast_RunFullSearch,
-                (A p, B blk, C info, D src, E sbp, F &*x.score, G &mut *lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); O rps_info; &mut BlastDiagnostics, &mut shared.lock().unwrap(); *mut CDiagnostics, cdiag; P own(&mut res), Q None, S null_mut())) as i16 };
+                (A p, B &*blk, C &mut *info, D src, E sbp, F &*x.score, G &mut *lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); O rps_info; &mut BlastDiagnostics, &mut shared.lock().unwrap(); *mut CDiagnostics, cdiag; P own(&mut res), Q None, S null_mut())) as i16 };
             writeln!(o, "search {st}").unwrap();
             show_stats(&mut o, sbp, info);
             let diag = shared.lock().unwrap();

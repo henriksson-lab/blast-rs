@@ -282,7 +282,7 @@ impl IBlastCmdLineArgs for CWindowSizeArg {
             opt.set_window_size(args.get(kArgWindowSize)?.as_integer()?)?;
         } else {
             let mut window = -1;
-            blast_get_suggested_window_size(opt.get_program_type(), opt.get_matrix_name().map(|m| m.into()), &mut window);
+            blast_get_suggested_window_size(opt.get_program_type(), opt.get_matrix_name().as_deref().map(|m| m.into()), &mut window);
             if window != -1 {
                 opt.set_window_size(window)?;
             }
@@ -350,7 +350,7 @@ impl IBlastCmdLineArgs for CWordThresholdArg {
             opt.set_word_threshold(args.get(kArgWordScoreThreshold)?.as_double()?)?;
         } else if s_is_default_word_threshold(opt.get_program(), opt.get_word_threshold()) {
             let mut threshold = -1.0;
-            blast_get_suggested_threshold(opt.get_program_type(), opt.get_matrix_name().map(|m| m.into()), &mut threshold);
+            blast_get_suggested_threshold(opt.get_program_type(), opt.get_matrix_name().as_deref().map(|m| m.into()), &mut threshold);
             if threshold != -1.0 {
                 opt.set_word_threshold(threshold)?;
             }

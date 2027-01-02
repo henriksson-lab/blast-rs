@@ -58,13 +58,13 @@ pub type DbIndexSetQueryInfoFnType = fn(&mut LookupTableWrap, &Arc<CBlastSeqLocW
 ///
 /// # Safety
 /// The sequences must exist until the search ends.
-pub type DbIndexRunSearchFnType = unsafe fn(*mut BLAST_SequenceBlk, &LookupTableOptions, &BlastInitialWordOptions) -> Result<(), CException>;
+pub type DbIndexRunSearchFnType = unsafe fn(&BLAST_SequenceBlk, &LookupTableOptions, &BlastInitialWordOptions) -> Result<(), CException>;
 
 /// No-op callback functions, for searches without an index
 fn null_set_using_threads(_: bool) {}
 fn null_set_num_threads(_: usize) {}
 fn null_set_query_info(_: &mut LookupTableWrap, _: &Arc<CBlastSeqLocWrap>) {}
-fn null_run_search(_: *mut BLAST_SequenceBlk, _: &LookupTableOptions, _: &BlastInitialWordOptions) -> Result<(), CException> {
+fn null_run_search(_: &BLAST_SequenceBlk, _: &LookupTableOptions, _: &BlastInitialWordOptions) -> Result<(), CException> {
     Ok(())
 }
 
@@ -99,7 +99,7 @@ trait CIndexedDb: Any + Send + Sync {
     fn end_search_indication(&self, last_vol_id: i32);
 
     /// Run preliminary indexed search functionality.
-    unsafe fn do_pre_search(&self, queries: *mut BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException>;
+    unsafe fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException>;
 
     /// Set the current set of unmasked query segments.
     fn set_query_info(&self, locs_wrap: &Arc<CBlastSeqLocWrap>) {
@@ -252,7 +252,7 @@ impl CIndexedDb_Old {
     }
 
     /// Invoke the seed search procedure on each of the loaded index volumes.
-    fn pre_search(&self, queries: *mut BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+    fn pre_search(&self, queries: &BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
         let sopt = SSearchOptions { word_size: lut_options.word_size as u64, two_hits: word_options.window_size as u64 };
         let mut data = s_write(&self.data);
         let data = &mut *data;
@@ -297,7 +297,7 @@ impl CIndexedDb for CIndexedDb_Old {
     /// Not used for old style index.
     fn end_search_indication(&self, _: i32) {}
 
-    unsafe fn do_pre_search(&self, queries: *mut BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+    unsafe fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
         let locs_wrap = deref(s_lock(&self.m_locs_wrap).clone())?;
         self.pre_search(queries, locs_wrap.get_locs(), lut_options, word_options)?;
         *s_lock(&self.m_locs_wrap) = None;
@@ -520,7 +520,7 @@ impl CIndexedDb_New {
             let locs_wrap = deref(s_lock(&self.m_locs_wrap).clone())?;
             let sopt = *s_lock(&self.sopt_);
             // Safety: the sequences of `do_pre_search` exist until the search ends
-            res.res = Some(unsafe { index.search(self.queries_.load(Relaxed), locs_wrap.get_locs(), &sopt) });
+            res.res = Some(unsafe { index.search(&*self.queries_.load(Relaxed), locs_wrap.get_locs(), &sopt) });
         }
         drop(res);
 
@@ -585,8 +585,8 @@ impl CIndexedDb for CIndexedDb_New {
         }
     }
 
-    unsafe fn do_pre_search(&self, queries: *mut BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
-        self.queries_.store(queries, Relaxed);
+    unsafe fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+        self.queries_.store(core::ptr::from_ref(queries).cast_mut(), Relaxed);
         *s_lock(&self.sopt_) = SSearchOptions { word_size: lut_options.word_size as u64, two_hits: word_options.window_size as u64 };
         Ok(())
     }
@@ -606,7 +606,7 @@ impl CIndexedDb for CIndexedDb_New {
 }
 
 /// Run preliminary indexed search functionality.
-unsafe fn indexed_db_run_search(queries: *mut BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+unsafe fn indexed_db_run_search(queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
     let Some(idb) = s_instance() else { return Ok(()) };
     idb.do_pre_search(queries, lut_options, word_options)
 }

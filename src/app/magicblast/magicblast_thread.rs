@@ -195,7 +195,7 @@ impl<'a> CMagicBlastThread<'a> {
                     fmt.unaligned_output_format,
                     &mut results,
                     &query_batch,
-                    query_data.get_query_info()?,
+                    &*query_data.get_query_info()?,
                     self.m_Options.get_splice_alignments(),
                     kTrimReadIdForSAM,
                     fmt.print_unaligned,

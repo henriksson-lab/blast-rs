@@ -1,8 +1,8 @@
 //! algo/blast/api/blast_options_local_priv: the options of a search that runs in this process.
 //!
 //! The options live in the structures of the C core. As in the original, one object is shared by the
-//! options handle and the search, so all methods take `&self`; setting options while another thread
-//! uses them is not allowed. C strings are `Option<&CStr>`; a returned one is valid until the option is set.
+//! options handle and the search, so all methods take `&self`; who sets an option waits while a stage of
+//! the search uses them. Returned C strings are copies.
 //! Left out: `DebugDump`.
 use super::blast_aux::*;
 use super::blast_exception::CBlastException;
@@ -20,9 +20,8 @@ use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seqloc::ENa_strand;
-use core::cell::{Cell, RefCell};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use core::ffi::CStr;
-use core::ptr::null_mut;
 
 /// Some subject sequences use a value of -1 for "no filtering of this kind".
 const kInvalidFilterValue: i32 = -1;
@@ -31,61 +30,74 @@ fn s_c_str(s: &Option<CText>) -> Option<&CStr> {
     s.as_deref()
 }
 
-/// One of the structures of the options, for changes
-macro_rules! OPTS {
-    ($o:expr) => {
-        // Safety: the structure exists as long as the object it is taken from, and a setter is the only one that uses it then
-        unsafe { &mut *$o.get() }
-    };
+/// The structures of the core with the options, and those that the core has no structure for
+#[derive(Clone)]
+pub struct SLocalOptions {
+    /// Query setup options
+    pub m_QueryOpts: QuerySetUpOptions,
+    /// Lookup table options
+    pub m_LutOpts: LookupTableOptions,
+    /// Word settings
+    pub m_InitWordOpts: BlastInitialWordOptions,
+    /// Hit extension options
+    pub m_ExtnOpts: BlastExtensionOptions,
+    /// Hit saving options
+    pub m_HitSaveOpts: BlastHitSavingOptions,
+    /// PSI-Blast settings
+    pub m_PSIBlastOpts: PSIBlastOptions,
+    /// DELTA-Blast settings
+    pub m_DeltaBlastOpts: PSIBlastOptions,
+    /// Blast database settings
+    pub m_DbOpts: BlastDatabaseOptions,
+    /// Scoring options
+    pub m_ScoringOpts: BlastScoringOptions,
+    /// Effective lengths options
+    pub m_EffLenOpts: BlastEffectiveLengthsOptions,
+    /// Blast program
+    m_Program: EProgram,
+    /// Use Megablast database index.
+    m_UseMBIndex: bool,
+    m_ForceMBIndex: bool,
+    m_OldStyleMBIndex: bool,
+    m_MBIndexLoaded: bool,
+    m_MBIndexName: string,
 }
 
-/// A member of one of the structures of the options, which always exist
-macro_rules! CELL {
-    ($o:expr, $f:ident) => {
-        // Safety: the structure exists as long as the object it is taken from
-        unsafe { s_cell(&*$o, &raw mut (*$o.get()).$f) }
-    };
-}
+impl SLocalOptions {
+    fn x_filtering_options(&self) -> &SBlastFilterOptions {
+        self.m_QueryOpts.filtering_options.as_ref().expect("there are filtering options")
+    }
 
-/// `p` has to belong to `_owner`.
-unsafe fn s_cell<O, T>(_owner: &O, p: *mut T) -> &Cell<T> {
-    &*p.cast()
+    fn x_set_filtering_options(&mut self) -> &mut SBlastFilterOptions {
+        self.m_QueryOpts.filtering_options.as_mut().expect("there are filtering options")
+    }
+
+    fn x_best_hit(&self) -> Option<&BlastHSPBestHitOptions> {
+        self.m_HitSaveOpts.hsp_filt_opt.as_ref().and_then(|o| o.best_hit.as_deref())
+    }
+
+    /// The filtering options for hits, which this creates if there are none
+    fn x_make_hsp_filt_opt(&mut self) -> &mut BlastHSPFilteringOptions {
+        self.m_HitSaveOpts.hsp_filt_opt.get_or_insert_with(blast_hsp_filtering_options_new)
+    }
+
+    /// The search spaces, at least `num` of them. New ones are 0.
+    fn x_searchspaces(&mut self, num: usize) -> &mut [i64] {
+        let o = &mut self.m_EffLenOpts;
+        if o.num_searchspaces < num as i32 {
+            o.num_searchspaces = num as i32;
+            o.searchsp_eff = Some(CArray::new(0, num));
+        }
+        o.searchsp_eff.as_deref_mut().unwrap_or_default()
+    }
+
+    fn get_program_type(&self) -> EBlastProgramType {
+        e_program_to_e_blast_program_type(self.m_Program)
+    }
 }
 
 /// Encapsulates all blast input parameters
-pub struct CBlastOptionsLocal {
-    /// Query setup options
-    pub(super) m_QueryOpts: CQuerySetUpOptions,
-    /// Lookup table options
-    pub(super) m_LutOpts: CLookupTableOptions,
-    /// Word settings
-    pub(super) m_InitWordOpts: CBlastInitialWordOptions,
-    /// Hit extension options
-    pub(super) m_ExtnOpts: CBlastExtensionOptions,
-    /// Hit saving options
-    pub(super) m_HitSaveOpts: CBlastHitSavingOptions,
-    /// PSI-Blast settings
-    pub(super) m_PSIBlastOpts: CPSIBlastOptions,
-    /// DELTA-Blast settings
-    pub(super) m_DeltaBlastOpts: CPSIBlastOptions,
-    /// Blast database settings
-    pub(super) m_DbOpts: CBlastDatabaseOptions,
-    /// Scoring options
-    pub(super) m_ScoringOpts: CBlastScoringOptions,
-    /// Effective lengths options
-    pub(super) m_EffLenOpts: CBlastEffectiveLengthsOptions,
-    /// Blast program
-    m_Program: Cell<EProgram>,
-    /// Use Megablast database index.
-    m_UseMBIndex: Cell<bool>,
-    m_ForceMBIndex: Cell<bool>,
-    m_OldStyleMBIndex: Cell<bool>,
-    m_MBIndexLoaded: Cell<bool>,
-    m_MBIndexName: RefCell<string>,
-}
-
-unsafe impl Send for CBlastOptionsLocal {}
-unsafe impl Sync for CBlastOptionsLocal {}
+pub struct CBlastOptionsLocal(RwLock<SLocalOptions>);
 
 /// Getter and setter of a field: `get, set, options.field: C++ type [as the type in the structure]`.
 macro_rules! FIELDS {
@@ -94,18 +106,18 @@ macro_rules! FIELDS {
     } };
     (@one $get:ident $set:ident $o:ident.$f:ident: bool) => {
         pub fn $get(&self) -> bool {
-            CELL!(&self.$o, $f).get() != 0
+            self.read().$o.$f != 0
         }
         pub fn $set(&self, x: bool) {
-            CELL!(&self.$o, $f).set(x as u8)
+            self.write().$o.$f = x as u8;
         }
     };
     (@one $get:ident $set:ident $o:ident.$f:ident: $t:ident) => {
         pub fn $get(&self) -> $t {
-            CELL!(&self.$o, $f).get() as $t
+            self.read().$o.$f as $t
         }
         pub fn $set(&self, x: $t) {
-            CELL!(&self.$o, $f).set(x as _)
+            self.write().$o.$f = x as _;
         }
     };
 }
@@ -175,10 +187,11 @@ FIELDS! {
 macro_rules! FILTER_FIELDS {
     ($($get:ident $set:ident $o:ident.$f:ident: $t:ident, $none:expr, $new:ident;)*) => { impl CBlastOptionsLocal {
         $(pub fn $get(&self) -> $t {
-            self.x_filtering_options().$o.as_ref().map_or($none as $t, |o| o.$f)
+            self.read().x_filtering_options().$o.as_ref().map_or($none as $t, |o| o.$f)
         }
         pub fn $set(&self, x: $t) {
-            let o = &mut self.x_set_filtering_options().$o;
+            let mut this = self.write();
+            let o = &mut this.x_set_filtering_options().$o;
             if o.is_none() {
                 $new(o);
             }
@@ -205,10 +218,11 @@ FILTER_FIELDS! {
 macro_rules! FILTER_SWITCHES {
     ($($get:ident $set:ident $o:ident, $new:ident;)*) => { impl CBlastOptionsLocal {
         $(pub fn $get(&self) -> bool {
-            self.x_filtering_options().$o.is_some()
+            self.read().x_filtering_options().$o.is_some()
         }
         pub fn $set(&self, val: bool) {
-            let o = &mut self.x_set_filtering_options().$o;
+            let mut this = self.write();
+            let o = &mut this.x_set_filtering_options().$o;
             *o = None; // free previous structure so we provide defaults.
             if !val {
                 return; // filtering should be turned off
@@ -226,73 +240,77 @@ FILTER_SWITCHES! {
 }
 
 impl CBlastOptionsLocal {
-    fn x_filtering_options(&self) -> &SBlastFilterOptions {
-        self.x_set_filtering_options()
+    /// The options as they are now. Nobody can set one while this exists.
+    pub fn read(&self) -> RwLockReadGuard<'_, SLocalOptions> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn x_set_filtering_options(&self) -> &mut SBlastFilterOptions {
-        OPTS!(self.m_QueryOpts).filtering_options.as_mut().expect("there are filtering options")
+    /// The same for changes. Nobody else can use the options while this exists.
+    pub fn write(&self) -> RwLockWriteGuard<'_, SLocalOptions> {
+        self.0.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn get_program(&self) -> EProgram {
-        self.m_Program.get()
+        self.read().m_Program
     }
 
     pub fn set_program(&self, p: EProgram) {
         debug_assert!(p >= eBlastn && p < eBlastProgramMax);
-        self.m_Program.set(p);
+        let mut this = self.write();
+        this.m_Program = p;
 
         let prog_type = e_program_to_e_blast_program_type(p);
         if prog_type == eBlastTypeUndefined {
             return;
         }
-        CELL!(&self.m_ScoringOpts, program_number).set(prog_type);
-        CELL!(&self.m_LutOpts, program_number).set(prog_type);
-        CELL!(&self.m_InitWordOpts, program_number).set(prog_type);
-        CELL!(&self.m_ExtnOpts, program_number).set(prog_type);
-        CELL!(&self.m_HitSaveOpts, program_number).set(prog_type);
+        this.m_ScoringOpts.program_number = prog_type;
+        this.m_LutOpts.program_number = prog_type;
+        this.m_InitWordOpts.program_number = prog_type;
+        this.m_ExtnOpts.program_number = prog_type;
+        this.m_HitSaveOpts.program_number = prog_type;
         if blast_subject_is_translated(prog_type) == 0 {
-            self.set_db_genetic_code(0);
+            this.m_DbOpts.genetic_code = 0;
         }
     }
 
-    pub fn get_matrix_name(&self) -> Option<&CStr> {
-        s_c_str(&self.m_ScoringOpts.view()?.get_ref().matrix)
+    pub fn get_matrix_name(&self) -> Option<CText> {
+        self.read().m_ScoringOpts.matrix.clone()
     }
 
     pub fn set_matrix_name(&self, matrix: Option<&CStr>) {
         if let Some(matrix) = matrix {
-            OPTS!(self.m_ScoringOpts).matrix = Some(matrix.into());
+            self.write().m_ScoringOpts.matrix = Some(matrix.into());
         }
     }
 
     pub fn get_lookup_table_type(&self) -> ELookupTableType {
-        CELL!(&self.m_LutOpts, lut_type).get()
+        self.read().m_LutOpts.lut_type
     }
 
     pub fn set_lookup_table_type(&self, r#type: ELookupTableType) {
-        CELL!(&self.m_LutOpts, lut_type).set(r#type);
+        let o = &mut self.write().m_LutOpts;
+        o.lut_type = r#type;
         if r#type == eMBLookupTable {
-            CELL!(&self.m_LutOpts, word_size).set(BLAST_WORDSIZE_MEGABLAST);
+            o.word_size = BLAST_WORDSIZE_MEGABLAST;
         }
     }
 
     pub fn get_word_size(&self) -> i32 {
-        CELL!(&self.m_LutOpts, word_size).get()
+        self.read().m_LutOpts.word_size
     }
 
     pub fn set_word_size(&self, ws: i32) {
-        CELL!(&self.m_LutOpts, word_size).set(ws);
-        let lut_type = CELL!(&self.m_LutOpts, lut_type);
-        if lut_type.get() == eCompressedAaLookupTable && ws <= 4 {
-            lut_type.set(eAaLookupTable);
-        } else if lut_type.get() == eAaLookupTable && ws > 4 {
-            lut_type.set(eCompressedAaLookupTable);
+        let o = &mut self.write().m_LutOpts;
+        o.word_size = ws;
+        if o.lut_type == eCompressedAaLookupTable && ws <= 4 {
+            o.lut_type = eAaLookupTable;
+        } else if o.lut_type == eAaLookupTable && ws > 4 {
+            o.lut_type = eCompressedAaLookupTable;
         }
     }
 
     pub fn get_filter_string(&self) -> Option<CText> {
-        let o = OPTS!(self.m_QueryOpts);
+        let o = &self.read().m_QueryOpts;
         if o.filter_string.is_none() {
             return blast_filtering_options_to_string(o.filtering_options.as_deref());
         }
@@ -301,13 +319,15 @@ impl CBlastOptionsLocal {
 
     pub fn set_filter_string(&self, f: Option<&CStr>) {
         let Some(f) = f else { return };
-        let o = OPTS!(self.m_QueryOpts);
+        let mut this = self.write();
+        let program_type = this.get_program_type();
+        let o = &mut this.m_QueryOpts;
         // Free if there is something here already.
         o.filter_string = Some(f.into());
 
         let mut new_opts = None;
         // Repeat filtering is only allowed for blastn.
-        blast_filtering_options_from_string(self.get_program_type(), Some(f.into()), &mut new_opts, None);
+        blast_filtering_options_from_string(program_type, Some(f.into()), &mut new_opts, None);
 
         if let Some(old_opts) = o.filtering_options.take() {
             s_blast_filter_options_merge(&mut o.filtering_options, Some(&old_opts), new_opts.as_deref());
@@ -315,7 +335,6 @@ impl CBlastOptionsLocal {
             o.filtering_options = new_opts;
         }
 
-        let program_type = self.get_program_type();
         if program_type != eBlastTypeBlastn
             && program_type != eBlastTypeMapping
             && let Some(o) = &mut o.filtering_options
@@ -325,50 +344,42 @@ impl CBlastOptionsLocal {
     }
 
     pub fn get_mask_at_hash(&self) -> bool {
-        self.x_filtering_options().mask_at_hash != 0
+        self.read().x_filtering_options().mask_at_hash != 0
     }
 
     pub fn set_mask_at_hash(&self, val: bool) {
-        self.x_set_filtering_options().mask_at_hash = val as u8;
+        self.write().x_set_filtering_options().mask_at_hash = val as u8;
     }
 
-    pub fn get_repeat_filtering_db(&self) -> Option<&CStr> {
-        self.x_filtering_options().repeat_filter_options.as_ref().and_then(|o| s_c_str(&o.database))
+    pub fn get_repeat_filtering_db(&self) -> Option<CText> {
+        self.read().x_filtering_options().repeat_filter_options.as_ref().and_then(|o| o.database.clone())
     }
 
     pub fn set_repeat_filtering_db(&self, db: Option<&CStr>) {
         let Some(db) = db else { return };
-        s_repeat_filter_options_reset_db(&mut self.x_set_filtering_options().repeat_filter_options, Some(db.into()));
+        s_repeat_filter_options_reset_db(&mut self.write().x_set_filtering_options().repeat_filter_options, Some(db.into()));
     }
 
-    pub fn get_window_masker_database(&self) -> Option<&CStr> {
-        self.x_filtering_options().window_masker_options.as_ref().and_then(|o| s_c_str(&o.database))
+    pub fn get_window_masker_database(&self) -> Option<CText> {
+        self.read().x_filtering_options().window_masker_options.as_ref().and_then(|o| o.database.clone())
     }
 
     pub fn set_window_masker_database(&self, db: Option<&CStr>) {
-        s_window_masker_options_reset_db(&mut self.x_set_filtering_options().window_masker_options, db.map(TextRef::from));
+        s_window_masker_options_reset_db(&mut self.write().x_set_filtering_options().window_masker_options, db.map(TextRef::from));
     }
 
     pub fn get_smith_waterman_mode(&self) -> bool {
-        CELL!(&self.m_ExtnOpts, e_tback_ext).get() == eSmithWatermanTbck
+        self.read().m_ExtnOpts.e_tback_ext == eSmithWatermanTbck
     }
 
     pub fn set_smith_waterman_mode(&self, m: bool) {
-        CELL!(&self.m_ExtnOpts, e_tback_ext).set(if m { eSmithWatermanTbck } else { eDynProgTbck });
-    }
-
-    fn x_hsp_filt_opt(&self) -> Option<&BlastHSPFilteringOptions> {
-        OPTS!(self.m_HitSaveOpts).hsp_filt_opt.as_deref()
-    }
-
-    /// The same, which this creates if there is none
-    fn x_make_hsp_filt_opt(&self) -> &mut BlastHSPFilteringOptions {
-        OPTS!(self.m_HitSaveOpts).hsp_filt_opt.get_or_insert_with(blast_hsp_filtering_options_new)
+        self.write().m_ExtnOpts.e_tback_ext = if m { eSmithWatermanTbck } else { eDynProgTbck };
     }
 
     pub fn get_culling_limit(&self) -> i32 {
-        let culling_limit = CELL!(&self.m_HitSaveOpts, culling_limit).get();
-        debug_assert!((culling_limit != 0) == self.x_hsp_filt_opt().is_some_and(|o| o.culling_opts.is_some()));
+        let o = &self.read().m_HitSaveOpts;
+        let culling_limit = o.culling_limit;
+        debug_assert!((culling_limit != 0) == o.hsp_filt_opt.as_ref().is_some_and(|o| o.culling_opts.is_some()));
         culling_limit
     }
 
@@ -376,7 +387,8 @@ impl CBlastOptionsLocal {
         if s <= 0 {
             return;
         }
-        let opt = self.x_make_hsp_filt_opt();
+        let mut this = self.write();
+        let opt = this.x_make_hsp_filt_opt();
         if let Some(culling_opts) = &mut opt.culling_opts {
             culling_opts.max_hits = s;
         } else {
@@ -384,16 +396,13 @@ impl CBlastOptionsLocal {
             blast_hsp_filtering_options_add_culling(opt, &mut culling, eBoth);
             debug_assert!(culling.is_none());
         }
-        CELL!(&self.m_HitSaveOpts, culling_limit).set(s);
-    }
-
-    fn x_best_hit(&self) -> Option<&BlastHSPBestHitOptions> {
-        self.x_hsp_filt_opt().and_then(|o| o.best_hit.as_deref())
+        this.m_HitSaveOpts.culling_limit = s;
     }
 
     /// Sets the values that are given; the others have defaults if there were no such options.
     fn x_set_best_hit(&self, overhang: Option<f64>, score_edge: Option<f64>) {
-        let opt = self.x_make_hsp_filt_opt();
+        let mut this = self.write();
+        let opt = this.x_make_hsp_filt_opt();
         if let Some(best_hit) = &mut opt.best_hit {
             best_hit.overhang = overhang.unwrap_or(best_hit.overhang);
             best_hit.score_edge = score_edge.unwrap_or(best_hit.score_edge);
@@ -405,7 +414,7 @@ impl CBlastOptionsLocal {
     }
 
     pub fn get_best_hit_score_edge(&self) -> f64 {
-        self.x_best_hit().map_or(kBestHit_ScoreEdgeMin, |o| o.score_edge)
+        self.read().x_best_hit().map_or(kBestHit_ScoreEdgeMin, |o| o.score_edge)
     }
 
     pub fn set_best_hit_score_edge(&self, score_edge: f64) {
@@ -413,7 +422,7 @@ impl CBlastOptionsLocal {
     }
 
     pub fn get_best_hit_overhang(&self) -> f64 {
-        self.x_best_hit().map_or(kBestHit_OverhangMin, |o| o.overhang)
+        self.read().x_best_hit().map_or(kBestHit_OverhangMin, |o| o.overhang)
     }
 
     pub fn set_best_hit_overhang(&self, overhang: f64) {
@@ -421,9 +430,10 @@ impl CBlastOptionsLocal {
     }
 
     pub fn set_subject_best_hit(&self) {
-        let opt = self.x_make_hsp_filt_opt();
+        let mut this = self.write();
+        let is_protein = (blast_program_is_nucleotide(this.get_program_type()) == 0) as u8;
+        let opt = this.x_make_hsp_filt_opt();
         if opt.subject_besthit_opts.is_none() {
-            let is_protein = (blast_program_is_nucleotide(e_program_to_e_blast_program_type(self.m_Program.get())) == 0) as u8;
             let mut besthit = Some(blast_hsp_subject_best_hit_options_new(is_protein));
             blast_hsp_filtering_options_add_subject_best_hit(opt, &mut besthit);
             debug_assert!(besthit.is_none());
@@ -431,81 +441,73 @@ impl CBlastOptionsLocal {
     }
 
     pub fn get_subject_best_hit(&self) -> bool {
-        self.x_hsp_filt_opt().is_some_and(|o| o.subject_besthit_opts.is_some())
+        self.read().m_HitSaveOpts.hsp_filt_opt.as_ref().is_some_and(|o| o.subject_besthit_opts.is_some())
     }
 
     pub fn get_cutoff_score_coeffs(&self) -> Vec<f64> {
-        CELL!(&self.m_HitSaveOpts, cutoff_score_fun).get().map(|x| x as f64 / 100.0).to_vec()
+        self.read().m_HitSaveOpts.cutoff_score_fun.map(|x| x as f64 / 100.0).to_vec()
     }
 
     pub fn set_cutoff_score_coeffs(&self, c: &[f64]) {
-        CELL!(&self.m_HitSaveOpts, cutoff_score_fun).set([(c[0] * 100.0) as i32, (c[1] * 100.0) as i32]);
+        self.write().m_HitSaveOpts.cutoff_score_fun = [(c[0] * 100.0) as i32, (c[1] * 100.0) as i32];
     }
 
     pub fn get_effective_search_space(&self) -> i64 {
-        self.m_EffLenOpts.view().and_then(|o| o.searchspaces().first().copied()).unwrap_or(0)
-    }
-
-    /// The search spaces, at least `num` of them. New ones are 0.
-    fn x_searchspaces(&self, num: usize) -> &[Cell<i64>] {
-        let o = OPTS!(self.m_EffLenOpts);
-        if o.num_searchspaces < num as i32 {
-            o.num_searchspaces = num as i32;
-            o.searchsp_eff = Some(CArray::new(0, num));
-        }
-        Cell::from_mut(o.searchsp_eff.as_deref_mut().unwrap_or_default()).as_slice_of_cells()
+        CCoreRef::from(&self.read().m_EffLenOpts).searchspaces().first().copied().unwrap_or(0)
     }
 
     pub fn set_effective_search_space(&self, eff: i64) {
-        self.x_searchspaces(1).iter().for_each(|x| x.set(eff));
+        self.write().x_searchspaces(1).fill(eff);
     }
 
     /// `SetEffectiveSearchSpace(const vector<Int8>&)`
     pub fn set_effective_search_space_vector(&self, eff: &[i64]) {
         if !eff.is_empty() {
-            self.x_searchspaces(eff.len()).iter().zip(eff).for_each(|(x, eff)| x.set(*eff));
+            self.write().x_searchspaces(eff.len())[..eff.len()].copy_from_slice(eff);
         }
     }
 
-    pub fn get_phi_pattern(&self) -> Option<&CStr> {
-        s_c_str(&self.m_LutOpts.view()?.get_ref().phi_pattern)
+    pub fn get_phi_pattern(&self) -> Option<CText> {
+        self.read().m_LutOpts.phi_pattern.clone()
     }
 
     pub fn set_phi_pattern(&self, pattern: Option<&CStr>, is_dna: bool) {
-        CELL!(&self.m_LutOpts, lut_type).set(if is_dna { ePhiNaLookupTable } else { ePhiLookupTable });
-        OPTS!(self.m_LutOpts).phi_pattern = pattern.map(CText::from);
+        let o = &mut self.write().m_LutOpts;
+        o.lut_type = if is_dna { ePhiNaLookupTable } else { ePhiLookupTable };
+        o.phi_pattern = pattern.map(CText::from);
     }
 
     pub fn get_use_index(&self) -> bool {
-        self.m_UseMBIndex.get()
+        self.read().m_UseMBIndex
     }
 
     pub fn get_force_index(&self) -> bool {
-        self.m_ForceMBIndex.get()
+        self.read().m_ForceMBIndex
     }
 
     pub fn get_mb_index_loaded(&self) -> bool {
-        self.m_MBIndexLoaded.get()
+        self.read().m_MBIndexLoaded
     }
 
     pub fn get_index_name(&self) -> string {
-        self.m_MBIndexName.borrow().clone()
+        self.read().m_MBIndexName.clone()
     }
 
     pub fn set_mb_index_loaded(&self, index_loaded: bool) {
-        self.m_MBIndexLoaded.set(index_loaded);
+        self.write().m_MBIndexLoaded = index_loaded;
     }
 
     pub fn get_is_old_style_mb_index(&self) -> bool {
-        self.m_OldStyleMBIndex.get()
+        self.read().m_OldStyleMBIndex
     }
 
     pub fn set_use_index(&self, use_index: bool, index_name: &[u8], force_index: bool, old_style_index: bool) {
-        self.m_UseMBIndex.set(use_index);
+        let mut this = self.write();
+        this.m_UseMBIndex = use_index;
         if use_index {
-            self.m_ForceMBIndex.set(force_index);
-            *self.m_MBIndexName.borrow_mut() = index_name.to_vec();
-            self.m_OldStyleMBIndex.set(old_style_index);
+            this.m_ForceMBIndex = force_index;
+            this.m_MBIndexName = index_name.to_vec();
+            this.m_OldStyleMBIndex = old_style_index;
         }
     }
 
@@ -513,64 +515,59 @@ impl CBlastOptionsLocal {
 
     /// All structures zeroed, except those whose constructors only set defaults that suit any program.
     pub fn new() -> Self {
-        fn s_calloc<T: Default>() -> *mut T {
-            Box::into_raw(Box::default())
-        }
-        fn s_new<T>(f: extern "C-unwind" fn(&mut Option<Box<T>>) -> i16) -> *mut T {
+        fn s_new<T>(f: extern "C-unwind" fn(&mut Option<Box<T>>) -> i16) -> T {
             let mut p = None;
             f(&mut p);
-            p.map_or(null_mut(), Box::into_raw)
+            *p.expect("the core made the structure")
         }
-        // Safety: the structures are new
-        CBlastOptionsLocal {
-            m_QueryOpts: unsafe { CQuerySetUpOptions::new(s_new(blast_query_set_up_options_new)) },
-            m_InitWordOpts: unsafe { CBlastInitialWordOptions::new(s_calloc()) },
-            m_LutOpts: unsafe { CLookupTableOptions::new(s_calloc()) },
-            m_ExtnOpts: unsafe { CBlastExtensionOptions::new(s_calloc()) },
-            m_HitSaveOpts: unsafe { CBlastHitSavingOptions::new(s_calloc()) },
-            m_ScoringOpts: unsafe { CBlastScoringOptions::new(s_calloc()) },
-            m_EffLenOpts: unsafe { CBlastEffectiveLengthsOptions::new(s_new(blast_effective_lengths_options_new)) },
-            m_DbOpts: unsafe { CBlastDatabaseOptions::new(s_new(blast_database_options_new)) },
-            m_PSIBlastOpts: unsafe { CPSIBlastOptions::new(s_new(psi_blast_options_new)) },
-            m_DeltaBlastOpts: unsafe { CPSIBlastOptions::new(s_new(psi_blast_options_new)) },
-            m_Program: Cell::new(eBlastNotSet),
-            m_UseMBIndex: Cell::new(false),
-            m_ForceMBIndex: Cell::new(false),
+        CBlastOptionsLocal(RwLock::new(SLocalOptions {
+            m_QueryOpts: s_new(blast_query_set_up_options_new),
+            m_InitWordOpts: Default::default(),
+            m_LutOpts: Default::default(),
+            m_ExtnOpts: Default::default(),
+            m_HitSaveOpts: Default::default(),
+            m_ScoringOpts: Default::default(),
+            m_EffLenOpts: s_new(blast_effective_lengths_options_new),
+            m_DbOpts: s_new(blast_database_options_new),
+            m_PSIBlastOpts: s_new(psi_blast_options_new),
+            m_DeltaBlastOpts: s_new(psi_blast_options_new),
+            m_Program: eBlastNotSet,
+            m_UseMBIndex: false,
+            m_ForceMBIndex: false,
             // The original leaves this one unset.
-            m_OldStyleMBIndex: Cell::new(false),
-            m_MBIndexLoaded: Cell::new(false),
-            m_MBIndexName: RefCell::new(string::new()),
-        }
+            m_OldStyleMBIndex: false,
+            m_MBIndexLoaded: false,
+            m_MBIndexName: string::new(),
+        }))
     }
 
     pub fn get_program_type(&self) -> EBlastProgramType {
-        e_program_to_e_blast_program_type(self.m_Program.get())
+        self.read().get_program_type()
     }
 
     pub fn validate(&self) -> Result<bool, CException> {
         let mut blmsg = vec![];
-        let status = {
-            blast_validate_options(
-                self.get_program_type(),
-                OPTS!(self.m_ExtnOpts),
-                OPTS!(self.m_ScoringOpts),
-                OPTS!(self.m_LutOpts),
-                OPTS!(self.m_InitWordOpts),
-                OPTS!(self.m_HitSaveOpts),
-                Some(&mut blmsg),
-            )
-        };
+        let this = self.read();
+        let status = blast_validate_options(
+            this.get_program_type(),
+            &this.m_ExtnOpts,
+            &this.m_ScoringOpts,
+            &this.m_LutOpts,
+            &this.m_InitWordOpts,
+            &this.m_HitSaveOpts,
+            Some(&mut blmsg),
+        );
         if status != 0 {
             s_blast_message_to_exception(&blmsg)?;
             return Ok(false);
         }
-        let program = self.m_Program.get();
-        if self.m_UseMBIndex.get() && (program != eMegablast && program != eBlastn && program != eMapper) {
+        let program = this.m_Program;
+        if this.m_UseMBIndex && (program != eMegablast && program != eBlastn && program != eMapper) {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Database index can be used only with contiguous megablast.");
         }
         // The original doesn't check these, and crashes: without the statistics for gapped alignments, or because the traceback with
         // Smith-Waterman doesn't translate the subjects of a PSSM.
-        let (ungapped, smith_waterman, program) = (!self.get_gapped_mode(), self.get_smith_waterman_mode(), self.get_program_type());
+        let (ungapped, smith_waterman, program) = (this.m_ScoringOpts.gapped_calculation == 0, this.m_ExtnOpts.e_tback_ext == eSmithWatermanTbck, this.get_program_type());
         if ungapped && smith_waterman {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Smith-Waterman alignments are not supported with an ungapped search");
         }
@@ -584,14 +581,14 @@ impl CBlastOptionsLocal {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Smith-Waterman alignments are not supported with a PSSM and translated subjects");
         }
         // Nor this: get_prelim_hitlist_size() doubles the number of hits, and an overflow there ends in a crash or in lost hits.
-        let largest_hitlist_size = if self.get_composition_based_stats() != eNoCompositionBasedStats {
+        let largest_hitlist_size = if this.m_ExtnOpts.composition_based_stats as ECompoAdjustModes != eNoCompositionBasedStats {
             (i32::MAX - 50) / 2
         } else if !ungapped {
             i32::MAX / 2
         } else {
             i32::MAX
         };
-        if self.get_hitlist_size() > largest_hitlist_size {
+        if this.m_HitSaveOpts.hitlist_size > largest_hitlist_size {
             NCBI_THROW!(CBlastException, eInvalidOptions, format!("The number of hits to save must not be larger than {largest_hitlist_size}"));
         }
         Ok(true)
@@ -602,31 +599,8 @@ impl CBlastOptionsLocal {
 /// objects free the same memory. Here they are copied as well. Like the original, it does not copy `m_OldStyleMBIndex` (unset there, false here).
 impl Clone for CBlastOptionsLocal {
     fn clone(&self) -> Self {
-        // Safety: the structures are new
-        CBlastOptionsLocal {
-            m_QueryOpts: unsafe { CQuerySetUpOptions::new(s_dup(&self.m_QueryOpts.view())) },
-            m_LutOpts: unsafe { CLookupTableOptions::new(s_dup(&self.m_LutOpts.view())) },
-            m_InitWordOpts: unsafe { CBlastInitialWordOptions::new(s_dup(&self.m_InitWordOpts.view())) },
-            m_ExtnOpts: unsafe { CBlastExtensionOptions::new(s_dup(&self.m_ExtnOpts.view())) },
-            m_HitSaveOpts: unsafe { CBlastHitSavingOptions::new(s_dup(&self.m_HitSaveOpts.view())) },
-            m_PSIBlastOpts: unsafe { CPSIBlastOptions::new(s_dup(&self.m_PSIBlastOpts.view())) },
-            m_DeltaBlastOpts: unsafe { CPSIBlastOptions::new(s_dup(&self.m_DeltaBlastOpts.view())) },
-            m_DbOpts: unsafe { CBlastDatabaseOptions::new(s_dup(&self.m_DbOpts.view())) },
-            m_ScoringOpts: unsafe { CBlastScoringOptions::new(s_dup(&self.m_ScoringOpts.view())) },
-            m_EffLenOpts: unsafe { CBlastEffectiveLengthsOptions::new(s_dup(&self.m_EffLenOpts.view())) },
-            m_Program: self.m_Program.clone(),
-            m_UseMBIndex: self.m_UseMBIndex.clone(),
-            m_ForceMBIndex: self.m_ForceMBIndex.clone(),
-            m_OldStyleMBIndex: Cell::new(false),
-            m_MBIndexLoaded: self.m_MBIndexLoaded.clone(),
-            m_MBIndexName: self.m_MBIndexName.clone(),
-        }
+        CBlastOptionsLocal(RwLock::new(SLocalOptions { m_OldStyleMBIndex: false, ..self.read().clone() }))
     }
-}
-
-/// A copy with all that the structure owns, null for null
-fn s_dup<T: Clone>(p: &Option<CCoreRef<T>>) -> *mut T {
-    p.map_or(null_mut(), |p| Box::into_raw(Box::new(T::clone(p.get_ref()))))
 }
 
 /// Convert the module's error message, if there is one, to a CBlastException. The original's default
@@ -677,8 +651,8 @@ fn x_blast_scoring_options_cmp(a: &BlastScoringOptions, b: &BlastScoringOptions)
 }
 
 /// Like the original, it compares as many bytes of the search spaces as there are search spaces.
-fn x_blast_effective_lengths_options_cmp(a: CCoreRef<BlastEffectiveLengthsOptions>, b: CCoreRef<BlastEffectiveLengthsOptions>) -> bool {
-    let bytes = |o: CCoreRef<BlastEffectiveLengthsOptions>| -> Vec<u8> { o.searchspaces().iter().flat_map(|x| x.to_ne_bytes()).take(o.num_searchspaces.max(0) as usize).collect() };
+fn x_blast_effective_lengths_options_cmp(a: &BlastEffectiveLengthsOptions, b: &BlastEffectiveLengthsOptions) -> bool {
+    let bytes = |o: &BlastEffectiveLengthsOptions| -> Vec<u8> { CCoreRef::from(o).searchspaces().iter().flat_map(|x| x.to_ne_bytes()).take(o.num_searchspaces.max(0) as usize).collect() };
     a.db_length == b.db_length && a.dbseq_num == b.dbseq_num && a.num_searchspaces == b.num_searchspaces && bytes(a) == bytes(b)
 }
 
@@ -687,35 +661,17 @@ impl PartialEq for CBlastOptionsLocal {
         if core::ptr::eq(self, rhs) {
             return true;
         }
-        if self.m_Program != rhs.m_Program {
-            return false;
-        }
-        macro_rules! SAME {
-            ($cmp:ident, $o:ident) => {
-                match (self.$o.view(), rhs.$o.view()) {
-                    (Some(a), Some(b)) => $cmp(a.get_ref(), b.get_ref()),
-                    (a, b) => a.is_none() && b.is_none(),
-                }
-            };
-            ($o:ident) => {
-                match (self.$o.view(), rhs.$o.view()) {
-                    (Some(a), Some(b)) => a.get_ref() == b.get_ref(),
-                    (a, b) => a.is_none() && b.is_none(),
-                }
-            };
-        }
-        SAME!(x_query_setup_options_cmp, m_QueryOpts)
-            && SAME!(x_lookup_table_options_cmp, m_LutOpts)
-            && SAME!(m_InitWordOpts)
-            && SAME!(m_ExtnOpts)
-            && SAME!(x_blast_hit_saving_options_cmp, m_HitSaveOpts)
-            && SAME!(m_PSIBlastOpts)
-            && SAME!(m_DeltaBlastOpts)
-            && SAME!(x_blast_database_options_cmp, m_DbOpts)
-            && SAME!(x_blast_scoring_options_cmp, m_ScoringOpts)
-            && match (self.m_EffLenOpts.view(), rhs.m_EffLenOpts.view()) {
-                (Some(a), Some(b)) => x_blast_effective_lengths_options_cmp(a, b),
-                (a, b) => a.is_none() && b.is_none(),
-            }
+        let (a, b) = (self.read(), rhs.read());
+        a.m_Program == b.m_Program
+            && x_query_setup_options_cmp(&a.m_QueryOpts, &b.m_QueryOpts)
+            && x_lookup_table_options_cmp(&a.m_LutOpts, &b.m_LutOpts)
+            && a.m_InitWordOpts == b.m_InitWordOpts
+            && a.m_ExtnOpts == b.m_ExtnOpts
+            && x_blast_hit_saving_options_cmp(&a.m_HitSaveOpts, &b.m_HitSaveOpts)
+            && a.m_PSIBlastOpts == b.m_PSIBlastOpts
+            && a.m_DeltaBlastOpts == b.m_DeltaBlastOpts
+            && x_blast_database_options_cmp(&a.m_DbOpts, &b.m_DbOpts)
+            && x_blast_scoring_options_cmp(&a.m_ScoringOpts, &b.m_ScoringOpts)
+            && x_blast_effective_lengths_options_cmp(&a.m_EffLenOpts, &b.m_EffLenOpts)
     }
 }

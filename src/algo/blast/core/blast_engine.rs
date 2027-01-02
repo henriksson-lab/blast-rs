@@ -46,7 +46,7 @@ pub type BlastGetGappedScoreType = Option<unsafe extern "C-unwind" fn(EBlastProg
 pub type BlastWordFinderType = Option<unsafe extern "C-unwind" fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, *mut *mut i32, &BlastInitialWordParameters, &mut Blast_ExtendWord, *mut BlastOffsetPair, i32, &mut BlastInitHitList, *mut BlastUngappedStats) -> i16>;
 
 /// Short read mapper function pointer type
-pub type JumperGappedType = Option<unsafe extern "C-unwind" fn(*mut BLAST_SequenceBlk, *mut BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &BlastInitialWordParameters, &BlastScoringParameters, &BlastHitSavingParameters, *mut BlastOffsetPair, *mut MapperWordHits, i32, &mut BlastGapAlignStruct, &mut BlastInitHitList, &mut Option<Box<BlastHSPList>>, *mut BlastUngappedStats, *mut BlastGappedStats) -> i16>;
+pub type JumperGappedType = Option<unsafe extern "C-unwind" fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &BlastInitialWordParameters, &BlastScoringParameters, &BlastHitSavingParameters, *mut BlastOffsetPair, *mut MapperWordHits, i32, &mut BlastGapAlignStruct, &mut BlastInitHitList, &mut Option<Box<BlastHSPList>>, *mut BlastUngappedStats, *mut BlastGappedStats) -> i16>;
 
 // ===== src/algo/blast/core/blast_engine.c =====
 
@@ -406,7 +406,7 @@ pub fn s_rps_offset_array_to_context_offsets(
 ///                   BLAST search [in|out]
 pub unsafe fn s_blast_search_engine_one_context(
     program_number: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     subject: &mut BLAST_SequenceBlk,
     orig_length: i32,
@@ -521,7 +521,7 @@ pub unsafe fn s_blast_search_engine_one_context(
             if aux_struct.get_gapped_score.is_some() {
                 status = (aux_struct.get_gapped_score.unwrap_unchecked())(
                     program_number,
-                    query.as_ref(),
+                    Some(query),
                     query_info,
                     Some(subject),
                     Some(gap_align),
@@ -676,8 +676,8 @@ pub extern "C-unwind" fn s_blast_hsp_list_reap_by_prelim_evalue(
 ///                   BLAST search [in|out]
 pub unsafe fn s_blast_search_engine_core(
     program_number: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info_in: *mut BlastQueryInfo,
+    query: &BLAST_SequenceBlk,
+    query_info_in: &BlastQueryInfo,
     subject: &mut BLAST_SequenceBlk,
     lookup: &LookupTableWrap,
     gap_align: &mut BlastGapAlignStruct,
@@ -703,7 +703,7 @@ pub unsafe fn s_blast_search_engine_core(
     let mut context: u32;
     let mut first_context: u32;
     let mut last_context: u32;
-    let mut query_info: *mut BlastQueryInfo = query_info_in;
+    let mut query_info: &BlastQueryInfo = query_info_in;
     let orig_length: i32 = (*subject).length;
     let mut stat_length: i32 = (*subject).length;
     // To support rmblastn -RMH-
@@ -793,7 +793,7 @@ pub unsafe fn s_blast_search_engine_core(
         pass program argument such that all frames will be set to 0. */
         let info = rps_query_info.as_mut().unwrap();
         s_rps_offset_array_to_context_offsets(info, core::slice::from_raw_parts((*lut).rps_seq_offsets, (*lut).num_profiles as usize + 1));
-        query_info = &raw mut **info;
+        query_info = info;
     }
 
     /* Loop over frames of the subject sequence */
@@ -1188,8 +1188,8 @@ pub unsafe fn s_rps_preliminary_search_engine(
         will not be checked for RPS BLAST program types. */
         status = s_blast_search_engine_core(
             program_number,
-            &raw mut concat_db,
-            ptr_mut(&mut one_query_info),
+            &concat_db,
+            one_query_info.as_deref().unwrap(),
             &mut *ptr_mut(&mut one_query),
             lookup_wrap,
             gap_align,
@@ -1370,8 +1370,8 @@ pub extern "C-unwind" fn s_get_minimum_subj_seq_len(lookup_wrap: &LookupTableWra
 /// BLAST search [in|out]
 pub unsafe fn blast_preliminary_search_engine(
     program_number: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    query: &BLAST_SequenceBlk,
+    query_info: &mut BlastQueryInfo,
     seq_src: *const BlastSeqSrc,
     gap_align: &mut BlastGapAlignStruct,
     score_params: &BlastScoringParameters,
@@ -1684,9 +1684,9 @@ pub unsafe fn blast_preliminary_search_engine(
 
                 do_anchored_search(
                     query,
-                    ptr_mut(&mut seq_arg.seq),
+                    seq_arg.seq.as_deref().unwrap(),
                     word_size,
-                    query_info.as_ref(),
+                    Some(query_info),
                     Some(gap_align),
                     Some(score_params),
                     Some(hit_params),
@@ -1751,8 +1751,8 @@ pub unsafe fn blast_preliminary_search_engine(
 ///                    different stages of the search [out]
 pub unsafe fn blast_run_preliminary_search(
     program: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    query: &BLAST_SequenceBlk,
+    query_info: &mut BlastQueryInfo,
     seq_src: *const BlastSeqSrc,
     score_options: &BlastScoringOptions,
     sbp: *mut BlastScoreBlk,
@@ -1808,8 +1808,8 @@ pub unsafe fn blast_run_preliminary_search(
 /// @param progress_info User supplied data structure to aid interrupt [in]
 pub unsafe fn blast_run_preliminary_search_with_interrupt(
     program: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    query: &BLAST_SequenceBlk,
+    query_info: &mut BlastQueryInfo,
     seq_src: *const BlastSeqSrc,
     score_options: &BlastScoringOptions,
     sbp: *mut BlastScoreBlk,
@@ -1918,8 +1918,8 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
 /// BLAST search [in|out]
 pub unsafe fn blast_run_full_search(
     program_number: EBlastProgramType,
-    query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    query: &BLAST_SequenceBlk,
+    query_info: &mut BlastQueryInfo,
     seq_src: *const BlastSeqSrc,
     sbp: *mut BlastScoreBlk,
     score_options: &BlastScoringOptions,

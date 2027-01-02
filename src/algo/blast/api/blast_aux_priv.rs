@@ -1,6 +1,5 @@
 //! algo/blast/api/blast_aux_priv: auxiliary functions of the C++ side.
 use super::blast_dbindex::{clear_db_index_callbacks, set_up_db_index_callbacks};
-use super::blast_aux::CSBlastProgress;
 use crate::algo::blast::core::blast_hspstream::blast_hsp_stream_register_pipe;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::*;
@@ -24,7 +23,6 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
 use ncbi_toolkit::objects::seq::seqlocinfo::*;
 use ncbi_toolkit::objects::seqloc::*;
-use core::ptr::null_mut;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -161,12 +159,11 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
 
     // Set up the query data
     let query_data = qf.make_local_query_data(options)?;
-    let queries = query_data.get_sequence_blk()?;
-    let query_info = query_data.get_query_info()?;
+    query_data.get_sequence_blk()?;
     let internal_data = retval.m_InternalData.clone();
     let mut internal_data = internal_data.borrow_mut();
-    internal_data.m_Queries = queries;
-    internal_data.m_QueryInfo = query_info;
+    internal_data.m_Queries = Some(query_data.clone());
+    internal_data.m_QueryInfo = Some(query_data.clone());
 
     // get any warning messages from instantiating the queries
     retval.m_Messages.resize(query_data.get_num_queries(), TQueryMessages::default());
@@ -225,11 +222,11 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
 
     if retval.m_QuerySplitter.is_query_split() {
         query_data.flush_sequence_data();
-        internal_data.m_Queries = null_mut();
+        internal_data.m_Queries = None;
     }
 
     internal_data.m_FnInterrupt = None;
-    internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::default()));
+    internal_data.m_ProgressMonitor = None;
     drop(internal_data);
     Ok(retval)
 }

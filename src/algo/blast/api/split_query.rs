@@ -1,6 +1,7 @@
 //! algo/blast/api/split_query (`split_query.hpp`, `split_query_cxx.cpp`): splitting of queries into chunks.
 //!
 //! Left out: `operator<<`, which only prints traces of debug builds.
+use super::query_data::CQueryPart;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::{blast_setup_get_strand, get_number_of_contexts};
 use super::local_blast::split_query_get_chunk_size;
@@ -88,26 +89,26 @@ fn s_get_shift_for_translated_neg_strand(query_length: usize) -> i32 {
 }
 
 /// Auxiliary function to determine if a context in the chunk belongs to the plus strand
-unsafe fn s_is_plus_strand(qinfo: *const BlastQueryInfo, context_number: i32) -> bool {
-    (*qinfo).contexts()[context_number as usize].frame >= 0
+fn s_is_plus_strand(qinfo: &BlastQueryInfo, context_number: i32) -> bool {
+    qinfo.contexts()[context_number as usize].frame >= 0
 }
 
 /// Get the length of the context absolute_context (i.e.: context in the full, non-split sequence) in chunk chunk_num
-unsafe fn s_get_absolute_context_length(chunk_qinfo: &[*const BlastQueryInfo], chunk_num: i32, ctx_translator: &CContextTranslator, absolute_context: i32) -> usize {
+fn s_get_absolute_context_length(chunk_qinfo: &[CQueryPart<BlastQueryInfo>], chunk_num: i32, ctx_translator: &CContextTranslator, absolute_context: i32) -> usize {
     if chunk_num < 0 {
         return 0;
     }
     let pos = ctx_translator.get_context_in_chunk(chunk_num as usize, absolute_context);
     if pos != kInvalidContext {
-        return (*chunk_qinfo[chunk_num as usize]).contexts()[pos as usize].query_length as usize;
+        return chunk_qinfo[chunk_num as usize].contexts()[pos as usize].query_length as usize;
     }
     0
 }
 
 /// The part of both functions that compute context offsets where the lengths of the chunks before count.
-unsafe fn s_get_correction(chunk_qinfo: &[*const BlastQueryInfo], chunk_num: usize, ctx: i32, starting_chunk: i32, absolute_context: i32, ctx_translator: &CContextTranslator, global_qinfo: *const BlastQueryInfo, kOverlap: usize) -> usize {
+fn s_get_correction(chunk_qinfo: &[CQueryPart<BlastQueryInfo>], chunk_num: usize, ctx: i32, starting_chunk: i32, absolute_context: i32, ctx_translator: &CContextTranslator, global_qinfo: &BlastQueryInfo, kOverlap: usize) -> usize {
     let mut c = chunk_num as i32;
-    if s_is_plus_strand(chunk_qinfo[chunk_num], ctx) {
+    if s_is_plus_strand(&chunk_qinfo[chunk_num], ctx) {
         // corrections for the contexts corresponding to the plus strand
         let mut correction = 0usize;
         while c != starting_chunk {
@@ -128,7 +129,7 @@ unsafe fn s_get_correction(chunk_qinfo: &[*const BlastQueryInfo], chunk_num: usi
             subtrahend = subtrahend.wrapping_add(curr_len - overlap.min(prev_len));
             c -= 1;
         }
-        ((*global_qinfo).contexts()[absolute_context as usize].query_length as usize).wrapping_sub(subtrahend)
+        (global_qinfo.contexts()[absolute_context as usize].query_length as usize).wrapping_sub(subtrahend)
     }
 }
 
@@ -349,13 +350,12 @@ impl CQuerySplitter {
         let global_qinfo = self.m_LocalQueryData.get_query_info()?;
         let kOverlap = split_query_get_overlap_chunk_size(kProgram)?;
         let ctx_translator = CContextTranslator::new(split_blk)?;
-        let mut chunk_qinfo: Vec<*const BlastQueryInfo> = vec![core::ptr::null(); self.m_NumChunks as usize];
+        // BlastQueryInfo is the property of the query data
+        let chunk_qd = self.m_QueryChunkFactories.iter().map(|factory| factory.make_local_query_data(&self.m_Options)).collect::<Result<Vec<_>, _>>()?;
+        let chunk_qinfo = chunk_qd.iter().map(|data| data.get_query_info()).collect::<Result<Vec<_>, _>>()?;
 
         for chunk_num in 0..self.m_NumChunks as usize {
-            let chunk_qd = self.m_QueryChunkFactories[chunk_num].make_local_query_data(&self.m_Options)?;
-            // BlastQueryInfo is the property of the query data, which its factory keeps
-            chunk_qinfo[chunk_num] = chunk_qd.get_query_info()?;
-            let (first_context, last_context) = unsafe { ((*chunk_qinfo[chunk_num]).first_context, (*chunk_qinfo[chunk_num]).last_context()) };
+            let (first_context, last_context) = (chunk_qinfo[chunk_num].first_context, chunk_qinfo[chunk_num].last_context());
 
             // In case the first context differs from 0, for consistency with the other data returned by this class...
             for _ in 0..first_context {
@@ -369,7 +369,7 @@ impl CQuerySplitter {
                     split_blk.add_context_offset_to_chunk(chunk_num, INT4_MAX)?;
                     continue;
                 }
-                let correction = unsafe { s_get_correction(&chunk_qinfo, chunk_num, ctx, starting_chunk, absolute_context, &ctx_translator, global_qinfo, kOverlap) };
+                let correction = s_get_correction(&chunk_qinfo, chunk_num, ctx, starting_chunk, absolute_context, &ctx_translator, &global_qinfo, kOverlap);
                 split_blk.add_context_offset_to_chunk(chunk_num, correction as i32)?;
             }
         }
@@ -383,15 +383,14 @@ impl CQuerySplitter {
         let kOverlap = split_query_get_overlap_chunk_size(kProgram)? / CODON_LENGTH as usize;
         let ctx_translator = CContextTranslator::new(split_blk)?;
         let mut qdpc = CQueryDataPerChunk::new(split_blk, kProgram, &*self.m_LocalQueryData)?;
-        let mut chunk_qinfo: Vec<*const BlastQueryInfo> = vec![core::ptr::null(); self.m_NumChunks as usize];
+        // BlastQueryInfo is the property of the query data
+        let chunk_qd = self.m_QueryChunkFactories.iter().map(|factory| factory.make_local_query_data(&self.m_Options)).collect::<Result<Vec<_>, _>>()?;
+        let chunk_qinfo = chunk_qd.iter().map(|data| data.get_query_info()).collect::<Result<Vec<_>, _>>()?;
         let codon = CODON_LENGTH as usize;
         let last_offset = |split_blk: &CSplitQueryBlk, chunk_num| split_blk.get_context_offsets(chunk_num).map(|o| *o.last().unwrap());
 
         for chunk_num in 0..self.m_NumChunks as usize {
-            let chunk_qd = self.m_QueryChunkFactories[chunk_num].make_local_query_data(&self.m_Options)?;
-            // BlastQueryInfo is the property of the query data, which its factory keeps
-            chunk_qinfo[chunk_num] = chunk_qd.get_query_info()?;
-            let (first_context, last_context) = unsafe { ((*chunk_qinfo[chunk_num]).first_context, (*chunk_qinfo[chunk_num]).last_context()) };
+            let (first_context, last_context) = (chunk_qinfo[chunk_num].first_context, chunk_qinfo[chunk_num].last_context());
 
             // In case the first context differs from 0, for consistency with the other data returned by this class...
             for _ in 0..first_context {
@@ -407,7 +406,7 @@ impl CQuerySplitter {
                     continue;
                 }
 
-                let plus = unsafe { s_is_plus_strand(chunk_qinfo[chunk_num], ctx) };
+                let plus = s_is_plus_strand(&chunk_qinfo[chunk_num], ctx);
                 let frame_index = ctx % NUM_FRAMES as i32;
                 let length_remainder = qdpc.get_query_length_in_chunk(chunk_num, ctx) % codon;
 
@@ -435,7 +434,7 @@ impl CQuerySplitter {
                 } else if length_remainder == 2 && !plus && frame_index == 5 {
                     last_offset(split_blk, chunk_num)?
                 } else {
-                    unsafe { s_get_correction(&chunk_qinfo, chunk_num, ctx, starting_chunk, absolute_context, &ctx_translator, global_qinfo, kOverlap) }
+                    s_get_correction(&chunk_qinfo, chunk_num, ctx, starting_chunk, absolute_context, &ctx_translator, &global_qinfo, kOverlap)
                 };
                 split_blk.add_context_offset_to_chunk(chunk_num, correction as i32)?;
             }

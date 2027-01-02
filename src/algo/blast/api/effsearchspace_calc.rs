@@ -1,4 +1,5 @@
 //! algo/blast/api/effsearchspace_calc: calculation of the effective search space.
+use super::query_data::CQueryPart;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_options::CBlastOptions;
@@ -26,22 +27,18 @@ struct CFilteringMemento<'a> {
 
 impl<'a> CFilteringMemento<'a> {
     fn new(opts_memento: &'a CBlastOptionsMemento) -> Self {
-        unsafe {
-            let query_opts = &mut *opts_memento.m_QueryOpts;
-            let retval = CFilteringMemento { m_OptsMemento: opts_memento, m_FilterString: query_opts.filter_string.take(), m_FilterOpts: query_opts.filtering_options.take() };
-            s_blast_filter_options_new(&mut query_opts.filtering_options, eEmpty);
-            retval
-        }
+        let query_opts = &mut opts_memento.write().m_QueryOpts;
+        let retval = CFilteringMemento { m_OptsMemento: opts_memento, m_FilterString: query_opts.filter_string.take(), m_FilterOpts: query_opts.filtering_options.take() };
+        s_blast_filter_options_new(&mut query_opts.filtering_options, eEmpty);
+        retval
     }
 }
 
 impl Drop for CFilteringMemento<'_> {
     fn drop(&mut self) {
-        unsafe {
-            let query_opts = &mut *self.m_OptsMemento.m_QueryOpts;
-            query_opts.filter_string = self.m_FilterString.take();
-            query_opts.filtering_options = self.m_FilterOpts.take();
-        }
+        let query_opts = &mut self.m_OptsMemento.write().m_QueryOpts;
+        query_opts.filter_string = self.m_FilterString.take();
+        query_opts.filtering_options = self.m_FilterOpts.take();
     }
 }
 
@@ -61,7 +58,6 @@ impl CEffectiveSearchSpaceCalculator {
         let m_Program = options.get_program_type();
         let new_sbp;
         let local_data = query_factory.make_local_query_data(options)?;
-        let m_QueryInfo = local_data.get_query_info()?;
 
         let opts_memento = options.create_snapshot();
         let sbp = {
@@ -78,34 +74,33 @@ impl CEffectiveSearchSpaceCalculator {
             sbp
         };
 
+        let mut query_info = local_data.set_query_info()?;
+        let opts = opts_memento.read();
         let mut eff_len_params = None;
         // Initialize the effective length parameters with real values of database length and number of sequences
-        blast_effective_lengths_parameters_new(opts_memento.m_EffLenOpts, db_num_bases, db_num_seqs, &mut eff_len_params);
+        blast_effective_lengths_parameters_new(&opts.m_EffLenOpts, db_num_bases, db_num_seqs, &mut eff_len_params);
         // Safety: the options, the statistics and the query data are complete
         let status = unsafe {
-            blast_calc_eff_lengths(m_Program, &*opts_memento.m_ScoringOpts, &*ptr(&eff_len_params), sbp.get_pointer().as_ref(), m_QueryInfo, None)
+            blast_calc_eff_lengths(m_Program, &opts.m_ScoringOpts, &*ptr(&eff_len_params), sbp.get_pointer().as_ref(), Some(&mut *query_info), None)
         };
+        drop(query_info);
         if status != 0 {
             NCBI_THROW!(CBlastException, eCoreBlastError, "BLAST_CalcEffLengths failed");
         }
         Ok(CEffectiveSearchSpaceCalculator { _m_QueryFactory: query_factory, m_LocalData: local_data, m_Program })
     }
 
-    fn x_query_info(&self) -> CCoreRef<'_, BlastQueryInfo> {
-        self.m_LocalData.query_info().ok().flatten().expect("the constructor used it")
+    pub fn get_query_info(&self) -> CQueryPart<'_, BlastQueryInfo> {
+        self.m_LocalData.get_query_info().ok().expect("the constructor used it")
     }
 
     /// Retrieve the effective search space calculated for a given query
     pub fn get_eff_search_space(&self, query_index: usize) -> i64 {
-        self.x_query_info().eff_search_space(self.m_Program, query_index as i32)
+        CCoreRef::from(&*self.get_query_info()).eff_search_space(self.m_Program, query_index as i32)
     }
 
     /// Retrieve the effective search space calculated for a given context
     pub fn get_eff_search_space_for_context(&self, ctx_index: usize) -> i64 {
-        self.x_query_info().contexts()[ctx_index].eff_searchsp
-    }
-
-    pub fn get_query_info(&self) -> CCoreRef<'_, BlastQueryInfo> {
-        self.x_query_info()
+        self.get_query_info().contexts()[ctx_index].eff_searchsp
     }
 }

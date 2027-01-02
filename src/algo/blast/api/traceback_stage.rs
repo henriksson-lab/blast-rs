@@ -1,7 +1,6 @@
 //! algo/blast/api/traceback_stage: the traceback stage of a search, which computes the alignments.
 //!
 //! The original also sets OMP_WAIT_POLICY for its OpenMP threads, which has no meaning here.
-use super::blast_aux::{CSBlastProgress};
 use super::blast_aux_priv::blast_build_search_result_set;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
@@ -11,7 +10,6 @@ use super::blast_seqalign::local_blast_results2_seq_align;
 use crate::algo::blast::api::core_ref::CCoreMut;
 use crate::algo::blast::core::blast_hits::{BlastHSPResults, s_blast_hits_parameters_new};
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
-use super::core_ref::CCoreRef;
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
 use super::blast_types::*;
 use super::psiblast_aux_priv::psi_blast_setup_score_block;
@@ -59,7 +57,7 @@ impl CBlastTracebackSearch {
         let (mut internal_data, m_OptsMemento) = Self::x_init(&qf, &opts, pssm, &seqsrc.get_name(), hsps, &mut m_Messages)?;
         internal_data.m_SeqSrc = Some(seqsrc);
         internal_data.m_FnInterrupt = None;
-        internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::default()));
+        internal_data.m_ProgressMonitor = None;
         Ok(CBlastTracebackSearch {
             base: CThreadable::default(),
             m_QueryFactory: qf,
@@ -121,7 +119,8 @@ impl CBlastTracebackSearch {
 
         // 1. Initialize the query data (borrow it from the factory)
         let query_data = qf.make_local_query_data(opts)?;
-        let mut internal_data = SInternalData { m_Queries: query_data.get_sequence_blk()?, m_QueryInfo: query_data.get_query_info()?, ..Default::default() };
+        let mut internal_data = SInternalData { m_Queries: Some(query_data.clone()), m_QueryInfo: Some(query_data.clone()), ..Default::default() };
+        query_data.get_sequence_blk()?;
         *messages = query_data.get_messages();
 
         // 2. Take care of any rps information
@@ -181,32 +180,36 @@ impl CBlastTracebackSearch {
             // to replicate blastpgp's behavior
             if memento.m_ProgramType == eBlastTypePsiBlast {
                 let mut bhp = None;
-                s_blast_hits_parameters_new(memento.m_HitSaveOpts.as_ref(), memento.m_ExtnOpts.as_ref(), memento.m_ScoringOpts.as_ref(), &mut bhp);
-                (*memento.m_HitSaveOpts).hitlist_size = deref(bhp.as_ref())?.prelim_hitlist_size;
+                let opts = &mut *memento.write();
+                s_blast_hits_parameters_new(Some(&opts.m_HitSaveOpts), Some(&opts.m_ExtnOpts), Some(&opts.m_ScoringOpts), &mut bhp);
+                opts.m_HitSaveOpts.hitlist_size = deref(bhp.as_ref())?.prelim_hitlist_size;
             }
 
             let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get_pointer();
             let score_blk = deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer();
+            let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
+            let mut query_info = deref(internal_data.m_QueryInfo.as_ref())?.set_query_info()?;
             let mut hsp_stream = s_hsp_stream(deref(internal_data.m_HspStream.as_ref())?);
-            let progress = deref(internal_data.m_ProgressMonitor.as_ref())?.get();
+            let mut progress = internal_data.m_ProgressMonitor;
+            let opts = memento.read();
             let status = catch_thrown(|| blast_run_traceback_search_with_interrupt(
                 memento.m_ProgramType,
-                &*internal_data.m_Queries,
-                internal_data.m_QueryInfo,
+                &*queries,
+                &mut *query_info,
                 seq_src,
-                &*memento.m_ScoringOpts,
-                &*memento.m_ExtnOpts,
-                &*memento.m_HitSaveOpts,
-                &*memento.m_EffLenOpts,
-                &*memento.m_DbOpts,
-                memento.m_PSIBlastOpts,
+                &opts.m_ScoringOpts,
+                &opts.m_ExtnOpts,
+                &opts.m_HitSaveOpts,
+                &opts.m_EffLenOpts,
+                &opts.m_DbOpts,
+                &opts.m_PSIBlastOpts,
                 score_blk,
                 &mut hsp_stream,
                 internal_data.m_RpsData.as_ref().map_or(null(), |r| r.get()),
                 phi_lookup_table,
                 &mut hsp_results,
                 internal_data.m_FnInterrupt,
-                progress,
+                progress.as_mut().map_or(null_mut(), core::ptr::from_mut),
                 self.base.get_number_of_threads(),
             ));
             if status? != 0 {
@@ -218,11 +221,10 @@ impl CBlastTracebackSearch {
 
     /// Run the traceback search.
     pub fn run(&mut self) -> Result<CSearchResultSet, CException> {
-        let hitlist_size_backup = self.m_OptsMemento.hit_save_opts().hitlist_size;
+        let hitlist_size_backup = self.m_OptsMemento.read().m_HitSaveOpts.hitlist_size;
         // This is the data resulting from the traceback phase (before it is converted to ASN.1).
         let mut hsp_results = self.run_simple()?;
-        // Safety: the options object has the structure
-        unsafe { (*self.m_OptsMemento.m_HitSaveOpts).hitlist_size = hitlist_size_backup };
+        self.m_OptsMemento.write().m_HitSaveOpts.hitlist_size = hitlist_size_backup;
 
         let qdata = self.m_QueryFactory.make_local_query_data(&self.m_Options)?;
         let mut subj_masks = vec![];
@@ -247,8 +249,7 @@ impl CBlastTracebackSearch {
         blast_build_search_result_set(
             &query_ids,
             deref(internal_data.m_ScoreBlk.as_ref())?.view(),
-            // Safety: the query data keep it
-            deref(unsafe { CCoreRef::new(internal_data.m_QueryInfo) })?,
+            (&*deref(internal_data.m_QueryInfo.as_ref())?.get_query_info()?).into(),
             program,
             aligns,
             &mut self.m_Messages,

@@ -313,9 +313,9 @@ pub struct BlastHSPMapperData {
     /// how many hits to save
     pub params: Option<Box<BlastHSPMapperParams>>,
     /// query sequence
-    pub query: *mut BLAST_SequenceBlk,
+    pub query: *const BLAST_SequenceBlk,
     /// information about queries
-    pub query_info: *mut BlastQueryInfo,
+    pub query_info: BlastQueryInfo,
     /// HSP chains are stored here
     pub saved_chains: Option<BlastMappingResults>,
 }
@@ -1974,7 +1974,7 @@ pub unsafe fn s_blast_hsp_mapper_final(data: &mut BlastHSPMapperData, mapping_re
         s_finalize(
             saved_chains,
             mapping_results,
-            &*spl_data.query_info,
+            &spl_data.query_info,
             &*spl_data.query,
             &params.scoring_options,
             params.paired,
@@ -3878,7 +3878,7 @@ pub unsafe fn find_partialy_covered_queries(
     oid: i32,
     word_size: i32,
 ) -> Vec<HSPChain> {
-    let query_info: &BlastQueryInfo = &*data.query_info;
+    let query_info: &BlastQueryInfo = &data.query_info;
     let saved = data.saved_chains.as_ref().unwrap();
     let mut retval = vec![];
     let mut i: i32;
@@ -3922,8 +3922,8 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
     let mut cutoff_score: i32 = params.cutoff_score;
     let cutoff_score_fun: [i32; 2] = params.cutoff_score_fun;
     let cutoff_edit_dist: i32 = params.cutoff_edit_dist;
-    let query_blk: *mut BLAST_SequenceBlk = spl_data.query;
-    let query_info: *mut BlastQueryInfo = spl_data.query_info;
+    let query_blk: &BLAST_SequenceBlk = &*spl_data.query;
+    let query_info: &BlastQueryInfo = &spl_data.query_info;
     let k_default_max_hsps: usize = 1000;
     let mut i: usize;
 
@@ -3957,7 +3957,7 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
     while i < hspcnt {
         let mut context: i32 = hsps[i].as_ref().unwrap().context;
         /* is this query the first segment of a pair */
-        let has_pair: Boolean = ((*query_info).contexts()[context as usize].segment_flags
+        let has_pair: Boolean = (query_info.contexts()[context as usize].segment_flags
             == eFirstSegment as i32) as Boolean;
         let query_idx: i32 = context / NUM_STRANDS;
         let first_context: i32 = query_idx * NUM_STRANDS;
@@ -3997,11 +3997,11 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
 
             /* find cutoff score for the query */
             if cutoff_score_fun[1] != 0 {
-                let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
+                let query_len: i32 = query_info.contexts()[context as usize].query_length;
                 cutoff_score = (cutoff_score_fun[0] + cutoff_score_fun[1] * query_len) / 100;
             } else if params.cutoff_score == 0 {
                 cutoff_score =
-                    get_cutoff_score((*query_info).contexts()[context as usize].query_length);
+                    get_cutoff_score(query_info.contexts()[context as usize].query_length);
             }
 
             /* find the best scoring chain of HSPs that align to exons
@@ -4015,8 +4015,8 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
                 is_spliced,
                 k_longest_intron,
                 cutoff_score,
-                &*query_blk,
-                &*query_info,
+                query_blk,
+                query_info,
                 &*scoring_opts,
             );
 
@@ -4038,11 +4038,11 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
         }
 
         if is_spliced != 0 && chain_array[0].is_some() {
-            s_find_splice_junctions(chains, chain_array[0], query_blk.as_ref(), query_info.as_ref(), scoring_opts.as_ref());
+            s_find_splice_junctions(chains, chain_array[0], Some(query_blk), Some(query_info), scoring_opts.as_ref());
         }
 
         if is_spliced != 0 && chain_array[1].is_some() {
-            s_find_splice_junctions(chains, chain_array[1], query_blk.as_ref(), query_info.as_ref(), scoring_opts.as_ref());
+            s_find_splice_junctions(chains, chain_array[1], Some(query_blk), Some(query_info), scoring_opts.as_ref());
         }
 
         /* this makes the temporary lists empty */
@@ -4060,8 +4060,8 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
                 &mut pair_workspace,
                 is_spliced,
                 &*scoring_opts,
-                &*query_blk,
-                &*query_info,
+                query_blk,
+                query_info,
             );
 
             debug_assert!(s_test_chains(chains, first) != 0);
@@ -4106,10 +4106,10 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
 /// @return writer
 pub fn s_blast_hsp_mapper_paired_new(
     params: Box<BlastHSPMapperParams>,
-    query_info: *mut BlastQueryInfo,
-    query: *mut BLAST_SequenceBlk,
+    query_info: &BlastQueryInfo,
+    query: *const BLAST_SequenceBlk,
 ) -> Box<BlastHSPWriter> {
-    Box::new(BlastHSPWriter::Mapper(BlastHSPMapperData { params: Some(params), query, query_info, saved_chains: None }))
+    Box::new(BlastHSPWriter::Mapper(BlastHSPMapperData { params: Some(params), query, query_info: query_info.clone(), saved_chains: None }))
 }
 
 /// The following are exported functions to be used by APP

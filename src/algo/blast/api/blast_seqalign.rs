@@ -851,7 +851,8 @@ pub fn local_blast_results2_seq_align(hsp_results: Option<CCoreMut<BlastHSPResul
     // function. Results for different pattern occurrences are put in separate discontinuous Seq_aligns,
     // and linked in a Seq_align_set.
     if blast_program_is_phi_blast(program) != 0 {
-        let pattern_info = deref(local_data.query_info()?.and_then(|info| info.pattern_info()))?;
+        let query_info = local_data.get_query_info()?;
+        let pattern_info = deref(CCoreRef::from(&*query_info).pattern_info())?;
         phi_blast_results2_seq_align_omf(hsp_results, program, local_data, seqinfo_src, pattern_info, subj_masks)
     } else if result_type == eSequenceComparison {
         s_blast_results2_seq_align_sequence_cmp_omf(hsp_results, program, local_data, seqinfo_src, gapped, oof_mode, subj_masks)

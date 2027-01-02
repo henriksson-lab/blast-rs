@@ -6,6 +6,7 @@
 //! messages, are left out. Setters fail for options that have no remote form. Setters of local options
 //! alone return a `Result` as well, so that all are used the same way.
 //! Left out: `DebugDump`; remote values of the types `TSeqLocVector` and `ESeedContainerType`, which nothing sets.
+use super::blast_options_local_priv::SLocalOptions;
 use super::blast_aux::CAutomaticGenCodeSingleton;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
@@ -20,15 +21,15 @@ use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::blast::*;
 use ncbi_toolkit::objects::seqloc::ENa_strand;
-use core::cell::{Cell, RefCell, RefMut};
 use core::ffi::CStr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard};
 
 /// Encapsulates all blast input parameters in the form of the BLAST4 protocol
 pub(super) struct CBlastOptionsRemote {
     /// Pointer to the parameters
-    m_ReqOpts: RefCell<CBlast4_parameters>,
-    m_DefaultsMode: Cell<bool>,
+    m_ReqOpts: Mutex<CBlast4_parameters>,
+    m_DefaultsMode: AtomicBool,
 }
 
 /// The end of each `SetValue`: the option has no remote form for a value of this type.
@@ -44,12 +45,16 @@ fn s_format_f(v: f64) -> String {
 
 impl CBlastOptionsRemote {
     fn new() -> Self {
-        CBlastOptionsRemote { m_ReqOpts: RefCell::default(), m_DefaultsMode: Cell::new(false) }
+        CBlastOptionsRemote { m_ReqOpts: Mutex::default(), m_DefaultsMode: AtomicBool::new(false) }
+    }
+
+    fn x_req_opts(&self) -> MutexGuard<'_, CBlast4_parameters> {
+        self.m_ReqOpts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `SetValue(EBlastOptIdx, const EProgram&)`
     fn set_value_program(&self, opt: EBlastOptIdx, v: EProgram) -> Result<(), CException> {
-        if self.m_DefaultsMode.get() {
+        if self.m_DefaultsMode.load(Relaxed) {
             return Ok(());
         }
         match opt {
@@ -60,7 +65,7 @@ impl CBlastOptionsRemote {
 
     /// `SetValue(EBlastOptIdx, const int&)`
     fn set_value_int(&self, opt: EBlastOptIdx, v: i32) -> Result<(), CException> {
-        if self.m_DefaultsMode.get() {
+        if self.m_DefaultsMode.load(Relaxed) {
             return Ok(());
         }
         match opt {
@@ -119,7 +124,7 @@ impl CBlastOptionsRemote {
             self.x_set_param(opt, CBlast4_value::e_Cutoff(CBlast4_cutoff::e_E_value(v)));
             return Ok(());
         }
-        if self.m_DefaultsMode.get() {
+        if self.m_DefaultsMode.load(Relaxed) {
             return Ok(());
         }
         match opt {
@@ -142,7 +147,7 @@ impl CBlastOptionsRemote {
 
     /// `SetValue(EBlastOptIdx, const char*)`
     fn set_value_string(&self, opt: EBlastOptIdx, v: Option<&CStr>) -> Result<(), CException> {
-        if self.m_DefaultsMode.get() {
+        if self.m_DefaultsMode.load(Relaxed) {
             return Ok(());
         }
         match opt {
@@ -164,7 +169,7 @@ impl CBlastOptionsRemote {
 
     /// `SetValue(EBlastOptIdx, const bool&)`
     fn set_value_bool(&self, opt: EBlastOptIdx, v: bool) -> Result<(), CException> {
-        if self.m_DefaultsMode.get() {
+        if self.m_DefaultsMode.load(Relaxed) {
             return Ok(());
         }
         match opt {
@@ -188,7 +193,7 @@ impl CBlastOptionsRemote {
 
     /// `SetValue(EBlastOptIdx, const Int8&)`
     fn set_value_int8(&self, opt: EBlastOptIdx, v: i64) -> Result<(), CException> {
-        if self.m_DefaultsMode.get() {
+        if self.m_DefaultsMode.load(Relaxed) {
             return Ok(());
         }
         match opt {
@@ -207,7 +212,7 @@ impl CBlastOptionsRemote {
 
     /// Replaces the parameter of the same name, or adds it.
     fn x_attach_value(&self, p: CBlast4_parameter) {
-        let mut req_opts = self.m_ReqOpts.borrow_mut();
+        let mut req_opts = self.x_req_opts();
         for iter in req_opts.iter_mut() {
             if iter.name == p.name {
                 *iter = p;
@@ -220,13 +225,13 @@ impl CBlastOptionsRemote {
     /// `ResetValue`: removes the parameters of this name.
     fn reset_value(&self, opt: EBlastOptIdx) {
         let nm = CBlast4Field::get(opt).get_name();
-        self.m_ReqOpts.borrow_mut().retain(|x| &x.name != nm);
+        self.x_req_opts().retain(|x| &x.name != nm);
     }
 }
 
 impl Clone for CBlastOptionsRemote {
     fn clone(&self) -> Self {
-        CBlastOptionsRemote { m_ReqOpts: self.m_ReqOpts.clone(), m_DefaultsMode: self.m_DefaultsMode.clone() }
+        CBlastOptionsRemote { m_ReqOpts: Mutex::new(self.x_req_opts().clone()), m_DefaultsMode: AtomicBool::new(self.m_DefaultsMode.load(Relaxed)) }
     }
 }
 
@@ -247,15 +252,10 @@ pub enum EAPILocality {
 pub struct CBlastOptions {
     pub(super) m_Local: CBlastOptionsLocal,
     m_Remote: Option<CBlastOptionsRemote>,
-    /// Program Name for Blast3
-    m_ProgramName: RefCell<string>,
-    /// Service Name for Blast3
-    m_ServiceName: RefCell<string>,
+    /// Program Name and Service Name for Blast3
+    m_RemoteNames: Mutex<(string, string)>,
     m_GenCodeSingletonVar: CAutomaticGenCodeSingleton,
 }
-
-unsafe impl Send for CBlastOptions {}
-unsafe impl Sync for CBlastOptions {}
 
 macro_rules! OPTIONS {
     ($($get:ident $set:ident $t:ty, $opt:ident $value:ident $(as $cast:ty)?;)*) => { impl CBlastOptions {
@@ -375,7 +375,7 @@ LOCAL_OPTIONS! {
 
 macro_rules! STRING_OPTIONS {
     ($($get:ident $set:ident $opt:ident;)*) => { impl CBlastOptions {
-        $(pub fn $get(&self) -> Option<&CStr> {
+        $(pub fn $get(&self) -> Option<CText> {
             self.m_Local.$get()
         }
         pub fn $set(&self, x: Option<&CStr>) -> Result<(), CException> {
@@ -402,8 +402,7 @@ impl CBlastOptions {
         CBlastOptions {
             m_Local: CBlastOptionsLocal::new(),
             m_Remote: (locality != EAPILocality::eLocal).then(CBlastOptionsRemote::new),
-            m_ProgramName: RefCell::default(),
-            m_ServiceName: RefCell::default(),
+            m_RemoteNames: Mutex::default(),
             m_GenCodeSingletonVar: CAutomaticGenCodeSingleton::new(0),
         }
     }
@@ -413,8 +412,7 @@ impl CBlastOptions {
         Arc::new(CBlastOptions {
             m_Local: self.m_Local.clone(),
             m_Remote: self.m_Remote.clone(),
-            m_ProgramName: self.m_ProgramName.clone(),
-            m_ServiceName: self.m_ServiceName.clone(),
+            m_RemoteNames: Mutex::new(self.x_remote_names()),
             m_GenCodeSingletonVar: CAutomaticGenCodeSingleton::new(0),
         })
     }
@@ -537,7 +535,7 @@ impl CBlastOptions {
             remote.set_value_int(eBlastOpt_DustFilteringLinker, local.get_dust_filtering_linker())?;
         }
         if do_rep {
-            remote.set_value_string(eBlastOpt_RepeatFilteringDB, local.get_repeat_filtering_db())?;
+            remote.set_value_string(eBlastOpt_RepeatFilteringDB, local.get_repeat_filtering_db().as_deref())?;
         }
         if do_seg {
             remote.set_value_int(eBlastOpt_SegFilteringWindow, local.get_seg_filtering_window())?;
@@ -566,7 +564,7 @@ impl CBlastOptions {
     }
 
     /// Get the window masker database name (or NULL if not set).
-    pub fn get_window_masker_database(&self) -> Option<&CStr> {
+    pub fn get_window_masker_database(&self) -> Option<CText> {
         self.m_Local.get_window_masker_database()
     }
 
@@ -663,7 +661,7 @@ impl CBlastOptions {
         Ok(())
     }
 
-    pub fn get_phi_pattern(&self) -> Option<&CStr> {
+    pub fn get_phi_pattern(&self) -> Option<CText> {
         self.m_Local.get_phi_pattern()
     }
 
@@ -681,8 +679,8 @@ impl CBlastOptions {
     }
 
     /// This returns a list of parameters for remote searches.
-    pub fn get_blast4_algo_opts(&self) -> Option<RefMut<'_, CBlast4_parameters>> {
-        self.m_Remote.as_ref().map(|x| x.m_ReqOpts.borrow_mut())
+    pub fn get_blast4_algo_opts(&self) -> Option<MutexGuard<'_, CBlast4_parameters>> {
+        self.m_Remote.as_ref().map(|x| x.x_req_opts())
     }
 
     pub fn get_use_index(&self) -> bool {
@@ -722,75 +720,37 @@ impl CBlastOptions {
         self.m_Local.set_mb_index_loaded(index_loaded);
     }
 
-    pub fn get_query_opts(&self) -> *mut QuerySetUpOptions {
-        self.m_Local.m_QueryOpts.get()
-    }
-
-    pub fn get_lut_opts(&self) -> *mut LookupTableOptions {
-        self.m_Local.m_LutOpts.get()
-    }
-
-    pub fn get_init_word_opts(&self) -> *mut BlastInitialWordOptions {
-        self.m_Local.m_InitWordOpts.get()
-    }
-
-    pub fn get_extn_opts(&self) -> *mut BlastExtensionOptions {
-        self.m_Local.m_ExtnOpts.get()
-    }
-
-    pub fn get_hit_save_opts(&self) -> *mut BlastHitSavingOptions {
-        self.m_Local.m_HitSaveOpts.get()
-    }
-
-    pub fn get_psi_blast_opts(&self) -> *mut PSIBlastOptions {
-        self.m_Local.m_PSIBlastOpts.get()
-    }
-
-    pub fn get_db_opts(&self) -> *mut BlastDatabaseOptions {
-        self.m_Local.m_DbOpts.get()
-    }
-
-    pub fn get_scoring_opts(&self) -> *mut BlastScoringOptions {
-        self.m_Local.m_ScoringOpts.get()
-    }
-
-    pub fn get_eff_len_opts(&self) -> *mut BlastEffectiveLengthsOptions {
-        self.m_Local.m_EffLenOpts.get()
+    /// The structures of the core. Nobody can set an option while this exists.
+    pub fn read(&self) -> RwLockReadGuard<'_, SLocalOptions> {
+        self.m_Local.read()
     }
 
     /// Set the program and service name for remote blast.
     pub fn set_remote_program_and_service_blast3(&self, p: &str, s: &str) {
-        *self.m_ProgramName.borrow_mut() = p.into();
-        *self.m_ServiceName.borrow_mut() = s.into();
+        *self.m_RemoteNames.lock().unwrap_or_else(PoisonError::into_inner) = (p.into(), s.into());
     }
 
     /// Program and service name for remote blast.
     pub fn get_remote_program_and_service_blast3(&self) -> (string, string) {
         debug_assert!(self.m_Remote.is_some());
-        (self.m_ProgramName.borrow().clone(), self.m_ServiceName.borrow().clone())
+        self.x_remote_names()
     }
 
     /// Both names, also of options that have no remote half; for tests.
     #[doc(hidden)]
     pub fn x_remote_names(&self) -> (string, string) {
-        (self.m_ProgramName.borrow().clone(), self.m_ServiceName.borrow().clone())
-    }
-
-    /// For tests.
-    #[doc(hidden)]
-    pub fn x_delta_blast_opts(&self) -> *mut PSIBlastOptions {
-        self.m_Local.m_DeltaBlastOpts.get()
+        self.m_RemoteNames.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// While in this mode, remote options are not recorded: they are the server's defaults for the task.
     pub fn set_defaults_mode(&self, dmode: bool) {
         if let Some(remote) = &self.m_Remote {
-            remote.m_DefaultsMode.set(dmode);
+            remote.m_DefaultsMode.store(dmode, Relaxed);
         }
     }
 
     pub fn get_defaults_mode(&self) -> bool {
-        self.m_Remote.as_ref().is_some_and(|x| x.m_DefaultsMode.get())
+        self.m_Remote.as_ref().is_some_and(|x| x.m_DefaultsMode.load(Relaxed))
     }
 }
 

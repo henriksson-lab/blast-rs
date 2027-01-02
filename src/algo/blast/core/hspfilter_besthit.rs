@@ -73,7 +73,7 @@ pub struct BlastHSPBestHitData {
     /// parameters to control overhang
     pub params: Option<Box<BlastHSPBestHitParams>>,
     /// query info
-    pub query_info: *mut BlastQueryInfo,
+    pub query_info: Box<BlastQueryInfo>,
     /// buffer to store best hits
     pub best_list: Option<CArray<Option<Box<LinkedHSP_BH>>>>,
     /// field to record the number of hsps in each list
@@ -83,11 +83,12 @@ pub struct BlastHSPBestHitData {
 }
 
 impl BlastHSPBestHitData {
-    /// The best hits of a query, and how many there are
-    fn best_hits(&mut self, qid: i32) -> (&mut Option<Box<LinkedHSP_BH>>, &mut i32) {
+    /// The best hits of a query, how many there are, and the query info
+    fn best_hits(&mut self, qid: i32) -> (&mut Option<Box<LinkedHSP_BH>>, &mut i32, &BlastQueryInfo) {
         (
             &mut self.best_list.as_mut().unwrap()[qid as usize],
             &mut self.num_hsps.as_mut().unwrap()[qid as usize],
+            &self.query_info,
         )
     }
 }
@@ -127,7 +128,7 @@ pub extern "C-unwind" fn s_export_to_hitlist(
     hit_list: &mut BlastHitList,
 ) -> i32 {
     let hsp_num_max = bh_data.params.as_ref().unwrap().hsp_num_max;
-    let (best_list, num_hsps) = bh_data.best_hits(qid);
+    let (best_list, num_hsps, _) = bh_data.best_hits(qid);
     let mut best_list = best_list.take();
     let mut tmp_hit_list: Box<BlastHitList> = blast_hit_list_new(*num_hsps);
     tmp_hit_list.hsplist_current = *num_hsps;
@@ -170,9 +171,8 @@ pub unsafe extern "C-unwind" fn s_import_from_hitlist(
     bh_data: &mut BlastHSPBestHitData,
     hit_list: &mut BlastHitList,
 ) -> i32 {
-    let query_info = &*bh_data.query_info;
-    let qlen: i32 = blast_query_info_get_query_length(query_info, bh_data.params.as_ref().unwrap().program, qid);
-    let (best_list, num_hsps) = bh_data.best_hits(qid);
+    let qlen: i32 = blast_query_info_get_query_length(&bh_data.query_info, bh_data.params.as_ref().unwrap().program, qid);
+    let (best_list, num_hsps, query_info) = bh_data.best_hits(qid);
 
     for list in hit_list.lists_mut() {
         let mut list = list.take().unwrap();
@@ -207,7 +207,7 @@ pub fn s_blast_hsp_best_hit_final(data: &mut BlastHSPBestHitData, hsp_results: &
     /* rip best hits off the best_list and put them to results */
     for (qid, place) in hsp_results.hit_lists_mut().iter_mut().enumerate() {
         let qid = qid as i32;
-        let (best_list, num_hsps) = bh_data.best_hits(qid);
+        let (best_list, num_hsps, _) = bh_data.best_hits(qid);
         if best_list.is_some() {
             let place = place.get_or_insert_with(|| blast_hit_list_new(prelim_hitlist_size));
             let mut hitlist = blast_hit_list_new(*num_hsps);
@@ -237,7 +237,6 @@ pub unsafe fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list:
     let bh_data = data;
     let params: BlastHSPBestHitParams = **bh_data.params.as_ref().unwrap();
     let program: EBlastProgramType = params.program;
-    let query_info = &*bh_data.query_info;
 
     let Some(mut hsp_list) = hsp_list else {
         return 0;
@@ -249,8 +248,8 @@ pub unsafe fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list:
     for new_hsp in hsp_list.hsps_mut() {
         let hsp = new_hsp.as_deref().unwrap();
         let qid: i32 = blast_get_query_index_from_context(hsp.context, program);
-        let qlen: i32 = blast_query_info_get_query_length(query_info, program, qid);
-        let (best_list, num_hsps) = bh_data.best_hits(qid);
+        let qlen: i32 = blast_query_info_get_query_length(&bh_data.query_info, program, qid);
+        let (best_list, num_hsps, query_info) = bh_data.best_hits(qid);
 
         let mut begin: i32 = if query_info.contexts()[hsp.context as usize].frame < 0 {
             qlen - hsp.query.end
@@ -427,11 +426,11 @@ pub fn s_blast_hsp_best_hit_run_rps(data: &mut BlastHSPBestHitData, hsp_list: Op
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return writer
-pub fn s_blast_hsp_best_hit_new(params: Box<BlastHSPBestHitParams>, query_info: *mut BlastQueryInfo) -> Box<BlastHSPWriter> {
+pub fn s_blast_hsp_best_hit_new(params: Box<BlastHSPBestHitParams>, query_info: &BlastQueryInfo) -> Box<BlastHSPWriter> {
     let rps = blast_program_is_rps_blast(params.program) != 0;
     let data = BlastHSPBestHitData {
         params: Some(params),
-        query_info,
+        query_info: Box::new(query_info.clone()),
         best_list: None,
         num_hsps: None,
         max_hsps: None,
@@ -463,11 +462,11 @@ pub unsafe fn s_blast_hsp_best_hit_pipe_run(
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return pipe
-pub fn s_blast_hsp_best_hit_pipe_new(params: Box<BlastHSPBestHitParams>, query_info: *mut BlastQueryInfo) -> Box<BlastHSPPipe> {
+pub fn s_blast_hsp_best_hit_pipe_new(params: Box<BlastHSPBestHitParams>, query_info: &BlastQueryInfo) -> Box<BlastHSPPipe> {
     Box::new(BlastHSPPipe {
         filter: BlastHSPPipeFilter::BestHit(BlastHSPBestHitData {
             params: Some(params),
-            query_info,
+            query_info: Box::new(query_info.clone()),
             best_list: None,
             num_hsps: None,
             max_hsps: None,

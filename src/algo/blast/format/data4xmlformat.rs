@@ -152,7 +152,7 @@ impl<'a> CCmdLineBlastXMLReportData<'a> {
             m_NoHitsFound: false,
             m_Errors: Vec::new(),
             // Not initialized in the original without a matrix; then nothing uses it.
-            m_Matrix: x_fill_score_matrix(opts.get_matrix_name(), opts.get_program_type())?.unwrap_or_default(),
+            m_Matrix: x_fill_score_matrix(opts.get_matrix_name().as_deref(), opts.get_program_type())?.unwrap_or_default(),
             m_NumSequences: 0,
             m_NumBases: 0,
         };
@@ -220,13 +220,13 @@ impl IBlastXMLReportData for CCmdLineBlastXMLReportData<'_> {
         self.m_Options.get_mismatch_penalty()
     }
     fn get_phi_pattern(&self) -> string {
-        s_c_string(self.m_Options.get_phi_pattern())
+        s_c_string(self.m_Options.get_phi_pattern().as_deref())
     }
     fn get_filter_string(&self) -> string {
         s_filter_string(self.m_Options)
     }
     fn get_matrix_name(&self) -> string {
-        s_c_string(self.m_Options.get_matrix_name())
+        s_c_string(self.m_Options.get_matrix_name().as_deref())
     }
     fn get_matrix(&self) -> Result<CBlastFormattingMatrix, CException> {
         cblast_formatting_matrix(&self.m_Matrix)

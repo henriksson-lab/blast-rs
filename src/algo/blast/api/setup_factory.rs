@@ -23,7 +23,6 @@ use crate::algo::blast::core::blast_hspstream::*;
 use crate::algo::blast::core::blast_message::{Blast_Message, eBlastSevError, eBlastSevWarning};
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
-use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_setup::{blast_main_set_up, blast_set_phi_pattern_info};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check};
@@ -145,11 +144,12 @@ pub fn s_hsp_stream(hsp_stream: &TBlastHSPStream) -> MutexGuard<'_, BlastHSPStre
 
 /// Structure to hold results of the preliminary (databases scanning phase) part of the search that are
 /// needed for the traceback, and the data structures of the C core for both
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct SInternalData {
-    /// The query sequence data, these fields are "references", so they're not freed
-    pub m_Queries: *mut BLAST_SequenceBlk,
-    pub m_QueryInfo: *mut BlastQueryInfo,
+    /// Who has the query sequence data. None without the sequences of a query that was split
+    pub m_Queries: Option<Arc<dyn ILocalQueryData>>,
+    /// Who has the context data
+    pub m_QueryInfo: Option<Arc<dyn ILocalQueryData>>,
 
     /// BLAST score block structure
     pub m_ScoreBlk: Option<Arc<TBlastScoreBlk>>,
@@ -168,17 +168,11 @@ pub struct SInternalData {
     /// The interrupt callback
     pub m_FnInterrupt: TInterruptFnPtr,
     /// The user data structure to aid in progress monitoring
-    pub m_ProgressMonitor: Option<Arc<CSBlastProgress>>,
+    pub m_ProgressMonitor: Option<SBlastProgress>,
 }
 
 /// The objects of a thread that run the stages of a search share these data
 pub type CRefInternalData = Rc<RefCell<SInternalData>>;
-
-impl Default for SInternalData {
-    fn default() -> Self {
-        SInternalData { m_Queries: null_mut(), m_QueryInfo: null_mut(), m_ScoreBlk: None, m_LookupTable: None, m_Diagnostics: None, m_HspStream: None, m_SeqSrc: None, m_RpsData: None, m_FnInterrupt: None, m_ProgressMonitor: None }
-    }
-}
 
 /// Structure to hold results of preliminary search.
 pub struct SDatabaseScanData {
@@ -219,7 +213,7 @@ fn s_local_query_data2_packed_seqint(query_data: &dyn ILocalQueryData) -> Result
 /// The message for a failed function of the core
 fn s_error_text(blast_msg: &[Blast_Message], query_data: &dyn ILocalQueryData, function: &str, status: i16) -> Result<string, CException> {
     let mut search_messages = TSearchMessages::default();
-    blast_message2_t_search_messages(blast_msg, deref(query_data.query_info()?)?, &mut search_messages);
+    blast_message2_t_search_messages(blast_msg, (&*query_data.get_query_info()?).into(), &mut search_messages);
     Ok(if search_messages.has_messages() { search_messages.to_string() } else { format!("{function} failed ({status} error code)").into_bytes() })
 }
 
@@ -253,24 +247,27 @@ impl CSetupFactory {
         let mut blast_msg = vec![];
         let mut core_masked_query_regions = None;
 
-        let query_info = query_data.get_query_info()?;
-        let queries = query_data.get_sequence_blk()?;
-
         unsafe {
-            let matrix = (&(*opts_memento.m_ScoringOpts).matrix).as_ref();
-            if matrix.is_some_and(|m| m.as_text().is("identity")) && (*opts_memento.m_ExtnOpts).composition_based_stats > 0 {
-                (*opts_memento.m_ExtnOpts).composition_based_stats = 0;
+            let opts = opts_memento.read();
+            let is_identity = opts.m_ScoringOpts.matrix.as_ref().is_some_and(|m| m.as_text().is("identity")) && opts.m_ExtnOpts.composition_based_stats > 0;
+            drop(opts);
+            if is_identity {
+                opts_memento.write().m_ExtnOpts.composition_based_stats = 0;
                 let os = b"Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0".to_vec();
                 search_messages.add_message_all_queries(eBlastSevWarning, 0, os);
             }
 
+            // The query data look at the options when they are made, so that they come first.
+            let mut queries = query_data.set_sequence_blk()?;
+            let query_info = query_data.get_query_info()?;
+            let opts = opts_memento.read();
             let mut retval = None;
             let mut segments = None;
             let status = blast_main_set_up(
                 opts_memento.m_ProgramType,
-                &*opts_memento.m_QueryOpts,
-                opts_memento.m_ScoringOpts,
-                queries,
+                &opts.m_QueryOpts,
+                &opts.m_ScoringOpts,
+                &mut *queries,
                 &*query_info,
                 rps_scale_factor,
                 lookup_segments.is_some().then_some(&mut segments),
@@ -279,12 +276,15 @@ impl CSetupFactory {
                 &mut blast_msg,
                 Some(blast_find_matrix_path),
             );
+            drop(opts);
+            drop(query_info);
+            drop(queries);
 
             // Everything has an owner now, also after an error
             let segments = CBlastSeqLoc::from_list(segments);
 
             // Retrieve warnings and/or errors
-            blast_message2_t_search_messages(&blast_msg, deref(query_data.query_info()?)?, search_messages);
+            blast_message2_t_search_messages(&blast_msg, (&*query_data.get_query_info()?).into(), search_messages);
             // The original looks at the first message only. If that is a warning about another query, it goes on without the
             // statistics and crashes.
             if status != 0 && (blast_msg.is_empty() || blast_msg.iter().any(|m| m.severity == eBlastSevError)) {
@@ -305,16 +305,17 @@ impl CSetupFactory {
 
     /// Initializes the lookup table.
     pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: &TBlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: Option<&TBlastSeqSrc>, num_threads: usize) -> Result<TLookupTableWrap, CException> {
-        let queries = query_data.get_sequence_blk()?;
+        let mut queries = query_data.set_sequence_blk()?;
         let mut blast_msg = vec![];
         let mut retval = None;
         let lookup_segments = lookup_segments_wrap.get_locs();
+        let opts = opts_memento.read();
 
         unsafe {
             let status = catch_thrown(|| lookup_table_wrap_init_mt(
-                queries,
-                &*opts_memento.m_LutOpts,
-                opts_memento.m_QueryOpts,
+                Some(&mut *queries),
+                &opts.m_LutOpts,
+                &opts.m_QueryOpts,
                 lookup_segments,
                 &*score_blk.get_pointer(),
                 &mut retval,
@@ -333,7 +334,7 @@ impl CSetupFactory {
             // For PHI BLAST, save information about pattern occurrences in query in the BlastQueryInfo structure
             if blast_program_is_phi_blast(opts_memento.m_ProgramType) != 0 {
                 let phi_lookup_table = retval.table_ptr::<SPHIPatternSearchBlk>();
-                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, &*queries, lookup_segments, query_data.get_query_info()?, Some(&mut blast_msg));
+                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, &*queries, lookup_segments, &mut *query_data.set_query_info()?, Some(&mut blast_msg));
                 if status != 0 {
                     NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "Blast_SetPHIPatternInfo", status)?);
                 }
@@ -348,8 +349,7 @@ impl CSetupFactory {
 
     /// Create and initialize the BlastHSPStream structure
     pub fn create_hsp_stream(opts_memento: &CBlastOptionsMemento, number_of_queries: usize, writer: TBlastHSPWriter) -> TBlastHSPStream {
-        // Safety: there are options
-        Mutex::new(blast_hsp_stream_new(opts_memento.m_ProgramType, unsafe { &*opts_memento.m_ExtnOpts }, TRUE, number_of_queries as i32, Some(writer)))
+        Mutex::new(blast_hsp_stream_new(opts_memento.m_ProgramType, &opts_memento.read().m_ExtnOpts, TRUE, number_of_queries as i32, Some(writer)))
     }
 
     /// Create a writer to be registered for use by stream. The query data have to exist as long as the stream.
@@ -357,30 +357,31 @@ impl CSetupFactory {
         let (query, query_info) = (query_data.get_sequence_blk()?, query_data.get_query_info()?);
         // Safety: the options are complete, and each structure goes to the one that uses it
         unsafe {
-            let hit_opts = opts_memento.m_HitSaveOpts;
-            let composition_based_stats = (*opts_memento.m_ExtnOpts).composition_based_stats;
-            let gapped_calculation = (*opts_memento.m_ScoringOpts).gapped_calculation;
-            let filt_opts = (&(*hit_opts).hsp_filt_opt).as_deref().filter(|o| o.best_hit.as_ref().is_none_or(|b| b.score_edge != 0.0));
+            let opts = opts_memento.read();
+            let hit_opts = &opts.m_HitSaveOpts;
+            let composition_based_stats = opts.m_ExtnOpts.composition_based_stats;
+            let gapped_calculation = opts.m_ScoringOpts.gapped_calculation;
+            let filt_opts = hit_opts.hsp_filt_opt.as_deref().filter(|o| o.best_hit.as_ref().is_none_or(|b| b.score_edge != 0.0));
             let best_hit = filt_opts.filter(|o| (o.best_hit_stage & ePrelimSearch) != 0).and_then(|o| o.best_hit.as_deref());
             let culling_opts = filt_opts.filter(|o| (o.culling_stage & ePrelimSearch) != 0).and_then(|o| o.culling_opts.as_deref());
 
             Ok(if blast_program_is_mapping(opts_memento.m_ProgramType) != 0 {
-                let params = blast_hsp_mapper_params_new(hit_opts.as_ref(), &*opts_memento.m_ScoringOpts);
-                s_blast_hsp_mapper_paired_new(params.expect("there are options"), query_info, query)
+                let params = blast_hsp_mapper_params_new(Some(hit_opts), &opts.m_ScoringOpts);
+                s_blast_hsp_mapper_paired_new(params.expect("there are options"), &*query_info, &*query)
             } else if let Some(best_hit) = best_hit {
-                let mut params = blast_hsp_best_hit_params_new(&*hit_opts, best_hit, composition_based_stats, gapped_calculation);
+                let mut params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
                 params.overhang = 0.0;
-                s_blast_hsp_best_hit_new(params, query_info)
+                s_blast_hsp_best_hit_new(params, &*query_info)
             } else if let Some(culling_opts) = culling_opts {
-                let mut params = blast_hsp_culling_params_new(&*hit_opts, culling_opts, composition_based_stats, gapped_calculation);
+                let mut params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
                 // An extra hit is kept
                 if params.culling_max > 1 {
                     params.culling_max += 3;
                 }
-                s_blast_hsp_culling_new(params, query_info)
+                s_blast_hsp_culling_new(params, &*query_info)
             } else {
                 // default hit writer is collector
-                let params = blast_hsp_collector_params_new(hit_opts.as_ref(), composition_based_stats, gapped_calculation);
+                let params = blast_hsp_collector_params_new(Some(hit_opts), composition_based_stats, gapped_calculation);
                 s_blast_hsp_collector_new(params.expect("there are options"))
             })
         }
@@ -389,24 +390,22 @@ impl CSetupFactory {
     /// Create a pipe to be registered for use by stream. None if the options ask for nothing in the traceback stage. The query data have to exist as long as the stream.
     pub fn create_hsp_pipe(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData) -> Result<Option<TBlastHSPPipe>, CException> {
         let query_info = query_data.get_query_info()?;
-        // Safety: as for the writer
-        unsafe {
-            let mut pipe = None;
-            let hit_opts = opts_memento.m_HitSaveOpts;
-            if let Some(filt_opts) = (&(*hit_opts).hsp_filt_opt).as_deref() {
-                let composition_based_stats = (*opts_memento.m_ExtnOpts).composition_based_stats;
-                let gapped_calculation = (*opts_memento.m_ScoringOpts).gapped_calculation;
-                if let Some(best_hit) = filt_opts.best_hit.as_deref().filter(|_| (filt_opts.best_hit_stage & eTracebackSearch) != 0) {
-                    let params = blast_hsp_best_hit_params_new(&*hit_opts, best_hit, composition_based_stats, gapped_calculation);
-                    pipe = Some(s_blast_hsp_best_hit_pipe_new(params, query_info));
-                } else if let Some(culling_opts) = filt_opts.culling_opts.as_deref().filter(|_| (filt_opts.culling_stage & eTracebackSearch) != 0) {
-                    let params = blast_hsp_culling_params_new(&*hit_opts, culling_opts, composition_based_stats, gapped_calculation);
-                    pipe = Some(s_blast_hsp_culling_pipe_new(params, query_info));
-                }
+        let mut pipe = None;
+        let opts = opts_memento.read();
+        let hit_opts = &opts.m_HitSaveOpts;
+        if let Some(filt_opts) = hit_opts.hsp_filt_opt.as_deref() {
+            let composition_based_stats = opts.m_ExtnOpts.composition_based_stats;
+            let gapped_calculation = opts.m_ScoringOpts.gapped_calculation;
+            if let Some(best_hit) = filt_opts.best_hit.as_deref().filter(|_| (filt_opts.best_hit_stage & eTracebackSearch) != 0) {
+                let params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
+                pipe = Some(s_blast_hsp_best_hit_pipe_new(params, &*query_info));
+            } else if let Some(culling_opts) = filt_opts.culling_opts.as_deref().filter(|_| (filt_opts.culling_stage & eTracebackSearch) != 0) {
+                let params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
+                pipe = Some(s_blast_hsp_culling_pipe_new(params, &*query_info));
             }
-
-            Ok(pipe)
         }
+
+        Ok(pipe)
     }
 
     /// Create a BlastSeqSrc from a CSearchDatabase

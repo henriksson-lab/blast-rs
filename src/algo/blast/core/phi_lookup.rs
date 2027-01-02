@@ -786,7 +786,7 @@ pub fn sphi_pattern_search_blk_new(
 /// @return Number of pattern occurrences found.
 pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
     lookup_wrap: &LookupTableWrap,
-    _query_blk: *const BLAST_SequenceBlk,
+    _query_blk: &BLAST_SequenceBlk,
     subject_blk: &BLAST_SequenceBlk,
     offset_ptr: &mut i32,
     offset_pairs: *mut BlastOffsetPair,

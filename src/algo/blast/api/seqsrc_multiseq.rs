@@ -1,6 +1,6 @@
 //! algo/blast/api/seqsrc_multiseq: BlastSeqSrc for subjects given as a vector of Seq-locs.
 use super::blast_objmgr_tools::setup_subjects;
-use super::blast_aux::CBLAST_SequenceBlk;
+use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use super::seqsrc_object::*;
 use super::sseqloc::*;
 use crate::algo::blast::core::blast_program::*;
@@ -15,7 +15,7 @@ struct CMultiSeqInfo {
     /// Are these sequences protein or nucleotide?
     m_ibIsProt: bool,
     /// Vector of sequence blocks
-    m_ivSeqBlkVec: Vec<CBLAST_SequenceBlk>,
+    m_ivSeqBlkVec: Vec<Box<BLAST_SequenceBlk>>,
     /// Length of the longest sequence in this set
     m_iMaxLength: AtomicU32,
     /// Average length of sequences in this set
@@ -26,7 +26,7 @@ struct CMultiSeqInfo {
 
 /// Sets up subjects, for translated ones with both strands; their own strand goes to `subject_strand`.
 /// The original has this code here and in seqsrc_query_factory.cpp.
-pub(super) fn s_setup_subjects(seq_vector: &Arc<TSeqLocVector>, program: EBlastProgramType, seqblk_vec: &mut Vec<CBLAST_SequenceBlk>, max_length: &mut u32) -> Result<(), CException> {
+pub(super) fn s_setup_subjects(seq_vector: &Arc<TSeqLocVector>, program: EBlastProgramType, seqblk_vec: &mut Vec<Box<BLAST_SequenceBlk>>, max_length: &mut u32) -> Result<(), CException> {
     // Fix subject location for tblast[nx].
     if blast_subject_is_translated(program) == 0 {
         return setup_subjects(seq_vector.clone(), program, seqblk_vec, max_length);
@@ -52,7 +52,7 @@ impl CMultiSeqInfo {
         s_setup_subjects(seq_vector, program, &mut r.m_ivSeqBlkVec, r.m_iMaxLength.get_mut())?;
 
         if dbscan_mode {
-            r.m_iTotalLength = r.m_ivSeqBlkVec.iter().map(|iter| iter.length() as i64).sum();
+            r.m_iTotalLength = r.m_ivSeqBlkVec.iter().map(|iter| iter.length as i64).sum();
         }
         Ok(r)
     }
@@ -61,7 +61,7 @@ impl CMultiSeqInfo {
         self.m_ivSeqBlkVec.len() as u32
     }
 
-    fn get_seq_blk(&self, index: i32) -> &CBLAST_SequenceBlk {
+    fn get_seq_blk(&self, index: i32) -> &BLAST_SequenceBlk {
         &self.m_ivSeqBlkVec[index as usize]
     }
 }
@@ -87,7 +87,7 @@ impl ISeqSrc for THandle {
         }
         retval = 0;
         for blk in &seq_info.m_ivSeqBlkVec {
-            retval = retval.max(blk.length());
+            retval = retval.max(blk.length);
         }
         seq_info.m_iMaxLength.store(retval as u32, Relaxed);
         retval
@@ -96,7 +96,7 @@ impl ISeqSrc for THandle {
     fn get_min_length(&self) -> i32 {
         let mut retval = i32::MAX;
         for blk in &s_seq_info(self).m_ivSeqBlkVec {
-            retval = retval.min(blk.length());
+            retval = retval.min(blk.length);
         }
         retval.max(BLAST_SEQSRC_MINLENGTH)
     }
@@ -111,7 +111,7 @@ impl ISeqSrc for THandle {
         if num_seqs == 0 {
             return 0;
         }
-        let total_length: i64 = seq_info.m_ivSeqBlkVec.iter().map(|blk| blk.length() as i64).sum();
+        let total_length: i64 = seq_info.m_ivSeqBlkVec.iter().map(|blk| blk.length as i64).sum();
         let avg_length = (total_length / num_seqs as i64) as u32;
         seq_info.m_iAvgLength.store(avg_length, Relaxed);
         avg_length as i32
@@ -149,7 +149,7 @@ impl ISeqSrc for THandle {
     }
 
     fn get_seq_len(&self, oid: i32) -> Result<i32, CException> {
-        Ok(s_seq_info(self).get_seq_blk(oid).length())
+        Ok(s_seq_info(self).get_seq_blk(oid).length)
     }
 
     fn iterator_next(&self, itr: &mut CSeqSrcItr) -> Result<i32, CException> {

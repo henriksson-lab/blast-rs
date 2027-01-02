@@ -2,6 +2,7 @@
 //!
 //! Left out: `PrintReport` with the displays from templates and as JSON, which only the web pages use. The alignments
 //! of IgBLAST in HTML, which its programs have no option for, give an error.
+use crate::algo::blast::core::c_array::CText;
 use super::blastfmtutil::*;
 use super::blastxml_format::{blast_xml_format_report, find_bytes};
 use super::blastxml2_format::*;
@@ -62,7 +63,7 @@ use ncbi_toolkit::serial::objostrxml::CObjectOStreamXml;
 use ncbi_toolkit::util::math::matrix::CNcbiMatrix;
 use ncbi_toolkit::util::range::TSeqRange;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -206,7 +207,7 @@ pub struct SCommonArgs<'a> {
 
 /// The arguments that only the constructor for a search has. Their defaults are those of the original.
 pub struct SSearchArgs<'a> {
-    pub matrix_name: Option<&'a CStr>,
+    pub matrix_name: Option<CText>,
     /// Genetic code used to translate query sequences (if applicable)
     pub qgencode: i32,
     /// Genetic code used to translate database sequences (if applicable)
@@ -230,7 +231,7 @@ pub struct SSearchArgs<'a> {
 impl Default for SSearchArgs<'_> {
     fn default() -> Self {
         SSearchArgs {
-            matrix_name: Some(c"BLOSUM62"),
+            matrix_name: Some(c"BLOSUM62".into()),
             qgencode: 1,
             dbgencode: 1,
             use_sum_statistics: false,
@@ -377,8 +378,8 @@ impl CBlastFormat {
             m_ShowGi: common.show_gi,
             m_ShowLinkedSetSize: search.use_sum_statistics && ungapped,
             m_IsUngappedSearch: ungapped,
-            m_MatrixName: search.matrix_name.map(|name| name.to_owned()),
-            m_ScoringMatrix: CAlignFormatUtil::get_ascii_protein_matrix(search.matrix_name),
+            m_MatrixName: search.matrix_name.as_deref().map(|name| name.to_owned()),
+            m_ScoringMatrix: CAlignFormatUtil::get_ascii_protein_matrix(search.matrix_name.as_deref()),
             m_Scope: common.scope.clone(),
             m_IsBl2Seq: false,
             m_IsDbScan: false,
@@ -459,9 +460,8 @@ impl CBlastFormat {
     /// Constructor that builds a CBlastFormat object with a vector of database infos, for `blast_formatter`
     pub fn from_db_info(common: SCommonArgs, dbinfo_list: &[SDbInfo], is_vdb: bool) -> Result<Self, CException> {
         let opts = common.options.clone();
-        let matrix_name = opts.get_matrix_name().map(|name| name.to_owned());
         let search = SSearchArgs {
-            matrix_name: matrix_name.as_deref(),
+            matrix_name: opts.get_matrix_name(),
             qgencode: opts.get_query_genetic_code(),
             dbgencode: opts.get_db_genetic_code(),
             use_sum_statistics: opts.get_sum_statistics_mode(),
@@ -1571,7 +1571,7 @@ impl CBlastFormat {
         if is_blastn {
             self.x_out(STR!("\n\nMatrix: blastn matrix ", options.get_match_reward().to_string(), " ", options.get_mismatch_penalty().to_string(), "\n"));
         } else {
-            self.x_out(STR!("\n\nMatrix: ", options.get_matrix_name().unwrap_or_default().to_bytes(), "\n"));
+            self.x_out(STR!("\n\nMatrix: ", options.get_matrix_name().as_deref().unwrap_or_default().to_bytes(), "\n"));
         }
         if options.get_gapped_mode() {
             let mut gap_extension = options.get_gap_extension_cost() as f64;

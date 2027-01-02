@@ -427,7 +427,7 @@ pub unsafe fn s_jumper_score_blk_fill(
 /// @param blast_message Error message [out]
 /// @param get_path callback function to get matrix path [in]
 pub unsafe fn blast_setup_score_blk_init(
-    query_blk: *mut BLAST_SequenceBlk,
+    query_blk: Option<&BLAST_SequenceBlk>,
     query_info: &BlastQueryInfo,
     scoring_options: *const BlastScoringOptions,
     program_number: EBlastProgramType,
@@ -475,7 +475,7 @@ pub unsafe fn blast_setup_score_blk_init(
         status = blast_score_blk_kbp_ungapped_calc(
             program_number,
             sbp,
-            (*query_blk).sequence,
+            query_blk.unwrap().sequence,
             query_info,
             Some(blast_message),
         );
@@ -552,7 +552,7 @@ pub unsafe fn blast_main_set_up(
     program_number: EBlastProgramType,
     qsup_options: &QuerySetUpOptions,
     scoring_options: *const BlastScoringOptions,
-    query_blk: *mut BLAST_SequenceBlk,
+    query_blk: &mut BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     scale_factor: f64,
     lookup_segments: Option<&mut Option<Box<BlastSeqLoc>>>,
@@ -589,7 +589,7 @@ pub unsafe fn blast_main_set_up(
     let filter_options = filter_options.expect("there are filtering options");
 
     status = blast_set_up_get_filtering_locations(
-        &*query_blk,
+        query_blk,
         &*query_info,
         program_number,
         filter_options,
@@ -610,7 +610,7 @@ pub unsafe fn blast_main_set_up(
     }
 
     if program_number == eBlastTypeBlastx && (*scoring_options).is_ooframe != 0 {
-        blast_create_mixed_frame_dna_translation(&mut *query_blk, query_info);
+        blast_create_mixed_frame_dna_translation(query_blk, query_info);
     }
 
     /* Find complement of the mask locations, for which lookup table will be
@@ -631,7 +631,7 @@ pub unsafe fn blast_main_set_up(
     }
 
     status = blast_setup_score_blk_init(
-        query_blk,
+        Some(query_blk),
         query_info,
         scoring_options,
         program_number,
@@ -704,7 +704,7 @@ pub unsafe fn blast_calc_eff_lengths(
     scoring_options: &BlastScoringOptions,
     eff_len_params: &BlastEffectiveLengthsParameters,
     sbp: Option<&BlastScoreBlk>,
-    query_info: *mut BlastQueryInfo,
+    query_info: Option<&mut BlastQueryInfo>,
     mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut alpha: f64 = 0.0;
@@ -718,9 +718,9 @@ pub unsafe fn blast_calc_eff_lengths(
     let Some(sbp) = sbp else {
         return -1;
     };
-    if query_info.is_null() {
+    let Some(query_info) = query_info else {
         return -1;
-    }
+    };
 
     /* use overriding value from effective lengths options or the real value
     from effective lengths parameters. */
@@ -752,9 +752,9 @@ pub unsafe fn blast_calc_eff_lengths(
 
     /* Mapping does not need length correction */
     if blast_program_is_mapping(program_number) != 0 {
-        index = (*query_info).first_context;
-        while index <= (*query_info).last_context() {
-            (*query_info).contexts_mut()[index as usize].eff_searchsp = db_length;
+        index = query_info.first_context;
+        while index <= query_info.last_context() {
+            query_info.contexts_mut()[index as usize].eff_searchsp = db_length;
             index += 1;
         }
 
@@ -763,11 +763,11 @@ pub unsafe fn blast_calc_eff_lengths(
 
     /* PHI BLAST search space calculation is different. */
     if blast_program_is_phi_blast(program_number) != 0 {
-        index = (*query_info).first_context;
-        while index <= (*query_info).last_context() {
+        index = query_info.first_context;
+        while index <= query_info.last_context() {
             let effective_search_space: i64 = db_length
-                - (db_num_seqs * (*query_info).contexts()[index as usize].length_adjustment) as i64;
-            (*query_info).contexts_mut()[index as usize].eff_searchsp = effective_search_space;
+                - (db_num_seqs * query_info.contexts()[index as usize].length_adjustment) as i64;
+            query_info.contexts_mut()[index as usize].eff_searchsp = effective_search_space;
             index += 1;
         }
 
@@ -778,8 +778,8 @@ pub unsafe fn blast_calc_eff_lengths(
      * could be kbp_gap_psi), hence we duplicate that behavior here */
     kbp_ptr = if scoring_options.gapped_calculation != 0 { karlin_blks_ptr(&sbp.kbp_gap_std).cast_mut() } else { sbp.kbp };
 
-    index = (*query_info).first_context;
-    while index <= (*query_info).last_context() {
+    index = query_info.first_context;
+    while index <= query_info.last_context() {
         let kbp: *mut Blast_KarlinBlk; /* statistical parameters for the current context */
         let mut length_adjustment: i32 = 0; /* length adjustment for current iteration. */
         let query_length: i32; /* length of an individual query sequence */
@@ -790,9 +790,9 @@ pub unsafe fn blast_calc_eff_lengths(
 
         kbp = *kbp_ptr.offset(index as isize);
 
-        if (*query_info).contexts()[index as usize].is_valid != 0
+        if query_info.contexts()[index as usize].is_valid != 0
             && ({
-                query_length = (*query_info).contexts()[index as usize].query_length;
+                query_length = query_info.contexts()[index as usize].query_length;
                 query_length
             }) > 0
         {
@@ -842,8 +842,8 @@ pub unsafe fn blast_calc_eff_lengths(
                 effective_search_space = effective_db_length * (query_length - length_adjustment) as i64;
             }
         }
-        (*query_info).contexts_mut()[index as usize].eff_searchsp = effective_search_space;
-        (*query_info).contexts_mut()[index as usize].length_adjustment = length_adjustment;
+        query_info.contexts_mut()[index as usize].eff_searchsp = effective_search_space;
+        query_info.contexts_mut()[index as usize].length_adjustment = length_adjustment;
         index += 1;
     }
     0
@@ -913,7 +913,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     eff_len_options: &BlastEffectiveLengthsOptions,
     ext_options: &BlastExtensionOptions,
     hit_options: &BlastHitSavingOptions,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
     score_params: &mut Option<Box<BlastScoringParameters>>,
     ext_params: &mut Option<Box<BlastExtensionParameters>>,
@@ -967,7 +967,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     blast_effective_lengths_parameters_new(eff_len_options, total_length, num_seqs, eff_len_params);
     /* Effective lengths are calculated for all programs except PHI BLAST. */
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, &*ptr(eff_len_params), sbp.as_ref(), query_info, None);
+        blast_calc_eff_lengths(program_number, scoring_options, &*ptr(eff_len_params), sbp.as_ref(), Some(query_info), None);
     if status != 0 {
         *eff_len_params = None;
         return status;
@@ -1044,7 +1044,7 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     program_number: EBlastProgramType,
     subject_length: u32,
     scoring_options: &BlastScoringOptions,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     sbp: &BlastScoreBlk,
     hit_params: &mut BlastHitSavingParameters,
     word_params: *mut BlastInitialWordParameters,
@@ -1053,7 +1053,7 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     let mut status: i16 = 0;
     eff_len_params.real_db_length = subject_length as i64;
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, &*eff_len_params, Some(sbp), query_info, None);
+        blast_calc_eff_lengths(program_number, scoring_options, &*eff_len_params, Some(sbp), Some(query_info), None);
     if status != 0 {
         return status;
     }
@@ -1127,14 +1127,14 @@ pub unsafe fn blast_set_phi_pattern_info(
     pattern_blk: *const SPHIPatternSearchBlk,
     query: &BLAST_SequenceBlk,
     lookup_segments: Option<&BlastSeqLoc>,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let k_is_na: Boolean = (program == eBlastTypePhiBlastn) as Boolean;
     let mut num_patterns: i32 = 0;
 
     debug_assert!(blast_program_is_phi_blast(program) != 0);
-    debug_assert!(!query_info.is_null() && !pattern_blk.is_null());
+    debug_assert!(!pattern_blk.is_null());
 
     (*query_info).pattern_info = Some(sphi_query_info_new());
 

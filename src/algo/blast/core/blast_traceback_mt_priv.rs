@@ -160,7 +160,7 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
     eff_len_options: &BlastEffectiveLengthsOptions,
     ext_options: &BlastExtensionOptions,
     hit_options: &BlastHitSavingOptions,
-    query_info: *mut BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
     seqsrc: *const BlastSeqSrc,
 ) -> i16 {

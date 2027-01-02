@@ -686,7 +686,7 @@ fn s_get_read_id(bioseq: &CBioseq, trim_read_ids: bool) -> Result<string, CExcep
 /// The arguments of `PrintSAM` that are the same for all alignments
 struct SSamArgs<'a> {
     queries: &'a TQueryMap<'a>,
-    query_info: *const BlastQueryInfo,
+    query_info: &'a BlastQueryInfo,
     is_spliced: bool,
     trim_read_ids: bool,
     strand_specific: E_StrandSpecificity,
@@ -769,7 +769,7 @@ fn print_sam_align(ostr: &mut string, align: &CSeq_align, a: &SSamArgs, first_se
     }
 
     let segment_flags = match info.context {
-        Some(context) if context >= 0 => unsafe { (*a.query_info).contexts()[context as usize].segment_flags },
+        Some(context) if context >= 0 => a.query_info.contexts()[context as usize].segment_flags,
         _ => 0,
     };
     if segment_flags != 0 {
@@ -1078,7 +1078,7 @@ pub fn print_sam(
     unaligned_fmt: EOutputFormat,
     results: &mut CMagicBlastResultSet,
     query_batch: &CBioseq_set,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     is_spliced: bool,
     trim_read_id: bool,
     do_print_unaligned: bool,

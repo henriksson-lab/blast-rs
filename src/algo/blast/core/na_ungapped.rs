@@ -2201,8 +2201,8 @@ pub fn mapper_word_hits_new(query: &BLAST_SequenceBlk, query_info: &BlastQueryIn
 }
 
 pub unsafe extern "C-unwind" fn jumper_na_word_finder(
-    subject: *mut BLAST_SequenceBlk,
-    query: *mut BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     lookup_wrap: &LookupTableWrap,
     word_params: &BlastInitialWordParameters,
@@ -2425,8 +2425,8 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
 
 /// read is a qurey, reference is a subject
 pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
-    subject: *mut BLAST_SequenceBlk,
-    query: *mut BLAST_SequenceBlk,
+    subject: &BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     lookup_wrap: &LookupTableWrap,
     word_params: &BlastInitialWordParameters,

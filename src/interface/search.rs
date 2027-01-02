@@ -496,7 +496,7 @@ impl<'a> Converter<'a> {
         let columns = "evalue bitscore score length nident positive gapopen gaps qstart qend sstart send qframe sframe";
         Ok(Converter {
             scope,
-            matrix: CAlignFormatUtil::get_ascii_protein_matrix(options.get_matrix_name()),
+            matrix: CAlignFormatUtil::get_ascii_protein_matrix(options.get_matrix_name().as_deref()),
             hitlist_size: options.get_hitlist_size() as u32,
             ungapped: !options.get_gapped_mode(),
             query_translated: matches!(search.task.program(), "blastx" | "tblastx"),
