@@ -154,7 +154,7 @@ pub fn s_thread_local_data_array_consolidate_results(array: &mut SThreadLocalDat
 /// @param sbp BlastScoreBlk structure to refer to (not cloned) [in]
 /// @param seqsrc sequence source structure to clone [in]
 /// @return 0 on success, otherwise an error code
-pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup<'a>(
+pub extern "C-unwind" fn s_thread_local_data_array_setup<'a>(
     array: &mut SThreadLocalDataArray<'a>,
     program: EBlastProgramType,
     score_options: &'a BlastScoringOptions,

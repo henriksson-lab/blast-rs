@@ -22,8 +22,8 @@ pub fn PV_SET(lookup: &mut [u32], index: i64, shift: i32) {
 
 /// Test the bit at position 'index' in the PV array bitfield within 'lookup'
 #[inline(always)]
-pub unsafe fn PV_TEST(lookup: *mut u32, index: i64, shift: i32) -> u32 {
-    *lookup.offset((index >> shift) as isize) & (1u32 << (index & PV_ARRAY_MASK as i64))
+pub fn PV_TEST(lookup: &[u32], index: i64, shift: i32) -> u32 {
+    lookup[(index >> shift) as usize] & (1u32 << (index & PV_ARRAY_MASK as i64))
 }
 
 /// Given a word, compute its index value from scratch.
@@ -53,14 +53,14 @@ pub fn compute_table_index(wordsize: i32, charsize: i32, word: &[u8]) -> i32 {
 /// @param index the current value of the index [in]
 /// @return the computed index value
 #[inline]
-pub unsafe extern "C-unwind" fn compute_table_index_incremental(
+pub fn compute_table_index_incremental(
     wordsize: i32,
     charsize: i32,
     mask: i32,
-    word: *const u8,
+    word: &[u8],
     index: i32,
 ) -> i32 {
-    (index << charsize | *word.offset((wordsize - 1) as isize) as i32) & mask
+    (index << charsize | word[wordsize as usize - 1] as i32) & mask
 }
 
 /// Thin backbone cell for nucleotide lookup table with hashed words

@@ -157,3 +157,10 @@ BlastSequenceBlkCopy | calls | the copy has its own mask, where that of C points
 BLAST_GreedyAlign | numbers | C divides by 3 as its rows are of another type
 s_BlastAlignPackedNucl | numbers | 15 keeps the letter inside the row of the matrix without a check
 BlastRPSScanSubject | calls | ComputeTableIndexIncremental is written out, with the mask of the table
+BlastCompressedAaLookupTableNew | numbers | the scaled table has a place for each byte, so that no letter has to be checked
+s_BlastAaScanSubject | calls | in scan_bones(), for both kinds of cells; ComputeTableIndexIncremental is written out in collect_words()
+s_BlastSmallAaScanSubject | calls | in scan_bones(), for both kinds of cells; ComputeTableIndexIncremental is written out in collect_words()
+part | place | of aa_ungapped.rs: a part of a sequence or matrix, where the original has pointers
+collect_compressed | place | of blast_aascan.rs: the first loop of s_BlastCompressedAaScanSubject
+collect_words | place | of blast_aascan.rs: the first loop of scan_bones()
+scan_bones | place | of blast_aascan.rs: s_BlastAaScanSubject and s_BlastSmallAaScanSubject, which are the same for two kinds of cells

@@ -1,8 +1,7 @@
 //! Port of `include/algo/blast/core/aa_ungapped.h` and `src/algo/blast/core/aa_ungapped.c` (NCBI BLAST+ 2.17.0).
 
-use crate::algo::blast::core::blast_stat::ScoreRows;
+use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_stat::ScoreRow;
-use crate::algo::blast::core::c_array::ptr_mut;
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, RPSBucket};
 use crate::algo::blast::core::blast_aascan::{TAaScanSubjectFunction, blast_rps_scan_subject};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastOffsetPair_qs_offsets, NUM_FRAMES};
@@ -29,7 +28,7 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
 /// @param offset_array_size the number of elements in each offset array [in]
 /// @param init_hitlist hsps resulting from the ungapped extension [out]
 /// @param ungapped_stats Various hit counts. Not filled if NULL [out]
-pub unsafe fn blast_aa_word_finder(
+pub fn blast_aa_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -37,7 +36,7 @@ pub unsafe fn blast_aa_word_finder(
     matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     ewp: &mut Blast_ExtendWord,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     offset_array_size: i32,
     init_hitlist: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
@@ -91,7 +90,7 @@ pub unsafe fn blast_aa_word_finder(
 /// @param offset_array_size the number of elements in each offset array [in]
 /// @param init_hitlist hsps resulting from the ungapped extension [out]
 /// @param ungapped_stats Various hit counts. Not filled if NULL [out]
-pub unsafe fn blast_rps_word_finder(
+pub fn blast_rps_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     _query_info: &BlastQueryInfo,
@@ -99,13 +98,13 @@ pub unsafe fn blast_rps_word_finder(
     matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     ewp: &mut Blast_ExtendWord,
-    _offset_pairs: *mut BlastOffsetPair,
+    _offset_pairs: &mut [BlastOffsetPair],
     _offset_array_size: i32,
     init_hitlist: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut status: i16 = 0;
-    let cutoffs: *const BlastUngappedCutoffs;
+    let cutoffs: &BlastUngappedCutoffs;
     let mut context: i32 = subject.oid;
 
     /* for rpsblast, query contains the concatenated database
@@ -116,7 +115,7 @@ pub unsafe fn blast_rps_word_finder(
         context =
             subject.oid * NUM_FRAMES + blast_frame_to_context(subject.frame, eBlastTypeRpsTblastn);
     }
-    cutoffs = word_params.cutoffs.as_ptr().offset(context as isize);
+    cutoffs = &word_params.cutoffs[context as usize];
 
     if (&ewp.diag_table).as_ref().unwrap().multiple_hits != 0 {
         status = s_blast_rps_word_finder_two_hit(
@@ -125,8 +124,8 @@ pub unsafe fn blast_rps_word_finder(
             lut_wrap,
             ewp,
             matrix,
-            (*cutoffs).cutoff_score,
-            (*cutoffs).x_dropoff,
+            cutoffs.cutoff_score,
+            cutoffs.x_dropoff,
             init_hitlist,
             ungapped_stats,
         );
@@ -137,8 +136,8 @@ pub unsafe fn blast_rps_word_finder(
             lut_wrap,
             ewp,
             matrix,
-            (*cutoffs).cutoff_score,
-            (*cutoffs).x_dropoff,
+            cutoffs.cutoff_score,
+            cutoffs.x_dropoff,
             init_hitlist,
             ungapped_stats,
         );
@@ -148,7 +147,7 @@ pub unsafe fn blast_rps_word_finder(
     status
 }
 
-pub unsafe fn s_blast_rps_word_finder_two_hit(
+pub fn s_blast_rps_word_finder_two_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
@@ -162,7 +161,6 @@ pub unsafe fn s_blast_rps_word_finder_two_hit(
     let lookup: &BlastRPSLookupTable;
     let wordsize: i32;
     let mut i: i32;
-    let mut j: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut first_offset: i32 = 0;
@@ -178,23 +176,19 @@ pub unsafe fn s_blast_rps_word_finder_two_hit(
     let diag_offset: i32;
     let mut diag_coord: i32;
     let diag_mask: i32;
-    let diag_array: *mut DiagStruct;
+    let diag_array: &mut [DiagStruct];
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
-    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
+    let diag: &mut BLAST_DiagTable = ewp.diag_table.as_deref_mut().expect("there are diagonals");
 
-    debug_assert!(!diag.is_null());
+    diag_offset = diag.offset;
+    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
 
-    diag_offset = (*diag).offset;
-    diag_array = (*diag).levels();
-
-    debug_assert!(!diag_array.is_null());
-
-    diag_mask = (*diag).diag_mask;
-    window = (*diag).window;
+    diag_mask = diag.diag_mask;
+    window = diag.window;
 
     lookup = lookup_wrap.table();
-    wordsize = (*lookup).wordsize;
+    wordsize = lookup.wordsize;
     last_offset = subject.length - wordsize;
 
     while first_offset <= last_offset {
@@ -215,47 +209,43 @@ pub unsafe fn s_blast_rps_word_finder_two_hit(
             bucket at a time provides maximum reuse of data structures. A
             side benefit is that ungapped extensions also cluster together
             in the concatenated database, reusing PSSM data as well. */
-            j = 0;
-            while j < hits {
-                let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *offset_pairs[j as usize].qs();
+            for pair in offset_pairs {
+                let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *pair.qs();
 
                 /* calculate the diagonal associated with this query-subject
                 pair */
                 diag_coord = (query_offset.wrapping_sub(subject_offset) & diag_mask as u32) as i32;
 
                 /* If the reset bit is set, an extension just happened. */
-                if (*diag_array.offset(diag_coord as isize)).flag() != 0 {
+                if diag_array[diag_coord as usize].flag() != 0 {
                     /* If we've already extended past this hit, skip it. */
                     if ((subject_offset + diag_offset as u32) as i32)
-                        < (*diag_array.offset(diag_coord as isize)).last_hit()
+                        < diag_array[diag_coord as usize].last_hit()
                     {
-                        j += 1;
                         continue;
                     } else {
                         /* Otherwise, start a new hit. */
-                        (*diag_array.offset(diag_coord as isize))
+                        diag_array[diag_coord as usize]
                             .set_last_hit((subject_offset + diag_offset as u32) as i32);
-                        (*diag_array.offset(diag_coord as isize)).set_flag(0);
+                        diag_array[diag_coord as usize].set_flag(0);
                     }
                 } else {
                     /* If the reset bit is cleared, try to start an extension. */
                     /* find the distance to the last hit on this diagonal */
-                    last_hit = (*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset;
+                    last_hit = diag_array[diag_coord as usize].last_hit() - diag_offset;
                     diff = (subject_offset.wrapping_sub(last_hit as u32)) as i32;
 
                     if diff >= window {
                         /* We are beyond the window for this diagonal; start
                         a new hit */
-                        (*diag_array.offset(diag_coord as isize))
+                        diag_array[diag_coord as usize]
                             .set_last_hit((subject_offset + diag_offset as u32) as i32);
-                        j += 1;
                         continue;
                     }
 
                     /* If the difference is less than the wordsize (i.e.
                     last hit and this hit overlap), give up */
                     if diff < wordsize {
-                        j += 1;
                         continue;
                     }
 
@@ -298,17 +288,16 @@ pub unsafe fn s_blast_rps_word_finder_two_hit(
                     hit so that future hits to this diagonal must start
                     over. */
                     if right_extend != 0 {
-                        (*diag_array.offset(diag_coord as isize)).set_flag(1);
-                        (*diag_array.offset(diag_coord as isize))
+                        diag_array[diag_coord as usize].set_flag(1);
+                        diag_array[diag_coord as usize]
                             .set_last_hit(s_last_off - (wordsize - 1) + diag_offset);
                     } else {
                         /* Otherwise, make the present hit into the previous hit
                         for this diagonal */
-                        (*diag_array.offset(diag_coord as isize))
+                        diag_array[diag_coord as usize]
                             .set_last_hit((subject_offset + diag_offset as u32) as i32);
                     }
                 } /* end else */
-                j += 1;
             } /* end for - done with this batch of hits */
             i += 1;
         }
@@ -319,13 +308,13 @@ pub unsafe fn s_blast_rps_word_finder_two_hit(
      */
 
     /* increment the offset in the diagonal array */
-    blast_extend_word_exit(ewp, subject.length);
+    blast_extend_word_exit(Some(ewp), subject.length);
 
     blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
 }
 
-pub unsafe fn s_blast_aa_word_finder_two_hit(
+pub fn s_blast_aa_word_finder_two_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
@@ -333,14 +322,13 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
     matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     query_info: &BlastQueryInfo,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut use_pssm: Boolean = FALSE;
     let wordsize: i32;
-    let mut i: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut score: i32;
@@ -354,34 +342,30 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
     let diag_offset: i32;
     let mut diag_coord: i32;
     let diag_mask: i32;
-    let diag_array: *mut DiagStruct;
+    let diag_array: &mut [DiagStruct];
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
     let mut curr_context: i32;
-    let mut cutoffs: *const BlastUngappedCutoffs;
-    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
+    let mut cutoffs: &BlastUngappedCutoffs;
+    let diag: &mut BLAST_DiagTable = ewp.diag_table.as_deref_mut().expect("there are diagonals");
     let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
-    debug_assert!(!diag.is_null());
+    diag_offset = diag.offset;
+    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
 
-    diag_offset = (*diag).offset;
-    diag_array = (*diag).levels();
-
-    debug_assert!(!diag_array.is_null());
-
-    diag_mask = (*diag).diag_mask;
-    window = (*diag).window;
+    diag_mask = diag.diag_mask;
+    window = diag.window;
 
     if lookup_wrap.lut_type() == eAaLookupTable {
         let lookup = lookup_wrap.table::<BlastAaLookupTable>();
-        scansub = (*lookup).scansub_callback;
-        wordsize = (*lookup).word_length;
-        use_pssm = (*lookup).use_pssm;
+        scansub = lookup.scansub_callback;
+        wordsize = lookup.word_length;
+        use_pssm = lookup.use_pssm;
     } else {
         let lookup = lookup_wrap.table::<BlastCompressedAaLookupTable>();
-        scansub = (*lookup).scansub_callback;
-        wordsize = (*lookup).word_length;
+        scansub = lookup.scansub_callback;
+        wordsize = lookup.word_length;
     }
 
     scan_range[0] = 0;
@@ -394,58 +378,53 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
 
     while scan_range[1] <= scan_range[2] {
         /* scan the subject sequence for hits */
-        hits = (scansub.unwrap_unchecked())(
+        hits = (scansub.expect("the table has a function to scan"))(
             lookup_wrap,
             subject,
             offset_pairs,
             array_size,
-            scan_range.as_mut_ptr(),
+            &mut scan_range,
         );
 
         totalhits += hits;
         /* for each hit, */
-        i = 0;
-        while i < hits {
-            let query_offset: u32 = (*offset_pairs.offset(i as isize)).qs_offsets.q_off;
-            let subject_offset: u32 = (*offset_pairs.offset(i as isize)).qs_offsets.s_off;
+        for pair in &offset_pairs[..hits as usize] {
+            let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *pair.qs();
 
             /* calculate the diagonal associated with this query-subject pair
              */
             diag_coord = (query_offset.wrapping_sub(subject_offset) & diag_mask as u32) as i32;
 
             /* If the reset bit is set, an extension just happened. */
-            if (*diag_array.offset(diag_coord as isize)).flag() != 0 {
+            if diag_array[diag_coord as usize].flag() != 0 {
                 /* If we've already extended past this hit, skip it. */
                 if ((subject_offset + diag_offset as u32) as i32)
-                    < (*diag_array.offset(diag_coord as isize)).last_hit()
+                    < diag_array[diag_coord as usize].last_hit()
                 {
-                    i += 1;
                     continue;
                 } else {
                     /* Otherwise, start a new hit. */
-                    (*diag_array.offset(diag_coord as isize))
+                    diag_array[diag_coord as usize]
                         .set_last_hit((subject_offset + diag_offset as u32) as i32);
-                    (*diag_array.offset(diag_coord as isize)).set_flag(0);
+                    diag_array[diag_coord as usize].set_flag(0);
                 }
             } else {
                 /* If the reset bit is cleared, try to start an extension. */
                 /* find the distance to the last hit on this diagonal */
-                last_hit = (*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset;
+                last_hit = diag_array[diag_coord as usize].last_hit() - diag_offset;
                 diff = (subject_offset.wrapping_sub(last_hit as u32)) as i32;
 
                 if diff >= window {
                     /* We are beyond the window for this diagonal; start a
                     new hit */
-                    (*diag_array.offset(diag_coord as isize))
+                    diag_array[diag_coord as usize]
                         .set_last_hit((subject_offset + diag_offset as u32) as i32);
-                    i += 1;
                     continue;
                 }
 
                 /* If the difference is less than the wordsize (i.e. last
                 hit and this hit overlap), give up */
                 if diff < wordsize {
-                    i += 1;
                     continue;
                 }
 
@@ -461,17 +440,15 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
                 is never reset, it may contain a hit to the previous
                 concatenated query */
                 if (query_offset - diff as u32)
-                    // b_search_context_info() gives one of the contexts; a check for each hit would cost time
-                    < (*query_info.contexts_ptr().offset(curr_context as isize)).query_offset as u32
+                    < query_info.contexts()[curr_context as usize].query_offset as u32
                 {
                     /* there was no last hit for this diagnol; start a new hit */
-                    (*diag_array.offset(diag_coord as isize))
+                    diag_array[diag_coord as usize]
                         .set_last_hit((subject_offset + diag_offset as u32) as i32);
-                    i += 1;
                     continue;
                 }
 
-                cutoffs = word_params.cutoffs.as_ptr().offset(curr_context as isize);
+                cutoffs = &word_params.cutoffs[curr_context as usize];
                 score = s_blast_aa_extend_two_hit(
                     matrix,
                     subject,
@@ -479,7 +456,7 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
                     last_hit + wordsize,
                     subject_offset as i32,
                     query_offset as i32,
-                    (*cutoffs).x_dropoff,
+                    cutoffs.x_dropoff,
                     &mut hsp_q,
                     &mut hsp_s,
                     &mut hsp_len,
@@ -492,7 +469,7 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
                 hits_extended += 1;
 
                 /* if the hsp meets the score threshold, report it */
-                if score >= (*cutoffs).cutoff_score {
+                if score >= cutoffs.cutoff_score {
                     blast_save_init_hsp(
                         ungapped_hsps,
                         hsp_q,
@@ -507,17 +484,16 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
                 /* If an extension to the right happened, reset the last hit
                 so that future hits to this diagonal must start over. */
                 if right_extend != 0 {
-                    (*diag_array.offset(diag_coord as isize)).set_flag(1);
-                    (*diag_array.offset(diag_coord as isize))
+                    diag_array[diag_coord as usize].set_flag(1);
+                    diag_array[diag_coord as usize]
                         .set_last_hit(s_last_off - (wordsize - 1) + diag_offset);
                 } else {
                     /* Otherwise, make the present hit into the previous hit for
                     this diagonal */
-                    (*diag_array.offset(diag_coord as isize))
+                    diag_array[diag_coord as usize]
                         .set_last_hit((subject_offset + diag_offset as u32) as i32);
                 }
             } /* end else */
-            i += 1;
         }
         /* end for - done with this batch of hits,
         call scansubject again. */
@@ -526,13 +502,13 @@ pub unsafe fn s_blast_aa_word_finder_two_hit(
      */
 
     /* increment the offset in the diagonal array */
-    blast_extend_word_exit(ewp, subject.length);
+    blast_extend_word_exit(Some(ewp), subject.length);
 
     blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
 }
 
-pub unsafe fn s_blast_rps_word_finder_one_hit(
+pub fn s_blast_rps_word_finder_one_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
@@ -554,26 +530,21 @@ pub unsafe fn s_blast_rps_word_finder_one_hit(
     let mut hsp_len: i32 = 0;
     let mut s_last_off: i32 = 0;
     let mut i: i32;
-    let mut j: i32;
     let mut score: i32;
     let diag_offset: i32;
     let mut diag_coord: i32;
     let diag_mask: i32;
     let mut diff: i32;
-    let diag_array: *mut DiagStruct;
+    let diag_array: &mut [DiagStruct];
     let mut hits_extended: i32 = 0;
-    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
+    let diag: &mut BLAST_DiagTable = ewp.diag_table.as_deref_mut().expect("there are diagonals");
 
-    debug_assert!(!diag.is_null());
-
-    diag_offset = (*diag).offset;
-    diag_array = (*diag).levels();
-    debug_assert!(!diag_array.is_null());
-
-    diag_mask = (*diag).diag_mask;
+    diag_offset = diag.offset;
+    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
+    diag_mask = diag.diag_mask;
 
     lookup = lookup_wrap.table();
-    wordsize = (*lookup).wordsize;
+    wordsize = lookup.wordsize;
     last_offset = subject.length - wordsize;
 
     while first_offset <= last_offset {
@@ -593,11 +564,10 @@ pub unsafe fn s_blast_rps_word_finder_one_hit(
             bucket at a time provides maximum reuse of data structures. A
             side benefit is that ungapped extensions also cluster together
             in the concatenated database, reusing PSSM data as well. */
-            j = 0;
-            while j < hits {
-                let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *offset_pairs[j as usize].qs();
+            for pair in offset_pairs {
+                let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *pair.qs();
                 diag_coord = (subject_offset.wrapping_sub(query_offset) & diag_mask as u32) as i32;
-                diff = (subject_offset.wrapping_sub(((*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset) as u32))
+                diff = (subject_offset.wrapping_sub((diag_array[diag_coord as usize].last_hit() - diag_offset) as u32))
                     as i32;
 
                 /* do an extension, but only if we have not already extended
@@ -631,23 +601,22 @@ pub unsafe fn s_blast_rps_word_finder_one_hit(
                             score,
                         );
                     }
-                    (*diag_array.offset(diag_coord as isize))
+                    diag_array[diag_coord as usize]
                         .set_last_hit(s_last_off - (wordsize - 1) + diag_offset);
                 }
-                j += 1;
             } /* end for (one bucket) */
             i += 1;
         } /* end for (all buckets) */
     } /* end while */
 
     /* increment the offset in the diagonal array (no windows used) */
-    blast_extend_word_exit(ewp, subject.length);
+    blast_extend_word_exit(Some(ewp), subject.length);
 
     blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
 }
 
-pub unsafe fn s_blast_aa_word_finder_one_hit(
+pub fn s_blast_aa_word_finder_one_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
@@ -655,7 +624,7 @@ pub unsafe fn s_blast_aa_word_finder_one_hit(
     matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     query_info: &BlastQueryInfo,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
@@ -668,35 +637,30 @@ pub unsafe fn s_blast_aa_word_finder_one_hit(
     let mut hsp_s: i32 = 0;
     let mut hsp_len: i32 = 0;
     let mut s_last_off: i32 = 0;
-    let mut i: i32;
     let mut score: i32;
     let diag_offset: i32;
     let mut diag_coord: i32;
     let diag_mask: i32;
     let mut diff: i32;
-    let diag_array: *mut DiagStruct;
+    let diag_array: &mut [DiagStruct];
     let mut hits_extended: i32 = 0;
-    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
+    let diag: &mut BLAST_DiagTable = ewp.diag_table.as_deref_mut().expect("there are diagonals");
     let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
-    debug_assert!(!diag.is_null());
-
-    diag_offset = (*diag).offset;
-    diag_array = (*diag).levels();
-    debug_assert!(!diag_array.is_null());
-
-    diag_mask = (*diag).diag_mask;
+    diag_offset = diag.offset;
+    diag_array = diag.hit_level_array.as_deref_mut().expect("there are diagonals");
+    diag_mask = diag.diag_mask;
 
     if lookup_wrap.lut_type() == eAaLookupTable {
         let lookup = lookup_wrap.table::<BlastAaLookupTable>();
-        scansub = (*lookup).scansub_callback;
-        wordsize = (*lookup).word_length;
-        use_pssm = (*lookup).use_pssm;
+        scansub = lookup.scansub_callback;
+        wordsize = lookup.word_length;
+        use_pssm = lookup.use_pssm;
     } else {
         let lookup = lookup_wrap.table::<BlastCompressedAaLookupTable>();
-        scansub = (*lookup).scansub_callback;
-        wordsize = (*lookup).word_length;
+        scansub = lookup.scansub_callback;
+        wordsize = lookup.word_length;
     }
 
     scan_range[0] = 0;
@@ -705,36 +669,34 @@ pub unsafe fn s_blast_aa_word_finder_one_hit(
 
     while scan_range[1] <= scan_range[2] {
         /* scan the subject sequence for hits */
-        hits = (scansub.unwrap_unchecked())(
+        hits = (scansub.expect("the table has a function to scan"))(
             lookup_wrap,
             subject,
             offset_pairs,
             array_size,
-            scan_range.as_mut_ptr(),
+            &mut scan_range,
         );
 
         totalhits += hits;
         /* for each hit, */
-        i = 0;
-        while i < hits {
-            let query_offset: u32 = (*offset_pairs.offset(i as isize)).qs_offsets.q_off;
-            let subject_offset: u32 = (*offset_pairs.offset(i as isize)).qs_offsets.s_off;
+        for pair in &offset_pairs[..hits as usize] {
+            let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *pair.qs();
             diag_coord = (subject_offset.wrapping_sub(query_offset) & diag_mask as u32) as i32;
-            diff = (subject_offset.wrapping_sub(((*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset) as u32))
+            diff = (subject_offset.wrapping_sub((diag_array[diag_coord as usize].last_hit() - diag_offset) as u32))
                 as i32;
 
             /* do an extension, but only if we have not already extended this
             far */
             if diff >= 0 {
                 let curr_context: i32 = b_search_context_info(query_offset as i32, query_info);
-                let cutoffs: *const BlastUngappedCutoffs = word_params.cutoffs.as_ptr().offset(curr_context as isize);
+                let cutoffs: &BlastUngappedCutoffs = &word_params.cutoffs[curr_context as usize];
                 score = s_blast_aa_extend_one_hit(
                     matrix,
                     subject,
                     query,
                     subject_offset as i32,
                     query_offset as i32,
-                    (*cutoffs).x_dropoff,
+                    cutoffs.x_dropoff,
                     &mut hsp_q,
                     &mut hsp_s,
                     &mut hsp_len,
@@ -744,7 +706,7 @@ pub unsafe fn s_blast_aa_word_finder_one_hit(
                 );
 
                 /* if the hsp meets the score threshold, report it */
-                if score >= (*cutoffs).cutoff_score {
+                if score >= cutoffs.cutoff_score {
                     blast_save_init_hsp(
                         ungapped_hsps,
                         hsp_q,
@@ -755,19 +717,24 @@ pub unsafe fn s_blast_aa_word_finder_one_hit(
                         score,
                     );
                 }
-                (*diag_array.offset(diag_coord as isize))
+                diag_array[diag_coord as usize]
                     .set_last_hit(s_last_off - (wordsize - 1) + diag_offset);
                 hits_extended += 1;
             }
-            i += 1;
         } /* end for */
     } /* end while */
 
     /* increment the offset in the diagonal array (no windows used) */
-    blast_extend_word_exit(ewp, subject.length);
+    blast_extend_word_exit(Some(ewp), subject.length);
 
     blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
+}
+
+/// `n` elements from `at` on; the original has pointers, also if there are none to read
+#[inline(always)]
+fn part<T>(array: &[T], at: i32, n: i32) -> &[T] {
+    if n <= 0 { &[] } else { &array[at as usize..][..n as usize] }
 }
 
 /// Beginning at s_off and q_off in the subject and query, respectively,
@@ -785,7 +752,7 @@ pub unsafe fn s_blast_aa_word_finder_one_hit(
 /// @param maxscore the score derived from a previous left extension [in]
 /// @param s_last_off the rightmost subject offset examined [out]
 /// @return The score of the extension
-pub unsafe fn s_blast_aa_extend_right(
+pub fn s_blast_aa_extend_right(
     matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
@@ -800,17 +767,19 @@ pub unsafe fn s_blast_aa_extend_right(
     let n: i32;
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
+    /* the rows in one piece, so that one check is enough */
+    let scores: &[i32] = matrix.as_flattened();
 
-    let s: *const u8;
-    let q: *const u8;
+    let s: &[u8];
+    let q: &[u8];
     n = MIN(subject.length - s_off, query.length - q_off);
 
-    s = subject.sequence.as_ptr().offset(s_off as isize);
-    q = query.sequence.as_ptr().offset(q_off as isize);
+    s = part(&subject.sequence, s_off, n);
+    q = part(&query.sequence, q_off, n);
 
     i = 0;
-    while i < n {
-        score += matrix.at(*q.offset(i as isize) as usize, *s.offset(i as isize) as usize);
+    for (&q, &s) in q.iter().zip(s) {
+        score += scores[q as usize * BLASTAA_SIZE as usize + s as usize];
 
         if score > maxscore {
             maxscore = score;
@@ -848,7 +817,7 @@ pub unsafe fn s_blast_aa_extend_right(
 ///                 the running score of the current extension must exceed
 ///                 this value if the extension is to be of nonzero size [in]
 /// @return The score of the extension
-pub unsafe fn s_blast_aa_extend_left(
+pub fn s_blast_aa_extend_left(
     matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
@@ -862,19 +831,21 @@ pub unsafe fn s_blast_aa_extend_left(
     let n: i32;
     let mut best_i: i32;
     let mut score: i32 = maxscore;
+    /* the rows in one piece, so that one check is enough */
+    let scores: &[i32] = matrix.as_flattened();
 
-    let s: *const u8;
-    let q: *const u8;
+    let s: &[u8];
+    let q: &[u8];
 
     n = MIN(s_off, q_off);
     best_i = n + 1;
 
-    s = subject.sequence.as_ptr().offset(s_off as isize).offset(-(n as isize));
-    q = query.sequence.as_ptr().offset(q_off as isize).offset(-(n as isize));
+    s = part(&subject.sequence, s_off - n, n + 1);
+    q = part(&query.sequence, q_off - n, n + 1);
 
     i = n;
-    while i >= 0 {
-        score += matrix.at(*q.offset(i as isize) as usize, *s.offset(i as isize) as usize);
+    for (&q, &s) in q.iter().zip(s).rev() {
+        score += scores[q as usize * BLASTAA_SIZE as usize + s as usize];
 
         if score > maxscore {
             maxscore = score;
@@ -908,7 +879,7 @@ pub unsafe fn s_blast_aa_extend_left(
 /// @param maxscore the score derived from a previous left extension [in]
 /// @param s_last_off the rightmost subject offset examined [out]
 /// @return The score of the extension
-pub unsafe fn s_blast_pssm_extend_right(
+pub fn s_blast_pssm_extend_right(
     matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query_size: i32,
@@ -923,14 +894,14 @@ pub unsafe fn s_blast_pssm_extend_right(
     let n: i32;
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
-    let s: *const u8;
+    let s: &[u8];
 
     n = MIN(subject.length - s_off, query_size - q_off);
-    s = subject.sequence.as_ptr().offset(s_off as isize);
+    s = part(&subject.sequence, s_off, n);
 
     i = 0;
-    while i < n {
-        score += matrix.at((q_off + i) as usize, *s.offset(i as isize) as usize);
+    for (row, &s) in part(matrix, q_off, n).iter().zip(s) {
+        score += row[s as usize];
 
         if score > maxscore {
             maxscore = score;
@@ -964,7 +935,7 @@ pub unsafe fn s_blast_pssm_extend_right(
 /// @param length the length of the extension [out]
 /// @param maxscore the score so far (probably from initial word hit) [in]
 /// @return The score of the extension
-pub unsafe fn s_blast_pssm_extend_left(
+pub fn s_blast_pssm_extend_left(
     matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     s_off: i32,
@@ -977,15 +948,15 @@ pub unsafe fn s_blast_pssm_extend_left(
     let n: i32;
     let mut best_i: i32;
     let mut score: i32 = maxscore;
-    let s: *const u8;
+    let s: &[u8];
 
     n = MIN(s_off, q_off);
     best_i = n + 1;
-    s = subject.sequence.as_ptr().offset(s_off as isize).offset(-(n as isize));
+    s = part(&subject.sequence, s_off - n, n + 1);
 
     i = n;
-    while i >= 0 {
-        score += matrix.at((q_off - n + i) as usize, *s.offset(i as isize) as usize);
+    for (row, &s) in part(matrix, q_off - n, n + 1).iter().zip(s).rev() {
+        score += row[s as usize];
 
         if score > maxscore {
             maxscore = score;
@@ -1006,7 +977,7 @@ pub unsafe fn s_blast_pssm_extend_left(
     maxscore
 }
 
-pub unsafe fn s_blast_aa_extend_one_hit(
+pub fn s_blast_aa_extend_one_hit(
     matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
@@ -1033,15 +1004,15 @@ pub unsafe fn s_blast_aa_extend_one_hit(
     let s_right_off: i32;
     let mut init_hit_width: i32 = 0;
     let mut i: i32; /* loop variable. */
-    let q: *const u8 = query.sequence.as_ptr();
-    let s: *const u8 = subject.sequence.as_ptr();
+    let q: &[u8] = &query.sequence;
+    let s: &[u8] = &subject.sequence;
 
     i = 0;
     while i < word_size {
         if use_pssm != 0 {
-            sum += matrix.at((q_off + i) as usize, *s.offset((s_off + i) as isize) as usize);
+            sum += matrix[(q_off + i) as usize][s[(s_off + i) as usize] as usize];
         } else {
-            sum += matrix.at(*q.offset((q_off + i) as isize) as usize, *s.offset((s_off + i) as isize) as usize);
+            sum += matrix[q[(q_off + i) as usize] as usize][s[(s_off + i) as usize] as usize];
         }
 
         if sum > score {
@@ -1116,7 +1087,7 @@ pub unsafe fn s_blast_aa_extend_one_hit(
     total_score
 }
 
-pub unsafe fn s_blast_aa_extend_two_hit(
+pub fn s_blast_aa_extend_two_hit(
     matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
@@ -1138,8 +1109,8 @@ pub unsafe fn s_blast_aa_extend_two_hit(
     let mut right_score: i32 = 0; /* left and right scores */
     let mut i: i32;
     let mut score: i32 = 0;
-    let s: *const u8 = subject.sequence.as_ptr();
-    let q: *const u8 = query.sequence.as_ptr();
+    let s: &[u8] = &subject.sequence;
+    let q: &[u8] = &query.sequence;
 
     /* find one beyond the position (up to word_size-1 letters to the right)
     that gives the largest starting score */
@@ -1148,9 +1119,9 @@ pub unsafe fn s_blast_aa_extend_two_hit(
     i = 0;
     while i < word_size {
         if use_pssm != 0 {
-            score += matrix.at((q_right_off + i) as usize, *s.offset((s_right_off + i) as isize) as usize);
+            score += matrix[(q_right_off + i) as usize][s[(s_right_off + i) as usize] as usize];
         } else {
-            score += matrix.at(*q.offset((q_right_off + i) as isize) as usize, *s.offset((s_right_off + i) as isize) as usize);
+            score += matrix[q[(q_right_off + i) as usize] as usize][s[(s_right_off + i) as usize] as usize];
         }
 
         if score > left_score {

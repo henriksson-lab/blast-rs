@@ -641,7 +641,7 @@ pub extern "C-unwind" fn s_phi_blast_add_pattern_hit(
 /// @return a negative number is an unknown error, INT4_MAX indicates the
 ///       pattern (illegally) covered the entire query, other non-negative numbers
 ///       indicate the nubmer of pattern occurrences found.
-pub unsafe fn phi_get_pattern_occurrences(
+pub fn phi_get_pattern_occurrences(
     pattern_blk: &SPHIPatternSearchBlk,
     query: &BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
@@ -660,7 +660,7 @@ pub unsafe fn phi_get_pattern_occurrences(
         let to: i32 = here.ssr.right;
         let loc_length: i32 = to - from + 1;
         let bytes = if is_dna != 0 { (loc_length + 3) / 4 } else { loc_length };
-        let sequence = core::slice::from_raw_parts(query.sequence.as_ptr().offset(from as isize), bytes as usize);
+        let sequence = &query.sequence[from as usize..][..bytes as usize];
 
         let twice_num_hits = find_pattern_hits(&mut hit_array, sequence, loc_length, is_dna, pattern_blk);
 

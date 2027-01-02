@@ -1470,8 +1470,8 @@ pub extern "C-unwind" fn s_small_na_choose_scan_subject(lookup_wrap: &mut Lookup
 /// @param index The index value of the word to retrieve. [in]
 /// @return 1 if there are hits, 0 otherwise.
 #[inline]
-pub unsafe extern "C-unwind" fn s_blast_mb_lookup_has_hits(lookup: &BlastMBLookupTable, index: i64) -> i32 {
-    let pv: *mut u32 = array_ptr(&lookup.pv_array);
+pub fn s_blast_mb_lookup_has_hits(lookup: &BlastMBLookupTable, index: i64) -> i32 {
+    let pv: &[u32] = lookup.pv_array.as_deref().unwrap_or_default();
     let pv_array_bts: i32 = lookup.pv_array_bts;
 
     if PV_TEST(pv, index, pv_array_bts) != 0 {
@@ -2973,7 +2973,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_retieve_hits(
         lookup.hash_callback;
 
     /* test word in pv array */
-    if PV_TEST(array_ptr(&lookup.pv), index as i64, pv_array_bts) == 0 {
+    if PV_TEST(lookup.pv.as_deref().unwrap_or_default(), index as i64, pv_array_bts) == 0 {
         return 0;
     }
 

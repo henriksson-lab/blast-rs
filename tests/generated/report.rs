@@ -445,13 +445,11 @@ pub fn report(out: &mut Report) {
     fld!(out, "AaLookupBackboneCell", "num_used", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell, num_used);
     fld!(out, "AaLookupBackboneCell", "payload", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell, payload);
     rec!(out, "AaLookupBackboneCell_payload", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell_payload);
-    fld!(out, "AaLookupBackboneCell_payload", "overflow_cursor", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell_payload, overflow_cursor);
     fld!(out, "AaLookupBackboneCell_payload", "entries", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell_payload, entries);
     rec!(out, "AaLookupSmallboneCell", blast_rs::algo::blast::core::blast_aalookup::AaLookupSmallboneCell);
     fld!(out, "AaLookupSmallboneCell", "num_used", blast_rs::algo::blast::core::blast_aalookup::AaLookupSmallboneCell, num_used);
     fld!(out, "AaLookupSmallboneCell", "payload", blast_rs::algo::blast::core::blast_aalookup::AaLookupSmallboneCell, payload);
     rec!(out, "AaLookupSmallboneCell_payload", blast_rs::algo::blast::core::blast_aalookup::AaLookupSmallboneCell_payload);
-    fld!(out, "AaLookupSmallboneCell_payload", "overflow_cursor", blast_rs::algo::blast::core::blast_aalookup::AaLookupSmallboneCell_payload, overflow_cursor);
     fld!(out, "AaLookupSmallboneCell_payload", "entries", blast_rs::algo::blast::core::blast_aalookup::AaLookupSmallboneCell_payload, entries);
     rec!(out, "RPSBackboneCell", blast_rs::algo::blast::core::blast_aalookup::RPSBackboneCell);
     fld!(out, "RPSBackboneCell", "num_used", blast_rs::algo::blast::core::blast_aalookup::RPSBackboneCell, num_used);

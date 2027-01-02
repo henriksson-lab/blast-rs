@@ -3,8 +3,7 @@
 use std::mem::replace;
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::blast_stat::ScoreRows;
-use crate::algo::blast::core::blast_stat::ScoreRow;
+use crate::algo::blast::core::blast_stat::{ScoreRow, ScoreRows};
 use crate::algo::blast::core::c_array::{CArray, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, eNoSubjMasking};
 use crate::algo::blast::core::blast_diagnostics::{BlastGappedStats, BlastUngappedStats, blast_ungapped_stats_update};
@@ -1876,11 +1875,12 @@ pub unsafe fn blast_na_word_finder(
     matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     ewp: &mut Blast_ExtendWord,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     max_hits: i32,
     init_hitlist: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
+    let offset_pairs: *mut BlastOffsetPair = offset_pairs.as_mut_ptr();
     let mut hitsfound: i32;
     let mut total_hits: i32 = 0;
     let mut hits_extended: i32 = 0;
@@ -1946,7 +1946,7 @@ pub unsafe fn blast_na_word_finder(
     debug_assert!(scansub.is_some());
     debug_assert!(extend.is_some());
 
-    while s_determine_scanning_offsets(subject, word_length, lut_word_length, scan_range.as_mut_ptr()) != 0 {
+    while s_determine_scanning_offsets(subject, word_length, lut_word_length, &mut scan_range) != 0 {
         hitsfound = (scansub.unwrap_unchecked())(
             lookup_wrap,
             subject,
@@ -1975,7 +1975,7 @@ pub unsafe fn blast_na_word_finder(
         );
     }
 
-    blast_extend_word_exit(ewp, (*subject).length);
+    blast_extend_word_exit(Some(ewp), (*subject).length);
 
     blast_ungapped_stats_update(ungapped_stats, total_hits, hits_extended, init_hitlist.total());
 
@@ -1994,7 +1994,7 @@ pub unsafe fn mb_indexed_word_finder(
     matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     ewp: &mut Blast_ExtendWord,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     max_hits: i32,
     init_hitlist: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
@@ -2165,7 +2165,7 @@ pub fn mapper_word_hits_new(query: &BLAST_SequenceBlk, query_info: &BlastQueryIn
     })
 }
 
-pub unsafe extern "C-unwind" fn jumper_na_word_finder(
+pub unsafe fn jumper_na_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -2173,7 +2173,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
     word_params: &BlastInitialWordParameters,
     score_params: &BlastScoringParameters,
     hit_params: &BlastHitSavingParameters,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     word_hits: *mut MapperWordHits,
     max_hits: i32,
     gap_align: &mut BlastGapAlignStruct,
@@ -2182,6 +2182,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
     mut ungapped_stats: Option<&mut BlastUngappedStats>,
     mut gapped_stats: Option<&mut BlastGappedStats>,
 ) -> i16 {
+    let offset_pairs: *mut BlastOffsetPair = offset_pairs.as_mut_ptr();
     let mut hitsfound: i32;
     let mut total_hits: i32 = 0;
     let mut hits_extended: i32 = 0;
@@ -2255,7 +2256,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
         subject_index = Some(subject_index_new(subject, 10000, SUBJECT_INDEX_WORD_LENGTH));
     }
     let s_index: Option<&SubjectIndex> = subject_index.as_deref();
-    while s_determine_scanning_offsets(subject, word_length, lut_word_length, scan_range.as_mut_ptr()) != 0 {
+    while s_determine_scanning_offsets(subject, word_length, lut_word_length, &mut scan_range) != 0 {
         hitsfound = (scansub.unwrap_unchecked())(
             lookup_wrap,
             subject,
@@ -2389,7 +2390,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
 }
 
 /// read is a qurey, reference is a subject
-pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
+pub unsafe fn short_read_indexed_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -2397,7 +2398,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
     word_params: &BlastInitialWordParameters,
     score_params: &BlastScoringParameters,
     hit_params: &BlastHitSavingParameters,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     word_hits: *mut MapperWordHits,
     max_hits: i32,
     gap_align: &mut BlastGapAlignStruct,

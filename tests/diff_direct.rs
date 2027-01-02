@@ -165,7 +165,11 @@ fn word_index() {
             let mask = (1i32 << (5 * size)) - 1;
             for _ in 0..2000 {
                 let word: Vec<u8> = (0..size).map(|_| (g.next() % 28) as u8).collect();
-                say!(o, "{}", k!(s, compute_table_index_incremental(size, 5, mask, word.as_ptr(), g.next() as i32 & mask)));
+                let index = g.next() as i32 & mask;
+                say!(o, "{}", match s {
+                    Side::C => c_fn!(oracle_blast_lookup__ComputeTableIndexIncremental: unsafe extern "C-unwind" fn(i32, i32, i32, *const u8, i32) -> i32)(size, 5, mask, word.as_ptr(), index),
+                    Side::Rust => blast_rs::algo::blast::core::blast_lookup::compute_table_index_incremental(size, 5, mask, &word, index),
+                });
             }
         }
     });
@@ -883,6 +887,10 @@ fn sequence_source() {
 #[test]
 fn diagonal_tables_and_hits() {
     both("diagonals", |s, o| unsafe {
+        let exit = |words: Option<&mut blast_rs::algo::blast::core::blast_extend::Blast_ExtendWord>| match s {
+            Side::C => c_fn!(oracle_blast_extend__Blast_ExtendWordExit: unsafe extern "C-unwind" fn(Option<&mut blast_rs::algo::blast::core::blast_extend::Blast_ExtendWord>, i32) -> i16)(words, 777),
+            Side::Rust => blast_rs::algo::blast::core::blast_extend::blast_extend_word_exit(words, 777),
+        };
         let mut opt: BlastInitialWordOptions = std::mem::zeroed();
         opt.window_size = 40;
         let words = blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters { options: &opt, x_dropoff_max: 0, cutoff_score_min: 0, cutoffs: [][..].into(), container_type: 0, nucl_score_table: [0; 256], matrix_only_scoring: 0, ungapped_extension: 0 };
@@ -892,10 +900,10 @@ fn diagonal_tables_and_hits() {
         for i in 0..(*d).diag_array_length as usize { (*(*d).levels().add(i)).set_last_hit(i as i32); (*(*d).levels().add(i)).set_flag((i % 2) as u32) }
         for off in [100, i32::MAX / 4 + 5] {
             (*d).offset = off;
-            say!(o, "{} {}", k!(s, blast_extend_word_exit(e.as_mut().map_or(null_mut(), |e| &raw mut **e), 777)), (*d).offset);
+            say!(o, "{} {}", exit(e.as_deref_mut()), (*d).offset);
             for i in [0, 1, 2, 777] { say!(o, "{} {}", (*(*d).levels().add(i)).last_hit(), (*(*d).levels().add(i)).flag()) }
         }
-        say!(o, "{}", k!(s, blast_extend_word_exit(null_mut(), 777)));
+        say!(o, "{}", exit(None));
         give_back(s, oracle_blast_extend__BlastExtendWordFree as _, e);
         let (mut a, mut b) = (InitHits::new(s), InitHits::new(s));
         let mut g = Rng(3);

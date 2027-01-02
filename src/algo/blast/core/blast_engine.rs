@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
-use core::ptr::{null, null_mut};
+use core::ptr::null;
 use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::{CArray, SeqBytes, ptr, ptr_mut};
 use crate::algo::blast::core::aa_ungapped::{blast_aa_word_finder, blast_rps_word_finder};
@@ -44,10 +44,10 @@ use crate::algo::blast::core::phi_gapalign::phi_get_gapped_score;
 pub type BlastGetGappedScoreType = Option<unsafe fn(EBlastProgramType, Option<&BLAST_SequenceBlk>, &BlastQueryInfo, Option<&BLAST_SequenceBlk>, Option<&mut BlastGapAlignStruct>, Option<&BlastScoringParameters>, Option<&BlastExtensionParameters>, Option<&BlastHitSavingParameters>, &BlastInitialWordParameters, Option<&mut BlastInitHitList>, &mut Option<Box<BlastHSPList>>, Option<&mut BlastGappedStats>, Option<&mut Boolean>) -> i16>;
 
 /// Word finder function pointer type
-pub type BlastWordFinderType = Option<unsafe fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &[ScoreRow], &BlastInitialWordParameters, &mut Blast_ExtendWord, *mut BlastOffsetPair, i32, &mut BlastInitHitList, Option<&mut BlastUngappedStats>) -> i16>;
+pub type BlastWordFinderType = Option<unsafe fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &[ScoreRow], &BlastInitialWordParameters, &mut Blast_ExtendWord, &mut [BlastOffsetPair], i32, &mut BlastInitHitList, Option<&mut BlastUngappedStats>) -> i16>;
 
 /// Short read mapper function pointer type
-pub type JumperGappedType = Option<unsafe extern "C-unwind" fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &BlastInitialWordParameters, &BlastScoringParameters, &BlastHitSavingParameters, *mut BlastOffsetPair, *mut MapperWordHits, i32, &mut BlastGapAlignStruct, &mut BlastInitHitList, &mut Option<Box<BlastHSPList>>, Option<&mut BlastUngappedStats>, Option<&mut BlastGappedStats>) -> i16>;
+pub type JumperGappedType = Option<unsafe fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &BlastInitialWordParameters, &BlastScoringParameters, &BlastHitSavingParameters, &mut [BlastOffsetPair], *mut MapperWordHits, i32, &mut BlastGapAlignStruct, &mut BlastInitHitList, &mut Option<Box<BlastHSPList>>, Option<&mut BlastUngappedStats>, Option<&mut BlastGappedStats>) -> i16>;
 
 // ===== src/algo/blast/core/blast_engine.c =====
 
@@ -438,7 +438,7 @@ pub unsafe fn s_blast_search_engine_one_context(
                 matrix,
                 word_params,
                 &mut *ptr_mut(&mut aux_struct.ewp),
-                aux_struct.offset_pairs.as_ref().map_or(null_mut(), CArray::raw),
+                aux_struct.offset_pairs.as_deref_mut().unwrap_or_default(),
                 k_scan_subject_offset_array_size,
                 init_hitlist,
                 Some(&mut diagnostics.ungapped_stat),
@@ -499,7 +499,7 @@ pub unsafe fn s_blast_search_engine_one_context(
                     word_params,
                     score_params,
                     hit_params,
-                    aux_struct.offset_pairs.as_ref().map_or(null_mut(), CArray::raw),
+                    aux_struct.offset_pairs.as_deref_mut().unwrap_or_default(),
                     ptr_mut(&mut aux_struct.mapper_wordhits),
                     k_scan_subject_offset_array_size,
                     gap_align,

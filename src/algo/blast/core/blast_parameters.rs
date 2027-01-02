@@ -3,7 +3,7 @@
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use std::io::Write;
-use crate::algo::blast::core::c_array::{CArray, CText, ptr};
+use crate::algo::blast::core::c_array::{CArray, CText};
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES};
 use crate::algo::blast::core::blast_hits::phi_blast_get_effective_number_of_patterns;
 use crate::algo::blast::core::blast_message::BLASTERR_NOVALIDKARLINALTSCHUL;
@@ -926,7 +926,7 @@ pub extern "C-unwind" fn s_phi_blast_cutoff_score(
 /// @param avg_subject_length average length of subject sequence [in]
 /// @param compositionBasedStats follows -t option in blastp [in]
 /// @param parameters Resulting parameters [out]
-pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new<'a>(
+pub extern "C-unwind" fn blast_hit_saving_parameters_new<'a>(
     program_number: EBlastProgramType,
     options: &'a BlastHitSavingOptions,
     sbp: &BlastScoreBlk,
@@ -1025,7 +1025,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new<'a>(
 ///            mode [in]
 /// @param compositionBasedStats follows -t option in blastp [in]
 /// @param parameters Preallocated parameters [in] [out]
-pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
+pub extern "C-unwind" fn blast_hit_saving_parameters_update(
     program_number: EBlastProgramType,
     sbp: &BlastScoreBlk,
     query_info: &BlastQueryInfo,
@@ -1138,7 +1138,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                 new_cutoff = blast_spouge_eto_s(
                     cbs_stretch as f64 * evalue,
                     kbp,
-                    &*ptr(&sbp.gbp).cast_mut(),
+                    sbp.gbp.as_deref().unwrap(),
                     query_info.contexts()[context as usize].query_length,
                     avg_subject_length,
                 );

@@ -454,13 +454,11 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     F("AaLookupBackboneCell", "num_used", (*(AaLookupBackboneCell*)0), num_used);
     F("AaLookupBackboneCell", "payload", (*(AaLookupBackboneCell*)0), payload);
     R("AaLookupBackboneCell_payload", sizeof((*(AaLookupBackboneCell*)0).payload), 0, _Alignof(__typeof__((*(AaLookupBackboneCell*)0).payload)));
-    F("AaLookupBackboneCell_payload", "overflow_cursor", (*(AaLookupBackboneCell*)0).payload, overflow_cursor);
     F("AaLookupBackboneCell_payload", "entries", (*(AaLookupBackboneCell*)0).payload, entries);
     R("AaLookupSmallboneCell", sizeof((*(AaLookupSmallboneCell*)0)), 0, _Alignof(__typeof__((*(AaLookupSmallboneCell*)0))));
     F("AaLookupSmallboneCell", "num_used", (*(AaLookupSmallboneCell*)0), num_used);
     F("AaLookupSmallboneCell", "payload", (*(AaLookupSmallboneCell*)0), payload);
     R("AaLookupSmallboneCell_payload", sizeof((*(AaLookupSmallboneCell*)0).payload), 0, _Alignof(__typeof__((*(AaLookupSmallboneCell*)0).payload)));
-    F("AaLookupSmallboneCell_payload", "overflow_cursor", (*(AaLookupSmallboneCell*)0).payload, overflow_cursor);
     F("AaLookupSmallboneCell_payload", "entries", (*(AaLookupSmallboneCell*)0).payload, entries);
     R("RPSBackboneCell", sizeof((*(RPSBackboneCell*)0)), 0, _Alignof(__typeof__((*(RPSBackboneCell*)0))));
     F("RPSBackboneCell", "num_used", (*(RPSBackboneCell*)0), num_used);

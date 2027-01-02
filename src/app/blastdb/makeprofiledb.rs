@@ -960,7 +960,7 @@ impl CMakeProfileDBApp {
                     } else {
                         // if more than 3 hits, pack the first hit into the backbone, and its remaining hits (their offsets updated)
                         // into the overflow array, closing the gap that the first leaves
-                        let old_cursor = cell.payload.overflow_cursor;
+                        let old_cursor = cell.payload.overflow_cursor();
                         cell.payload.entries[0] = overflow[old_cursor as usize] + BLAST_WORDSIZE_PROT - 1;
                         cell.payload.entries[1] = cursor.wrapping_mul(size_of::<i32>() as i32);
                         for i in 1..cell.num_used {

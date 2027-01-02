@@ -199,60 +199,58 @@ impl CSetupFactory {
         let mut blast_msg = vec![];
         let mut core_masked_query_regions = None;
 
-        unsafe {
-            let opts = opts_memento.read();
-            let is_identity = opts.m_ScoringOpts.matrix.as_ref().is_some_and(|m| m.as_text().is("identity")) && opts.m_ExtnOpts.composition_based_stats > 0;
-            drop(opts);
-            if is_identity {
-                opts_memento.write().m_ExtnOpts.composition_based_stats = 0;
-                let os = b"Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0".to_vec();
-                search_messages.add_message_all_queries(eBlastSevWarning, 0, os);
-            }
-
-            // The query data look at the options when they are made, so that they come first.
-            let mut queries = query_data.set_sequence_blk()?;
-            let mut query_info = query_data.set_query_info()?;
-            let opts = opts_memento.read();
-            let mut retval = None;
-            let mut segments = None;
-            let status = blast_main_set_up(
-                opts_memento.m_ProgramType,
-                &opts.m_QueryOpts,
-                &opts.m_ScoringOpts,
-                &mut *queries,
-                &mut *query_info,
-                rps_scale_factor,
-                lookup_segments.is_some().then_some(&mut segments),
-                Some(&mut core_masked_query_regions),
-                &mut retval,
-                &mut blast_msg,
-                Some(blast_find_matrix_path),
-            );
-            drop(opts);
-            drop(query_info);
-            drop(queries);
-
-            // Everything has an owner now, also after an error
-            let segments = CBlastSeqLoc::from_list(segments);
-
-            // Retrieve warnings and/or errors
-            blast_message2_t_search_messages(&blast_msg, (&*query_data.get_query_info()?).into(), search_messages);
-            // The original looks at the first message only. If that is a warning about another query, it goes on without the
-            // statistics and crashes.
-            if status != 0 && (blast_msg.is_empty() || blast_msg.iter().any(|m| m.severity == eBlastSevError)) {
-                let msg = if search_messages.has_messages() { search_messages.to_string() } else { format!("BLAST_MainSetUp failed ({status} error code)").into_bytes() };
-                NCBI_THROW!(CBlastException, eCoreBlastError, msg);
-            }
-
-            if let (Some(masked_query_regions), Some(core_masked_query_regions)) = (masked_query_regions, &core_masked_query_regions) {
-                let query_locations = deref(s_local_query_data2_packed_seqint(query_data)?)?;
-                blast_get_seq_loc_info_vector(opts_memento.m_ProgramType, &query_locations, core_masked_query_regions, masked_query_regions)?;
-            }
-            if let Some(lookup_segments) = lookup_segments {
-                *lookup_segments = segments;
-            }
-            Ok(retval.expect("the core made the structure"))
+        let opts = opts_memento.read();
+        let is_identity = opts.m_ScoringOpts.matrix.as_ref().is_some_and(|m| m.as_text().is("identity")) && opts.m_ExtnOpts.composition_based_stats > 0;
+        drop(opts);
+        if is_identity {
+            opts_memento.write().m_ExtnOpts.composition_based_stats = 0;
+            let os = b"Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0".to_vec();
+            search_messages.add_message_all_queries(eBlastSevWarning, 0, os);
         }
+
+        // The query data look at the options when they are made, so that they come first.
+        let mut queries = query_data.set_sequence_blk()?;
+        let mut query_info = query_data.set_query_info()?;
+        let opts = opts_memento.read();
+        let mut retval = None;
+        let mut segments = None;
+        let status = blast_main_set_up(
+            opts_memento.m_ProgramType,
+            &opts.m_QueryOpts,
+            &opts.m_ScoringOpts,
+            &mut *queries,
+            &mut *query_info,
+            rps_scale_factor,
+            lookup_segments.is_some().then_some(&mut segments),
+            Some(&mut core_masked_query_regions),
+            &mut retval,
+            &mut blast_msg,
+            Some(blast_find_matrix_path),
+        );
+        drop(opts);
+        drop(query_info);
+        drop(queries);
+
+        // Everything has an owner now, also after an error
+        let segments = CBlastSeqLoc::from_list(segments);
+
+        // Retrieve warnings and/or errors
+        blast_message2_t_search_messages(&blast_msg, (&*query_data.get_query_info()?).into(), search_messages);
+        // The original looks at the first message only. If that is a warning about another query, it goes on without the
+        // statistics and crashes.
+        if status != 0 && (blast_msg.is_empty() || blast_msg.iter().any(|m| m.severity == eBlastSevError)) {
+            let msg = if search_messages.has_messages() { search_messages.to_string() } else { format!("BLAST_MainSetUp failed ({status} error code)").into_bytes() };
+            NCBI_THROW!(CBlastException, eCoreBlastError, msg);
+        }
+
+        if let (Some(masked_query_regions), Some(core_masked_query_regions)) = (masked_query_regions, &core_masked_query_regions) {
+            let query_locations = deref(s_local_query_data2_packed_seqint(query_data)?)?;
+            blast_get_seq_loc_info_vector(opts_memento.m_ProgramType, &query_locations, core_masked_query_regions, masked_query_regions)?;
+        }
+        if let Some(lookup_segments) = lookup_segments {
+            *lookup_segments = segments;
+        }
+        Ok(retval.expect("the core made the structure"))
     }
 
     /// Initializes the lookup table.

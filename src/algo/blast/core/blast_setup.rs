@@ -6,7 +6,7 @@ use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::ffi::CStr;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use ncbi_toolkit::STR;
-use crate::algo::blast::core::c_array::{CText, ptr};
+use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, end_of};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTNA_SEQ_CODE};
 use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_protein_to_dna, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
@@ -106,13 +106,12 @@ pub fn blast_score_blk_kbp_gapped_calc(
 /// @param options Scoring options structure [in]
 /// @param blast_message Structure for reporting errors [out]
 /// @param get_path callback function for matrix path [in]
-pub unsafe fn s_phi_score_blk_fill(
+pub fn s_phi_score_blk_fill(
     sbp: &mut BlastScoreBlk,
     options: &BlastScoringOptions,
     blast_message: Option<&mut Vec<Blast_Message>>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
-    let kbp: *mut Blast_KarlinBlk;
     let mut status: i16 = 0;
 
     sbp.read_in_matrix = TRUE;
@@ -122,7 +121,7 @@ pub unsafe fn s_phi_score_blk_fill(
     }
     /* For PHI BLAST, the H value is not used, but it is not allowed to be 0,
     so set it to 1. */
-    kbp = &raw mut **(&mut sbp.kbp_gap_std).as_mut().unwrap()[0].insert(Box::new(Blast_KarlinBlk { h: 1.0, ..Default::default() }));
+    (&mut sbp.kbp_gap_std).as_mut().unwrap()[0] = Some(Box::new(Blast_KarlinBlk { h: 1.0, ..Default::default() }));
     /* Point both non-allocated Karlin block arrays to kbp_gap_std. */
     sbp.set_kbp_gap(KbpArray::GAP_STD);
 
@@ -136,137 +135,138 @@ pub unsafe fn s_phi_score_blk_fill(
         return status;
     }
 
+    let kbp: &mut Blast_KarlinBlk = (&mut sbp.kbp_gap_std).as_mut().unwrap()[0].as_mut().unwrap();
     let matrix = (&options.matrix).as_deref();
     if matrix == Some(c"BLOSUM62") {
-        (*kbp).param_c = 0.50;
+        kbp.param_c = 0.50;
         if 11 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.270;
-            (*kbp).k = 0.047;
+            kbp.lambda = 0.270;
+            kbp.k = 0.047;
         } else if 9 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.285;
-            (*kbp).k = 0.075;
+            kbp.lambda = 0.285;
+            kbp.k = 0.075;
         } else if 8 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.265;
-            (*kbp).k = 0.046;
+            kbp.lambda = 0.265;
+            kbp.k = 0.046;
         } else if 7 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.243;
-            (*kbp).k = 0.032;
+            kbp.lambda = 0.243;
+            kbp.k = 0.032;
         } else if 12 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.281;
-            (*kbp).k = 0.057;
+            kbp.lambda = 0.281;
+            kbp.k = 0.057;
         } else if 10 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.250;
-            (*kbp).k = 0.033;
+            kbp.lambda = 0.250;
+            kbp.k = 0.033;
         } else {
             status = -1;
         }
     } else if matrix == Some(c"PAM30") {
-        (*kbp).param_c = 0.30;
+        kbp.param_c = 0.30;
         if 9 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.295;
-            (*kbp).k = 0.13;
+            kbp.lambda = 0.295;
+            kbp.k = 0.13;
         } else if 7 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.306;
-            (*kbp).k = 0.15;
+            kbp.lambda = 0.306;
+            kbp.k = 0.15;
         } else if 6 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.292;
-            (*kbp).k = 0.13;
+            kbp.lambda = 0.292;
+            kbp.k = 0.13;
         } else if 5 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.263;
-            (*kbp).k = 0.077;
+            kbp.lambda = 0.263;
+            kbp.k = 0.077;
         } else if 10 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.309;
-            (*kbp).k = 0.15;
+            kbp.lambda = 0.309;
+            kbp.k = 0.15;
         } else if 8 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.270;
-            (*kbp).k = 0.070;
+            kbp.lambda = 0.270;
+            kbp.k = 0.070;
         } else {
             status = -1;
         }
     } else if matrix == Some(c"PAM70") {
-        (*kbp).param_c = 0.35;
+        kbp.param_c = 0.35;
         if 10 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.291;
-            (*kbp).k = 0.089;
+            kbp.lambda = 0.291;
+            kbp.k = 0.089;
         } else if 8 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.303;
-            (*kbp).k = 0.13;
+            kbp.lambda = 0.303;
+            kbp.k = 0.13;
         } else if 7 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.287;
-            (*kbp).k = 0.095;
+            kbp.lambda = 0.287;
+            kbp.k = 0.095;
         } else if 6 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.269;
-            (*kbp).k = 0.079;
+            kbp.lambda = 0.269;
+            kbp.k = 0.079;
         } else if 11 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.307;
-            (*kbp).k = 0.13;
+            kbp.lambda = 0.307;
+            kbp.k = 0.13;
         } else if 9 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.269;
-            (*kbp).k = 0.058;
+            kbp.lambda = 0.269;
+            kbp.k = 0.058;
         } else {
             status = -1;
         }
     } else if matrix == Some(c"BLOSUM80") {
-        (*kbp).param_c = 0.40;
+        kbp.param_c = 0.40;
         if 10 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.300;
-            (*kbp).k = 0.072;
+            kbp.lambda = 0.300;
+            kbp.k = 0.072;
         } else if 8 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.308;
-            (*kbp).k = 0.089;
+            kbp.lambda = 0.308;
+            kbp.k = 0.089;
         } else if 7 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.295;
-            (*kbp).k = 0.077;
+            kbp.lambda = 0.295;
+            kbp.k = 0.077;
         } else if 6 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.271;
-            (*kbp).k = 0.051;
+            kbp.lambda = 0.271;
+            kbp.k = 0.051;
         } else if 11 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.314;
-            (*kbp).k = 0.096;
+            kbp.lambda = 0.314;
+            kbp.k = 0.096;
         } else if 9 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.277;
-            (*kbp).k = 0.046;
+            kbp.lambda = 0.277;
+            kbp.k = 0.046;
         } else {
             status = -1;
         }
     } else if matrix == Some(c"BLOSUM45") {
-        (*kbp).param_c = 0.60;
+        kbp.param_c = 0.60;
         if 14 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.199;
-            (*kbp).k = 0.040;
+            kbp.lambda = 0.199;
+            kbp.k = 0.040;
         } else if 13 == options.gap_open && 3 == options.gap_extend {
-            (*kbp).lambda = 0.209;
-            (*kbp).k = 0.057;
+            kbp.lambda = 0.209;
+            kbp.k = 0.057;
         } else if 12 == options.gap_open && 3 == options.gap_extend {
-            (*kbp).lambda = 0.203;
-            (*kbp).k = 0.049;
+            kbp.lambda = 0.203;
+            kbp.k = 0.049;
         } else if 11 == options.gap_open && 3 == options.gap_extend {
-            (*kbp).lambda = 0.193;
-            (*kbp).k = 0.037;
+            kbp.lambda = 0.193;
+            kbp.k = 0.037;
         } else if 10 == options.gap_open && 3 == options.gap_extend {
-            (*kbp).lambda = 0.182;
-            (*kbp).k = 0.029;
+            kbp.lambda = 0.182;
+            kbp.k = 0.029;
         } else if 15 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.206;
-            (*kbp).k = 0.049;
+            kbp.lambda = 0.206;
+            kbp.k = 0.049;
         } else if 13 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.190;
-            (*kbp).k = 0.032;
+            kbp.lambda = 0.190;
+            kbp.k = 0.032;
         } else if 12 == options.gap_open && 2 == options.gap_extend {
-            (*kbp).lambda = 0.177;
-            (*kbp).k = 0.023;
+            kbp.lambda = 0.177;
+            kbp.k = 0.023;
         } else if 19 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.209;
-            (*kbp).k = 0.049;
+            kbp.lambda = 0.209;
+            kbp.k = 0.049;
         } else if 18 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.202;
-            (*kbp).k = 0.041;
+            kbp.lambda = 0.202;
+            kbp.k = 0.041;
         } else if 17 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.195;
-            (*kbp).k = 0.034;
+            kbp.lambda = 0.195;
+            kbp.k = 0.034;
         } else if 16 == options.gap_open && 1 == options.gap_extend {
-            (*kbp).lambda = 0.183;
-            (*kbp).k = 0.024;
+            kbp.lambda = 0.183;
+            kbp.k = 0.024;
         } else {
             status = -1;
         }
@@ -429,7 +429,7 @@ pub fn s_jumper_score_blk_fill(
 /// @param scale_factor Matrix scaling factor for this search [in]
 /// @param blast_message Error message [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe fn blast_setup_score_blk_init(
+pub fn blast_setup_score_blk_init(
     query_blk: Option<&BLAST_SequenceBlk>,
     query_info: &mut BlastQueryInfo,
     scoring_options: &BlastScoringOptions,
@@ -478,7 +478,6 @@ pub unsafe fn blast_setup_score_blk_init(
         status = blast_score_blk_kbp_ungapped_calc(
             program_number,
             sbp,
-            /* Safety: the queries of a search have a byte for each residue */
             query_blk.expect("there are queries").residues(),
             query_info,
             Some(blast_message),
@@ -552,7 +551,7 @@ pub extern "C-unwind" fn blast_setup_validate(
 /// @param sbpp Contains scoring information. [out]
 /// @param blast_message error or warning [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe fn blast_main_set_up(
+pub fn blast_main_set_up(
     program_number: EBlastProgramType,
     qsup_options: &QuerySetUpOptions,
     scoring_options: &BlastScoringOptions,
@@ -911,7 +910,7 @@ pub extern "C-unwind" fn blast_get_subject_totals(
 /// @param hit_params Parameters for saving hits [out]
 /// @param eff_len_params Parameters for search space calculations [out]
 /// @param gap_align Gapped alignment information and allocated memory [out]
-pub unsafe extern "C-unwind" fn blast_gap_align_set_up<'a>(
+pub extern "C-unwind" fn blast_gap_align_set_up<'a>(
     program_number: EBlastProgramType,
     seq_src: Option<&BlastSeqSrc>,
     scoring_options: &'a BlastScoringOptions,
@@ -975,7 +974,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up<'a>(
     blast_effective_lengths_parameters_new(eff_len_options, total_length, num_seqs, eff_len_params);
     /* Effective lengths are calculated for all programs except PHI BLAST. */
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, &*ptr(eff_len_params), Some(sbp), Some(query_info), None);
+        blast_calc_eff_lengths(program_number, scoring_options, eff_len_params.as_deref().unwrap(), Some(sbp), Some(query_info), None);
     if status != 0 {
         *eff_len_params = None;
         return status;
@@ -1048,7 +1047,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up<'a>(
 ///                    recalculated here [in] [out]
 /// @param eff_len_params Parameters for effective lengths calculation. Reset
 ///                       with the current sequence data [in] [out]
-pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
+pub extern "C-unwind" fn blast_one_subject_update_parameters(
     program_number: EBlastProgramType,
     subject_length: u32,
     scoring_options: &BlastScoringOptions,
@@ -1130,7 +1129,7 @@ pub extern "C-unwind" fn blast_seq_loc_restrict_to_interval(
 ///                   will be saved. [in][out]
 /// @param blast_message will be filled in if pattern not found on query [in][out]
 /// @return Status, 0 on success, -1 on error.
-pub unsafe fn blast_set_phi_pattern_info(
+pub fn blast_set_phi_pattern_info(
     program: EBlastProgramType,
     pattern_blk: &SPHIPatternSearchBlk,
     query: &BLAST_SequenceBlk,

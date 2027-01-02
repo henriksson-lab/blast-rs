@@ -51,11 +51,12 @@ pub unsafe fn phi_blast_word_finder(
     _matrix: &[ScoreRow],
     _word_params: &BlastInitialWordParameters,
     _ewp: &mut Blast_ExtendWord,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     max_hits: i32,
     init_hitlist: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
+    let offset_pairs: *mut BlastOffsetPair = offset_pairs.as_mut_ptr();
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut first_offset: i32 = 0;

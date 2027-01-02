@@ -305,8 +305,8 @@ pub extern "C-unwind" fn blast_extend_word_new(
 /// @param ewp The structure holding word extension information [in] [out]
 /// @param subject_length The length of the subject sequence that has just been
 ///        processed [in]
-pub unsafe extern "C-unwind" fn blast_extend_word_exit(ewp: *mut Blast_ExtendWord, subject_length: i32) -> i16 {
-    let Some(ewp) = ewp.as_mut() else {
+pub fn blast_extend_word_exit(ewp: Option<&mut Blast_ExtendWord>, subject_length: i32) -> i16 {
+    let Some(ewp) = ewp else {
         return -1;
     };
 

@@ -257,7 +257,7 @@ impl<'a> CPssmEngine<'a> {
         let mut errors = vec![];
         const kScaleFactor: f64 = 1.0;
         // Safety: the structures were made above
-        let status = unsafe { blast_setup_score_blk_init(Some(&query_blk), &mut query_info, &*opts, kProgramType, &mut retval, kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
+        let status = blast_setup_score_blk_init(Some(&query_blk), &mut query_info, &*opts, kProgramType, &mut retval, kScaleFactor, &mut errors, Some(blast_find_matrix_path));
         if status != 0 {
             if !errors.is_empty() {
                 NCBI_THROW!(CBlastException, eCoreBlastError, s_message(&errors));

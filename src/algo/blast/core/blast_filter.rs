@@ -1,7 +1,7 @@
 //! Port of `include/algo/blast/core/blast_filter.h` and `src/algo/blast/core/blast_filter.c` (NCBI BLAST+ 2.17.0).
 
 use ncbi_toolkit::objtools::align_format::align_format_util::snprintf_double;
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use std::ffi::CString;
 use ncbi_toolkit::c_number::{atoi, sscanf_int, strtod};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, CODON_LENGTH, NUM_FRAMES, SSeqRange, end_of, ranges, ranges_mut};
@@ -15,7 +15,7 @@ use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_num
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
 use ncbi_toolkit::c_compat::qsort_slice;
 use crate::algo::blast::core::jumper::filter_queries_for_mapping;
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, NULLB, TRUE};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, TRUE};
 
 // ===== include/algo/blast/core/blast_filter.h =====
 
@@ -83,44 +83,42 @@ pub const BLASTOPTIONS_BUFFER_SIZE: i32 = 128;
 /// Example filtering string: "m L; R -d rodents.lib"
 /// @param instructions filtering commands [in]
 /// @param buffer filled with filtering commands for one algorithm. [out]
-pub unsafe extern "C-unwind" fn s_load_options_to_buffer(
-    instructions: *const c_char,
-    buffer: *mut c_char,
-) -> *const c_char {
+///
+/// The instructions end with a zero, and the buffer has room for as many bytes. Returns how many of the instructions were read.
+pub fn s_load_options_to_buffer(instructions: &[u8], buffer: &mut [u8]) -> usize {
     let mut not_started: Boolean = TRUE;
-    let mut buffer_ptr: *mut c_char;
-    let mut ptr: *const c_char;
+    /* offsets, where the original has pointers */
+    let mut buffer_ptr: usize = 0;
+    let mut ptr: usize = 0;
     let mut index: i32;
 
-    ptr = instructions;
-    buffer_ptr = buffer;
     index = 0;
-    while index < BLASTOPTIONS_BUFFER_SIZE && *ptr != NULLB {
-        if *ptr == b';' as c_char {
+    while index < BLASTOPTIONS_BUFFER_SIZE && instructions[ptr] != 0 {
+        if instructions[ptr] == b';' {
             /* ";" is a delimiter for different filtering algorithms. */
-            ptr = ptr.add(1);
+            ptr += 1;
             break;
         }
         /* Remove blanks at the beginning. */
-        if not_started != 0 && *ptr == b' ' as c_char {
-            ptr = ptr.add(1);
+        if not_started != 0 && instructions[ptr] == b' ' {
+            ptr += 1;
         } else {
             not_started = FALSE;
-            *buffer_ptr = *ptr;
-            buffer_ptr = buffer_ptr.add(1);
-            ptr = ptr.add(1);
+            buffer[buffer_ptr] = instructions[ptr];
+            buffer_ptr += 1;
+            ptr += 1;
         }
         index += 1;
     }
 
-    *buffer_ptr = NULLB;
+    buffer[buffer_ptr] = 0;
 
     if not_started == FALSE {
         /* Remove trailing blanks. */
-        buffer_ptr = buffer_ptr.sub(1);
-        while *buffer_ptr == b' ' as c_char && buffer_ptr > buffer {
-            *buffer_ptr = NULLB;
-            buffer_ptr = buffer_ptr.sub(1);
+        buffer_ptr -= 1;
+        while buffer[buffer_ptr] == b' ' && buffer_ptr > 0 {
+            buffer[buffer_ptr] = 0;
+            buffer_ptr -= 1;
         }
     }
 
@@ -412,11 +410,8 @@ pub fn blast_filtering_options_from_string(
     let mut memory: Vec<u8> = vec![0; text.len()];
     /* the options of the letter before `at`, and where they end */
     let mut load = |at: usize| {
-        // SAFETY: both are strings of this length, and the options are shorter than the text
-        let end = unsafe {
-            s_load_options_to_buffer(text[at..].as_ptr().cast(), memory.as_mut_ptr().cast()).offset_from(text.as_ptr().cast())
-        };
-        (CString::from(CStr::from_bytes_until_nul(&memory).unwrap_or_default()), end as usize)
+        let end = at + s_load_options_to_buffer(&text[at..], &mut memory);
+        (CString::from(CStr::from_bytes_until_nul(&memory).unwrap_or_default()), end)
     };
     let error = |buffer: &CStr, blast_message: Option<&mut Vec<Blast_Message>>| {
         let error_buffer = [b"Error parsing filter string: ", buffer.to_bytes()].concat();

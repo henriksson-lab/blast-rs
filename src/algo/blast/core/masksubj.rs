@@ -15,21 +15,21 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
 ///
 /// @return TRUE if the scanning should proceed, FALSE otherwise
 #[inline]
-pub unsafe extern "C-unwind" fn s_determine_scanning_offsets(
+pub fn s_determine_scanning_offsets(
     subject: &BLAST_SequenceBlk,
     word_length: i32,
     lut_word_length: i32,
-    range: *mut i32,
+    range: &mut [i32; 3],
 ) -> Boolean {
     debug_assert!(!subject.seq_ranges.is_empty());
-    while *range.add(1) > *range.add(2) {
-        *range.add(0) += 1;
-        if *range.add(0) >= subject.seq_ranges.len() as i32 {
+    while range[1] > range[2] {
+        range[0] += 1;
+        if range[0] >= subject.seq_ranges.len() as i32 {
             return FALSE;
         }
-        *range.add(1) =
-            subject.seq_ranges[*range.add(0) as usize].left + word_length - lut_word_length;
-        *range.add(2) = subject.seq_ranges[*range.add(0) as usize].right - lut_word_length;
+        range[1] =
+            subject.seq_ranges[range[0] as usize].left + word_length - lut_word_length;
+        range[2] = subject.seq_ranges[range[0] as usize].right - lut_word_length;
     }
     TRUE
 }

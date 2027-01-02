@@ -495,3 +495,5 @@ BlastRPSInfo | gone | shares in the files, whose lengths are checked
 BlastRPSAuxInfo | gone | owns the name of the matrix and the values
 BlastRPSProfileHeader | gone | the whole file with its length
 BlastRPSFreqRatiosHeader | gone | the same type as BlastRPSProfileHeader
+AaLookupBackboneCell_payload | -overflow_cursor | in the same place as the first hits, read and written by functions
+AaLookupSmallboneCell_payload | -overflow_cursor | in the same place as the first hits, read and written by functions

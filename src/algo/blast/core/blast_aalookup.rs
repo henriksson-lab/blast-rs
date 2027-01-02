@@ -40,15 +40,25 @@ pub struct AaLookupBackboneCell {
 /// Unnamed union inside the C type.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union AaLookupBackboneCell_payload {
-    /// integer offset into the overflow array
-    /// where the list of hits for this cell begins
-    pub overflow_cursor: i32,
+pub struct AaLookupBackboneCell_payload {
     /// if the number of hits for this
     /// cell is AA_HITS_PER_CELL or less,
     /// the hits are all stored directly in
-    /// the cell
+    /// the cell; else `overflow_cursor()`
     pub entries: [i32; AA_HITS_PER_CELL as usize],
+}
+
+impl AaLookupBackboneCell_payload {
+    /// integer offset into the overflow array
+    /// where the list of hits for this cell begins
+    #[inline(always)]
+    pub fn overflow_cursor(&self) -> i32 {
+        self.entries[0]
+    }
+
+    pub fn set_overflow_cursor(&mut self, cursor: i32) {
+        self.entries[0] = cursor;
+    }
 }
 
 /// structure defining one cell of the small (i.e., use short) lookup table
@@ -65,17 +75,29 @@ pub struct AaLookupSmallboneCell {
 }
 
 /// Unnamed union inside the C type.
-#[repr(C)]
+#[repr(C, align(4))]
 #[derive(Clone, Copy)]
-pub union AaLookupSmallboneCell_payload {
-    /// integer offset into the overflow array
-    /// where the list of hits for this cell begins
-    pub overflow_cursor: i32,
+pub struct AaLookupSmallboneCell_payload {
     /// if the number of hits for this
     /// cell is AA_HITS_PER_CELL or less,
     /// the hits are all stored directly in
-    /// the cell
+    /// the cell; else `overflow_cursor()`
     pub entries: [u16; AA_HITS_PER_CELL as usize],
+}
+
+impl AaLookupSmallboneCell_payload {
+    /// integer offset into the overflow array
+    /// where the list of hits for this cell begins; a number of 32 bits in the first two entries
+    #[inline(always)]
+    pub fn overflow_cursor(&self) -> i32 {
+        let ([a, b], [c, d]) = (self.entries[0].to_ne_bytes(), self.entries[1].to_ne_bytes());
+        i32::from_ne_bytes([a, b, c, d])
+    }
+
+    pub fn set_overflow_cursor(&mut self, cursor: i32) {
+        let [a, b, c, d] = cursor.to_ne_bytes();
+        (self.entries[0], self.entries[1]) = (u16::from_ne_bytes([a, b]), u16::from_ne_bytes([c, d]));
+    }
 }
 
 // SAFETY: numbers
@@ -225,8 +247,9 @@ pub struct BlastCompressedAaLookupTable {
     pub pv_array_bts: i32,
     /// translation table (protein->compressed)
     pub compress_table: Option<CArray<u8>>,
-    /// scaled version of compress_table
-    pub scaled_compress_table: Option<CArray<i32>>,
+    /// scaled version of compress_table, with a place for each byte, so that no letter has to be checked; those outside of
+    /// the alphabet are like letters that have no place in the compressed one
+    pub scaled_compress_table: Option<Box<[i32; 256]>>,
     /// function for scanning subject sequences
     pub scansub_callback: TAaScanSubjectFunction,
     /// the number of neighboring words found while
@@ -260,7 +283,7 @@ pub fn s_compute_compressed_index(
 ) -> i32 {
     let mut i: i32;
     let mut index: i32 = 0;
-    let scaled_compress_table: &[i32] = lookup.scaled_compress_table.as_deref().unwrap_or_default();
+    let scaled_compress_table = lookup.scaled_compress_table.as_deref().expect("the table is finished");
 
     *skip = 0;
     i = 0;
@@ -518,17 +541,66 @@ pub extern "C-unwind" fn blast_aa_lookup_table_new(
 pub trait AaLookupBone {
     const TYPE: EBoneType;
     /// Elements of the overflow array
-    type Offset;
+    type Offset: Copy;
+
+    /// Number of hits of the cell
+    fn num_used(&self) -> i32;
+    /// The hits, if there are at most `AA_HITS_PER_CELL`
+    fn entries(&self) -> &[Self::Offset; AA_HITS_PER_CELL as usize];
+    /// Where they are in the overflow array, if there are more
+    fn overflow_cursor(&self) -> i32;
+    /// One of them as it is in the list of hits
+    fn query_offset(offset: Self::Offset) -> u32;
 }
 
 impl AaLookupBone for AaLookupBackboneCell {
     const TYPE: EBoneType = eBackbone;
     type Offset = i32;
+
+    #[inline(always)]
+    fn num_used(&self) -> i32 {
+        self.num_used
+    }
+
+    #[inline(always)]
+    fn entries(&self) -> &[i32; AA_HITS_PER_CELL as usize] {
+        &self.payload.entries
+    }
+
+    #[inline(always)]
+    fn overflow_cursor(&self) -> i32 {
+        self.payload.overflow_cursor()
+    }
+
+    #[inline(always)]
+    fn query_offset(offset: i32) -> u32 {
+        offset as u32
+    }
 }
 
 impl AaLookupBone for AaLookupSmallboneCell {
     const TYPE: EBoneType = eSmallbone;
     type Offset = u16;
+
+    #[inline(always)]
+    fn num_used(&self) -> i32 {
+        self.num_used as i32
+    }
+
+    #[inline(always)]
+    fn entries(&self) -> &[u16; AA_HITS_PER_CELL as usize] {
+        &self.payload.entries
+    }
+
+    #[inline(always)]
+    fn overflow_cursor(&self) -> i32 {
+        self.payload.overflow_cursor()
+    }
+
+    #[inline(always)]
+    fn query_offset(offset: u16) -> u32 {
+        offset as u32
+    }
 }
 
 impl BlastAaLookupTable {
@@ -633,11 +705,10 @@ pub extern "C-unwind" fn blast_aa_lookup_finalize(
                 /* if there are three or fewer hits, */
                 let dest: &mut [i32] = if chain.len() as i32 <= AA_HITS_PER_CELL {
                     /* copy them into the thick_backbone cell */
-                    // Safety: all members are numbers, which were set to 0
-                    unsafe { &mut cell.payload.entries }
+                    &mut cell.payload.entries
                 } else {
                     /* more than three hits; copy to overflow array */
-                    cell.payload.overflow_cursor = overflow_cursor;
+                    cell.payload.set_overflow_cursor(overflow_cursor);
                     overflow_cursor += chain.len() as i32;
                     &mut overflow.as_deref_mut().unwrap_or_default()[(overflow_cursor - chain.len() as i32) as usize..]
                 };
@@ -663,11 +734,10 @@ pub extern "C-unwind" fn blast_aa_lookup_finalize(
                 /* if there are three or fewer hits, */
                 let dest: &mut [u16] = if chain.len() as i32 <= AA_HITS_PER_CELL {
                     /* copy them into the thick_backbone cell */
-                    // Safety: all members are numbers, which were set to 0
-                    unsafe { &mut cell.payload.entries }
+                    &mut cell.payload.entries
                 } else {
                     /* more than three hits; copy to overflow array */
-                    cell.payload.overflow_cursor = overflow_cursor;
+                    cell.payload.set_overflow_cursor(overflow_cursor);
                     overflow_cursor += chain.len() as i32;
                     &mut overflow.as_deref_mut().unwrap_or_default()[(overflow_cursor - chain.len() as i32) as usize..]
                 };
@@ -1550,12 +1620,10 @@ pub fn blast_compressed_aa_lookup_table_new(
     mapping, for use in the scanning phase */
     table_scale = iexp(lookup.compressed_alphabet_size, word_size - 1);
     lookup.compress_table = Some(CArray::from(&new_alphabet.compress_table[..]));
-    let scaled: Vec<i32> = new_alphabet
-        .compress_table
-        .iter()
-        .map(|&letter| if letter as i32 >= lookup.compressed_alphabet_size { -1 } else { table_scale * letter as i32 })
-        .collect();
-    lookup.scaled_compress_table = Some(CArray::from(&scaled[..]));
+    let scaled = lookup.scaled_compress_table.insert(Box::new([-1; 256]));
+    for (to, &letter) in scaled.iter_mut().zip(&new_alphabet.compress_table[..]) {
+        *to = if letter as i32 >= lookup.compressed_alphabet_size { -1 } else { table_scale * letter as i32 };
+    }
 
     /* index the query and finish up */
     s_compressed_add_neighboring_words(lookup, &new_alphabet.matrix.as_ref().unwrap().data, query, locations);
