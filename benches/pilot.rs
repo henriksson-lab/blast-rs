@@ -31,7 +31,7 @@ fn main() {
         let mut go = |f: Scan| {
             let mut range = [0, k.bases - 8];
             while range[0] <= range[1] {
-                black_box(unsafe { f(&k.wrap, &k.subject, out.as_mut_ptr(), 4096 + k.longest_chain, range.as_mut_ptr()) });
+                black_box(unsafe { f(&*k.wrap, &k.subject, out.as_mut_ptr(), 4096 + k.longest_chain, range.as_mut_ptr()) });
             }
         };
         let go = std::cell::RefCell::new(&mut go);

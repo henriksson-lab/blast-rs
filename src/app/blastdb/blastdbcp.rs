@@ -14,7 +14,7 @@ use ncbi_toolkit::corelib::ncbifile::CFile;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::ncbistr::NStr;
 use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
-use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, CTime, EStart};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::seqdbvol::extract_blast_defline;
@@ -342,16 +342,6 @@ impl BlastdbCopyApplication {
     }
 }
 
-/// `ctime(&now)`
-fn s_ctime() -> string {
-    let mut buf = [0u8; 64];
-    unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let s = libc::ctime_r(&now, buf.as_mut_ptr().cast());
-        if s.is_null() { string::new() } else { std::ffi::CStr::from_ptr(s).to_bytes().to_vec() }
-    }
-}
-
 impl CNcbiApplication for BlastdbCopyApplication {
     fn get_version(&self) -> string {
         b"1.0.0".to_vec()
@@ -416,7 +406,7 @@ impl CNcbiApplication for BlastdbCopyApplication {
             set_diag_post_level(eDiag_Info);
             set_diag_post_flag_all();
             set_diag_post_prefix(b"blastdbcp");
-            log_post(eDiag_Info, &STR!([b'-'; 72], "\n", "NEW LOG - ", s_ctime()));
+            log_post(eDiag_Info, &STR!([b'-'; 72], "\n", "NEW LOG - ", CTime::ctime()));
         }
 
         let bytes = NStr::string_to_uint8_data_size(args.get("max_file_sz")?.as_string()?, 0)?;

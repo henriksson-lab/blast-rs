@@ -224,7 +224,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         f!(side, blast_options::lookup_table_options_new, oracle_blast_options__LookupTableOptionsNew, (_, _))(eBlastTypeBlastp, own(&mut lo));
         f!(side, blast_options::blast_fill_lookup_table_options, oracle_blast_options__BLAST_FillLookupTableOptions, (_, _, _, _, _))(&mut *lo, eBlastTypePsiBlast, 0, 11. * scale, 3);
         let mut lut: *mut BlastAaLookupTable = null_mut();
-        f!(side, blast_aalookup::blast_aa_lookup_table_new, oracle_blast_aalookup__BlastAaLookupTableNew, (_, _))(lo, &mut lut);
+        f!(side, blast_aalookup::blast_aa_lookup_table_new, oracle_blast_aalookup__BlastAaLookupTableNew, (_, _))(lo, own(&mut lut));
         (*lut).use_pssm = 1;
         let (mut offsets, mut pssm, mut freq, mut karlin) = (vec![0i32], vec![], vec![], vec![]);
         for (k, d) in domains.iter().enumerate() {
@@ -241,7 +241,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             let mut ptrs: Vec<*mut i32> = rows.iter_mut().map(|r| r.as_mut_ptr()).collect();
             let mut loc = null_mut();
             add_range(side, &mut loc, 0, d.len() as i32 - 1);
-            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(lut, ptrs.as_mut_ptr(), null_mut(), loc.as_ref(), *offsets.last().unwrap());
+            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(&mut *lut, ptrs.as_mut_ptr(), null_mut(), loc.as_ref(), *offsets.last().unwrap());
             give_back(side, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, own(&mut loc).take());
             pssm.extend(rows.concat());
             for r in &p.ratios { freq.extend(r.iter().map(|&v| (v * 1e9).round() as i32)) }
@@ -252,7 +252,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             free_blk(side, blk);
             free_info(side, info);
         }
-        f!(side, blast_aalookup::blast_aa_lookup_finalize, oracle_blast_aalookup__BlastAaLookupFinalize, (_, _))(lut, eBackbone);
+        f!(side, blast_aalookup::blast_aa_lookup_finalize, oracle_blast_aalookup__BlastAaLookupFinalize, (_, _))(&mut *lut, eBackbone);
         // The legacy layout: hits point at the end of the word, holes in the overflow array closed.
         let cells = std::slice::from_raw_parts((*lut).thick_backbone as *const [i32; 4], (*lut).backbone_size as usize);
         let over = (*lut).overflow as *const i32;
@@ -276,7 +276,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         lookup.extend(backbone);
         lookup.extend(overflow);
         let head = [vec![RPS_MAGIC_NUM_28 as i32, n as i32], offsets].concat();
-        f!(side, blast_aalookup::blast_aa_lookup_table_destruct, oracle_blast_aalookup__BlastAaLookupTableDestruct, (_))(lut);
+        give_back(side, blast_oracle::generated::oracle_blast_aalookup__BlastAaLookupTableDestruct as _, own(&mut lut).take());
         give_back(side, blast_oracle::generated::oracle_blast_options__LookupTableOptionsFree as _, own(&mut lo).take());
         give_back(side, blast_oracle::generated::oracle_blast_options__PSIBlastOptionsFree as _, own(&mut opt).take());
         let mut r = Box::new(Rps { info: std::mem::zeroed(), lookup, pssm: [head.clone(), pssm].concat(), freq: [head, freq].concat(), karlin });

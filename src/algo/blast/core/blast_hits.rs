@@ -2,7 +2,6 @@
 
 use core::ffi::{c_char, c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::memcpy;
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
 use std::mem::ManuallyDrop;
@@ -533,12 +532,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_clone(hsp: *const BlastHSP) -> *mut Bl
     if !retval.is_null() {
         (*retval).score = (*hsp).score;
         (*retval).num_ident = (*hsp).num_ident;
-        memcpy((&raw mut (*retval).query).cast(), (&raw const (*hsp).query).cast(), size_of::<BlastSeg>());
-        memcpy(
-            (&raw mut (*retval).subject).cast(),
-            (&raw const (*hsp).subject).cast(),
-            size_of::<BlastSeg>(),
-        );
+        (*retval).query = (*hsp).query;
+        (*retval).subject = (*hsp).subject;
         (*retval).context = (*hsp).context;
         (*retval).evalue = (*hsp).evalue;
         (*retval).bit_score = (*hsp).bit_score;

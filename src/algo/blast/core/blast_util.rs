@@ -3,7 +3,6 @@
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
-use libc::free;
 use std::ptr::null;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, GENCODE_STRLEN, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, eNone, ePrelimSearch};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
@@ -35,11 +34,6 @@ pub const MAX_FULL_TRANSLATION: i32 = 2100;
 /// a refetch of the whole sequence, and the alignment restarted.
 /// @note this value is repeated in seqdbgeneral.hpp
 pub const FENCE_SENTRY: i32 = 201;
-
-pub unsafe extern "C-unwind" fn _sfree(x: *mut *mut c_void) {
-    free(*x);
-    *x = core::ptr::null_mut();
-}
 
 pub unsafe extern "C-unwind" fn s_seq_range_new(start: i32, stop: i32) -> SSeqRange {
     let mut retval: SSeqRange = core::mem::zeroed();

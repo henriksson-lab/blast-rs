@@ -623,18 +623,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastRPSLookupTable", "pv", blast_rs::algo::blast::core::blast_aalookup::BlastRPSLookupTable, pv);
     fld!(out, "BlastRPSLookupTable", "num_buckets", blast_rs::algo::blast::core::blast_aalookup::BlastRPSLookupTable, num_buckets);
     fld!(out, "BlastRPSLookupTable", "bucket_array", blast_rs::algo::blast::core::blast_aalookup::BlastRPSLookupTable, bucket_array);
-    rec!(out, "NeighborInfo", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo);
-    fld!(out, "NeighborInfo", "lookup", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, lookup);
-    fld!(out, "NeighborInfo", "query_word", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, query_word);
-    fld!(out, "NeighborInfo", "subject_word", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, subject_word);
-    fld!(out, "NeighborInfo", "alphabet_size", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, alphabet_size);
-    fld!(out, "NeighborInfo", "wordsize", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, wordsize);
-    fld!(out, "NeighborInfo", "charsize", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, charsize);
-    fld!(out, "NeighborInfo", "matrix", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, matrix);
-    fld!(out, "NeighborInfo", "row_max", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, row_max);
-    fld!(out, "NeighborInfo", "offset_list", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, offset_list);
-    fld!(out, "NeighborInfo", "threshold", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, threshold);
-    fld!(out, "NeighborInfo", "query_bias", blast_rs::algo::blast::core::blast_aalookup::NeighborInfo, query_bias);
     rec!(out, "CompressedNeighborInfo", blast_rs::algo::blast::core::blast_aalookup::CompressedNeighborInfo);
     fld!(out, "CompressedNeighborInfo", "lookup", blast_rs::algo::blast::core::blast_aalookup::CompressedNeighborInfo, lookup);
     fld!(out, "CompressedNeighborInfo", "query_word", blast_rs::algo::blast::core::blast_aalookup::CompressedNeighborInfo, query_word);

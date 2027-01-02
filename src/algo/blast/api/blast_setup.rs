@@ -2,6 +2,7 @@
 //! masks to the structures of the C core.
 //!
 //! Left out, as only NCBI's unit tests call it: `FindBlastDbPath`.
+use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::blast_aux::*;
 use super::blast_exception::{CBlastException, CBlastSystemException};
@@ -9,7 +10,6 @@ use super::blast_options::CBlastOptions;
 use super::blast_types::*;
 use super::core_own::*;
 use super::core_ref::*;
-use super::seqsrc_multiseq::s_strdup;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::*;
 use crate::algo::blast::core::blast_message::eBlastSevWarning;
@@ -32,7 +32,6 @@ use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{TOffsetPair, TSequenceR
 use ncbi_toolkit::util::util_misc::g_find_data_file;
 use ncbi_toolkit::{NCBI_THROW, STR};
 use core::ffi::{CStr, c_char};
-use core::ptr::null_mut;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -960,23 +959,23 @@ pub fn get_sentinel_byte(encoding: EBlastEncoding) -> Result<u8, CException> {
 }
 
 /// Get the path to the matrix, without the actual matrix name.
-fn s_get_c_string_of_matrix_path(mut full_path: string, matrix_name: &[u8]) -> *mut c_char {
+fn s_get_c_string_of_matrix_path(mut full_path: string, matrix_name: &[u8]) -> Option<CText> {
     // The following line erases the actual name of the file, so that the function returns only the path
     full_path.truncate(full_path.len() - matrix_name.len());
-    s_strdup(&full_path)
+    Some(full_path[..].into())
 }
 
 /// Returns the path (including a trailing path separator) to the location where the BLAST matrices
-/// can be found, malloc'ed; null if there is no such file. For use as `GET_MATRIX_PATH`.
-pub extern "C-unwind" fn blast_find_matrix_path(matrix_name: *const c_char, is_prot: Boolean) -> *mut c_char {
+/// can be found; None if there is no such file. For use as `GET_MATRIX_PATH`.
+pub extern "C-unwind" fn blast_find_matrix_path(matrix_name: *const c_char, is_prot: Boolean) -> Option<CText> {
     if matrix_name.is_null() {
-        return null_mut();
+        return None;
     }
     // Safety: the core gives the name of a matrix
     x_find_matrix_path(unsafe { CStr::from_ptr(matrix_name) }.to_bytes(), is_prot)
 }
 
-fn x_find_matrix_path(matrix_name: &[u8], is_prot: Boolean) -> *mut c_char {
+fn x_find_matrix_path(matrix_name: &[u8], is_prot: Boolean) -> Option<CText> {
     let mtx = matrix_name.to_ascii_uppercase();
     let sep = [CDirEntry::get_path_separator()];
 
@@ -985,13 +984,13 @@ fn x_find_matrix_path(matrix_name: &[u8], is_prot: Boolean) -> *mut c_char {
         match g_find_data_file(name) {
             Ok(full_path) if !full_path.is_empty() => return s_get_c_string_of_matrix_path(full_path, name),
             Ok(_) => {}
-            Err(_) => return null_mut(),
+            Err(_) => return None,
         }
     }
 
     // Obtain the matrix path from the ncbi configuration file
     if CNcbiApplicationAPI::instance().is_none() {
-        return null_mut();
+        return None;
     }
 
     let blastmat_env = get_env(b"BLASTMAT");
@@ -1014,7 +1013,7 @@ fn x_find_matrix_path(matrix_name: &[u8], is_prot: Boolean) -> *mut c_char {
             return s_get_c_string_of_matrix_path(full_path, name);
         }
     }
-    null_mut()
+    None
 }
 
 /// Returns the number of contexts for a given BLAST program

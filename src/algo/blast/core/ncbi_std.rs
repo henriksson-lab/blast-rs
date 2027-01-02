@@ -1,8 +1,6 @@
 //! Port of `include/algo/blast/core/ncbi_std.h` and `src/algo/blast/core/ncbi_std.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use libc::{malloc, memcpy};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 
 // ===== include/algo/blast/core/ncbi_std.h =====
 
@@ -65,20 +63,4 @@ pub const INT1_MIN: i32 = -128;
 
 /// terminating byte of a char* string.
 pub const NULLB: c_char = 0;
-
-pub unsafe extern "C-unwind" fn blast_mem_dup(orig: *const c_void, size: usize) -> *mut c_void {
-    let copy: *mut c_void;
-
-    if orig.is_null() || size == 0 {
-        return null_mut();
-    }
-
-    copy = malloc(size);
-    if copy.is_null() {
-        return null_mut();
-    }
-
-    memcpy(copy, orig, size);
-    copy
-}
 

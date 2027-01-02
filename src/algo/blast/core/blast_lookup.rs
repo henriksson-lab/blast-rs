@@ -1,8 +1,7 @@
 //! Port of `include/algo/blast/core/blast_lookup.h` and `src/algo/blast/core/blast_lookup.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use libc::{calloc, malloc, realloc};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, sfree};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc};
+use crate::algo::blast::core::c_array::Zeros;
 
 // ===== include/algo/blast/core/blast_lookup.h =====
 
@@ -69,13 +68,16 @@ pub unsafe extern "C-unwind" fn compute_table_index_incremental(
 
 /// Thin backbone cell for nucleotide lookup table with hashed words
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BackboneCell {
     pub word: u32,
     pub offset: i32,
     pub num_offsets: i32,
-    pub next: *mut BackboneCell,
+    pub next: Option<Box<BackboneCell>>,
 }
+
+// SAFETY: numbers, and no next one
+unsafe impl Zeros for BackboneCell {}
 
 /// Hash function type for the lookup table
 pub type TNaLookupHashFunction = Option<unsafe extern "C-unwind" fn(*mut u8, u32) -> u32>;
@@ -87,53 +89,20 @@ pub type TNaLookupHashFunction = Option<unsafe extern "C-unwind" fn(*mut u8, u32
 /// @param charsize Number of bits in one letter [in]
 /// @param seq pointer to the beginning of the word [in]
 /// @param query_offset the offset in the query where the word occurs [in]
-pub unsafe extern "C-unwind" fn blast_lookup_add_word_hit(
-    backbone: *mut *mut i32,
+///
+/// A chain knows its length, which the original stores in its first two elements
+pub unsafe fn blast_lookup_add_word_hit(
+    backbone: &mut [Vec<i32>],
     wordsize: i32,
     charsize: i32,
-    seq: *mut u8,
+    seq: *const u8,
     query_offset: i32,
 ) {
-    let index: i32;
-    let mut chain: *mut i32 = null_mut();
-    let mut chain_size: i32 = 0; /* total number of elements in the chain */
-    /* number of occupied elements in the chain,
-    not including the zeroth and first
-    positions */
-    let mut hits_in_chain: i32 = 0;
-
     /* compute the backbone cell to update */
-    index = compute_table_index(wordsize, charsize, seq);
-
-    /* if backbone cell is null, initialize a new chain */
-    if (*backbone.offset(index as isize)).is_null() {
-        chain_size = 8;
-        hits_in_chain = 0;
-        chain = malloc(chain_size as usize * size_of::<i32>()).cast();
-        debug_assert!(!chain.is_null());
-        *chain.add(0) = chain_size;
-        *chain.add(1) = hits_in_chain;
-        *backbone.offset(index as isize) = chain;
-    } else {
-        /* otherwise, use the existing chain */
-        chain = *backbone.offset(index as isize);
-        chain_size = *chain.add(0);
-        hits_in_chain = *chain.add(1);
-    }
-
-    /* if the chain is full, allocate more room */
-    if hits_in_chain + 2 == chain_size {
-        chain_size = chain_size * 2;
-        chain = realloc(chain.cast(), chain_size as usize * size_of::<i32>()).cast();
-        debug_assert!(!chain.is_null());
-
-        *backbone.offset(index as isize) = chain;
-        *chain.add(0) = chain_size;
-    }
+    let index: i32 = compute_table_index(wordsize, charsize, seq);
 
     /* add the hit */
-    *chain.offset((*chain.add(1) + 2) as isize) = query_offset;
-    *chain.add(1) += 1;
+    backbone[index as usize].push(query_offset);
 }
 
 /// Add all applicable query offsets to a generic lookup table
@@ -145,8 +114,8 @@ pub unsafe extern "C-unwind" fn blast_lookup_add_word_hit(
 ///                      (must be <= word_length) [in]
 /// @param query The query sequence [in]
 /// @param locations What locations on the query sequence to index? [in]
-pub unsafe extern "C-unwind" fn blast_lookup_index_query_exact_matches(
-    backbone: *mut *mut i32,
+pub unsafe fn blast_lookup_index_query_exact_matches(
+    backbone: &mut [Vec<i32>],
     word_length: i32,
     charsize: i32,
     lut_word_length: i32,
@@ -212,25 +181,9 @@ pub unsafe extern "C-unwind" fn blast_lookup_index_query_exact_matches(
     }
 }
 
-pub unsafe extern "C-unwind" fn backbone_cell_free(cell: *mut BackboneCell) -> *mut BackboneCell {
-    let mut b: *mut BackboneCell = cell;
-    while !b.is_null() {
-        let next: *mut BackboneCell = (*b).next;
-        sfree!(b);
-        b = next;
-    }
-
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn backbone_cell_new(word: u32, offset: i32) -> *mut BackboneCell {
-    let cell: *mut BackboneCell = calloc(1, size_of::<BackboneCell>()).cast();
-    if cell.is_null() {
-        backbone_cell_free(cell);
-        return null_mut();
-    }
-
-    backbone_cell_init(cell, word, offset);
+pub extern "C-unwind" fn backbone_cell_new(word: u32, offset: i32) -> Box<BackboneCell> {
+    let mut cell = Box::new(BackboneCell::default());
+    backbone_cell_init(&mut cell, word, offset);
     cell
 }
 
@@ -238,21 +191,17 @@ pub unsafe extern "C-unwind" fn backbone_cell_new(word: u32, offset: i32) -> *mu
 /// @param cell Pointer to allocated cell [in|out]
 /// @param word Nucleotide word in 2na [in]
 /// @param offset Offset for the word [in]
-pub unsafe extern "C-unwind" fn backbone_cell_init(cell: *mut BackboneCell, word: u32, offset: i32) -> i32 {
-    if cell.is_null() {
-        return -1;
-    }
-
-    (*cell).word = word;
-    (*cell).offset = offset;
-    (*cell).num_offsets = 1;
+pub extern "C-unwind" fn backbone_cell_init(cell: &mut BackboneCell, word: u32, offset: i32) -> i32 {
+    cell.word = word;
+    cell.offset = offset;
+    cell.num_offsets = 1;
 
     0
 }
 
-pub unsafe extern "C-unwind" fn s_add_word_hit(
-    backbone: *mut BackboneCell,
-    offsets: *mut i32,
+pub unsafe fn s_add_word_hit(
+    backbone: &mut [BackboneCell],
+    offsets: &mut [i32],
     wordsize: i32,
     charsize: i32,
     seq: *mut u8,
@@ -290,31 +239,27 @@ pub unsafe extern "C-unwind" fn s_add_word_hit(
     offset += 1;
 
     /* if the hash table entry is emtpy, initialize a new cell */
-    if (*backbone.offset(index as isize)).num_offsets == 0 {
-        backbone_cell_init(backbone.offset(index as isize), large_index, offset);
+    let mut b = &mut backbone[index as usize];
+    if b.num_offsets == 0 {
+        backbone_cell_init(b, large_index, offset);
     } else {
         /* otherwise check if the word was already added */
-        let mut b: *mut BackboneCell = backbone.offset(index as isize);
-        while !(*b).next.is_null() && (*b).word != large_index {
-            b = (*b).next;
+        while b.next.is_some() && b.word != large_index {
+            b = b.next.as_deref_mut().unwrap();
         }
 
         /* if word was already added, add the new offset to an existing cell */
-        if (*b).word == large_index {
+        if b.word == large_index {
             /* word offsets are all sored in a linear array where next offset =
             offsets[current offset] until offset is zero (similarily to
             next_pos array in MBLookupTable) */
-            debug_assert!(*offsets.offset(offset as isize) == 0);
-            *offsets.offset(offset as isize) = (*b).offset;
-            (*b).offset = offset;
-            (*b).num_offsets += 1;
+            debug_assert!(offsets[offset as usize] == 0);
+            offsets[offset as usize] = b.offset;
+            b.offset = offset;
+            b.num_offsets += 1;
         } else {
             /* otherwise creare a new cell */
-            debug_assert!((*b).next.is_null());
-            (*b).next = backbone_cell_new(large_index, offset);
-            if (*b).next.is_null() {
-                return -1;
-            }
+            b.next = Some(backbone_cell_new(large_index, offset));
         }
     }
 
@@ -333,9 +278,9 @@ pub unsafe extern "C-unwind" fn s_add_word_hit(
 /// @param hash_func Hash function for words in 2na [in]
 /// @param pv_array A bit fields with bits set for words that are to be included
 ///                 in the lookup table. Must be 1 bit per word. [in]
-pub unsafe extern "C-unwind" fn blast_hash_lookup_index_query_exact_matches(
-    backbone: *mut BackboneCell,
-    offsets: *mut i32,
+pub unsafe fn blast_hash_lookup_index_query_exact_matches(
+    backbone: &mut [BackboneCell],
+    offsets: &mut [i32],
     word_length: i32,
     charsize: i32,
     lut_word_length: i32,

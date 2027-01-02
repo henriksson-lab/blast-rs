@@ -4,7 +4,7 @@ use blast_rs::algo::blast::core::{blast_def::*, blast_nalookup::*, blast_options
 
 pub type Scan = unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
 
-pub struct Case { pub wrap: LookupTableWrap, pub subject: BLAST_SequenceBlk, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
+pub struct Case { pub wrap: std::mem::ManuallyDrop<LookupTableWrap>, pub subject: BLAST_SequenceBlk, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
 
 /// `period` > 0 makes a repetitive query, which fills the overflow lists.
 pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: usize, bases: usize, similar: bool) -> Case {
@@ -43,7 +43,8 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
         opt.lut_type = eSmallNaLookupTable;
         let mut lut = std::ptr::null_mut();
         assert_eq!(new(&mut *query, &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
-        let mut wrap: LookupTableWrap = std::mem::zeroed();
+        // the table is that of the original
+        let mut wrap = std::mem::ManuallyDrop::new(LookupTableWrap::default());
         wrap.lut_type = eSmallNaLookupTable;
         wrap.lut = lut.cast();
         let mut subject: BLAST_SequenceBlk = std::mem::zeroed();

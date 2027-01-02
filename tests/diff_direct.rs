@@ -114,18 +114,6 @@ struct ListNode {
     next: *mut ListNode,
 }
 #[test]
-fn copies() {
-    both("BlastMemDup", |s, o| unsafe {
-        let v: Vec<u8> = (0..100).collect();
-        for n in [0, 1, 64, 100] {
-            let p = k!(s, blast_mem_dup(v.as_ptr().cast(), n));
-            say!(o, "{n} {:?}", if p.is_null() { None } else { Some(std::slice::from_raw_parts(p.cast::<u8>(), n)) });
-            libc::free(p);
-        }
-        say!(o, "{}", k!(s, blast_mem_dup(null(), 5)).is_null());
-    });
-}
-#[test]
 fn genetic_code_nodes() {
     both("genetic code nodes", |s, o| {
         #[repr(C)]
@@ -708,13 +696,6 @@ fn composition_helpers() {
             let (mut e, mut l, mut n) = (0., 0., 0);
             say!(o, "{}", calls_fn!(s, crate::safe::entropy_new_context, oracle_composition_adjustment__Blast_EntropyOldFreqNewContext, (_, _, _, _, _, _))(&mut e, &mut l, &mut n, tp.as_mut_ptr(), qa.as_ptr(), qb.as_ptr()));
             say!(o, "{} {} {n}", hex(e), hex(l));
-        }
-    });
-    both("freeing memory", |s, o| unsafe {
-        for size in [0, 8] {
-            let mut p: *mut std::ffi::c_void = if size == 0 { null_mut() } else { libc::malloc(size) };
-            k!(s, _sfree(&mut p));
-            say!(o, "{}", p.is_null());
         }
     });
     both("alignment lists and heaps", |s, o| unsafe {

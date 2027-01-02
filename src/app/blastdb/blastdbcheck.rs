@@ -369,7 +369,7 @@ struct CSampleTest {
 impl CSampleTest {
     fn new(log: &Rc<CBlastDbCheckLog>, n: i32, flags: i32) -> Self {
         // Should this be controllable via the command line?
-        let t = unsafe { libc::time(std::ptr::null_mut()) };
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
         CSampleTest { m_Base: CTestActionBase { m_Log: log.clone(), m_TestName: "Sample", m_Flags: flags }, m_Rng: CRandom::from_seed(t as u32), m_N: n }
     }
 }

@@ -106,31 +106,15 @@ fn s_is_wgs_id(id: &[u8]) -> bool {
     matches!(s_find(id, 0, true), Some(first_digit_pos @ 4..=6) if s_find(id, first_digit_pos, false).is_none())
 }
 
-/// The message of an error, and frees what it has
-unsafe fn s_error_string(err_msg: &mut TVDBErrMsg) -> string {
-    let err_string = vdbsrc_format_error_msg(err_msg).to_bytes().to_vec();
-    vdbsrc_release_error_msg(err_msg);
-    err_string
-}
-
-unsafe fn s_take_string(s: *mut c_char) -> string {
-    let r = CStr::from_ptr(s).to_bytes().to_vec();
-    libc::free(s.cast());
-    r
-}
-
 /// Opens the runs. Also returns the names of those that can't be opened, and their number (or -1).
 fn s_seq_src_init(runs: &[string], is_csra: bool, include_filtered_reads: bool) -> (Option<CSeqSrc>, Vec<string>, u32) {
     let accessions: Vec<CString> = runs.iter().map(|r| CString::new(r.as_slice()).unwrap_or_default()).collect();
-    let pointers: Vec<*const c_char> = accessions.iter().map(|a| a.as_ptr()).collect();
-    let mut is_run_excluded = vec![FALSE; runs.len()];
+    let mut is_run_excluded = vec![false; runs.len()];
     let mut rc = 0;
-    // Safety: there are as many names and flags as runs
-    let seq_src = unsafe {
-        sra_blast_seq_src_init(pointers.as_ptr(), runs.len() as u32, FALSE, is_run_excluded.as_mut_ptr(), &mut rc, is_csra as Boolean, include_filtered_reads as Boolean)
-            .map(|seq_src| CSeqSrc::new(seq_src))
-    };
-    let excluded = runs.iter().zip(is_run_excluded).filter(|(_, x)| *x != FALSE).map(|(r, _)| r.clone()).collect();
+    let seq_src = sra_blast_seq_src_init(&accessions, false, &mut is_run_excluded, &mut rc, is_csra, include_filtered_reads);
+    // Safety: it was made for this
+    let seq_src = seq_src.map(|seq_src| unsafe { CSeqSrc::new(seq_src) });
+    let excluded = runs.iter().zip(is_run_excluded).filter(|(_, x)| *x).map(|(r, _)| r.clone()).collect();
     (seq_src, excluded, rc)
 }
 
@@ -139,9 +123,8 @@ fn s_list(names: &[string]) -> string {
     names.iter().flat_map(|n| n.iter().copied().chain([b' '])).collect()
 }
 
-/// The sequence that a string of the library, which is freed, stands for
-unsafe fn s_make_bioseq(cstr_seq: *mut c_char, id: CSeq_id, oid: u64) -> Result<CBioseq, CException> {
-    let seq = if cstr_seq.is_null() { string::new() } else { s_take_string(cstr_seq) };
+/// The sequence that a string stands for
+fn s_make_bioseq(seq: string, id: CSeq_id, oid: u64) -> Result<CBioseq, CException> {
     if seq.is_empty() {
         NCBI_THROW!(CException, eUnknown, STR!("Got an empty VDB sequence string for OID=", oid.to_string()));
     }
@@ -227,7 +210,7 @@ impl CVDBBlastUtil {
     }
 
     pub fn release_vdb_manager() {
-        unsafe { vdbsrc_release_vdb_manager() }
+        vdbsrc_release_vdb_manager()
     }
 
     /// Access the VDB BlastSeqSrc
@@ -260,22 +243,19 @@ impl CVDBBlastUtil {
         }
         let vdbData = self.x_vdb_data()?;
         let readName = CString::new(nameStr.as_slice()).unwrap_or_default();
-        let mut oid = 0;
-        if unsafe { vdbsrc_get_oid_from_read_name(vdbData, readName.as_ptr(), &mut oid) } == FALSE {
+        let Some(oid) = vdbsrc_get_oid_from_read_name(unsafe { &*vdbData }, &readName) else {
             NCBI_THROW!(CException, eUnknown, STR!("Failed to get the OID for the VDB tag: ", nameStr));
-        }
+        };
         Ok(oid as u32)
     }
 
     /// Get the VDB sequence ID for the given ordinal number, `None` if its name is too long.
     pub fn get_vdb_seq_id_from_oid(&self, oid: u32) -> Result<Option<CSeq_id>, CException> {
         let vdbData = self.x_vdb_data()?;
-        let mut nameRun = [0 as c_char; 100];
-        if unsafe { vdbsrc_get_read_name_for_oid(vdbData, oid as i32, nameRun.as_mut_ptr(), 100) } == FALSE {
+        let Some(mut strId) = vdbsrc_get_read_name_for_oid(unsafe { &*vdbData }, oid as i32, 100) else {
             return Ok(None);
-        }
+        };
         let gnl_tag = b"gnl|SRA|";
-        let mut strId = unsafe { CStr::from_ptr(nameRun.as_ptr()) }.to_bytes().to_vec();
         if self.m_isCSRAUtil {
             let last = deref(NStr::split_views(&strId, b"/", NStr::fSplit_Tokenize).last().map(|s| s.to_vec()))?;
             if last.contains(&b'|') {
@@ -301,43 +281,30 @@ impl CVDBBlastUtil {
     pub fn create_bioseq_from_vdb_seq_id(&self, seqId: &CSeq_id) -> Result<CBioseq, CException> {
         let vdbData = self.x_vdb_data()?;
         let oid = self.get_oid_from_vdb_seq_id(seqId)? as u64;
-        unsafe {
-            let mut cstrSeq = null_mut();
-            let mut errMsg = kEmptyErrorMsg;
-            let rc = vdbsrc_get4na_sequence_as_string(vdbData, oid, &mut cstrSeq, &mut errMsg);
-            vdbsrc_release_error_msg(&mut errMsg);
-            if rc == FALSE {
-                NCBI_THROW!(CException, eUnknown, STR!("Failed to read the VDB sequence string for OID=", oid.to_string()));
-            }
-            s_make_bioseq(cstrSeq, seqId.clone(), oid)
-        }
+        let mut errMsg = kEmptyErrorMsg;
+        let Some(seq) = vdbsrc_get4na_sequence_as_string(unsafe { &mut *vdbData }, oid, &mut errMsg) else {
+            NCBI_THROW!(CException, eUnknown, STR!("Failed to read the VDB sequence string for OID=", oid.to_string()));
+        };
+        s_make_bioseq(seq, seqId.clone(), oid)
     }
 
     /// Get the CBioseq object for the given OID. This uses the 2na reader, so the OIDs have to be those of an iteration.
     pub fn create_bioseq_from_oid(&self, oid: u64) -> Result<Option<CBioseq>, CException> {
         let vdbData = self.x_vdb_data()?;
-        unsafe {
-            // The original has a test for a missing reader that depends on an error message that is always empty there, so does nothing
-            let mut errMsg = kEmptyErrorMsg;
-            let mut cstrSeq = null_mut();
-            let rc = vdbsrc_get2na_sequence_as_string(vdbData, oid, &mut cstrSeq, &mut errMsg);
-            if rc == FALSE && errMsg.isError != FALSE {
-                err_post(eDiag_Error, &s_error_string(&mut errMsg));
-                NCBI_THROW!(CException, eUnknown, STR!("Failed to read the VDB sequence string for OID=", oid.to_string()));
-            } else if rc == FALSE {
-                err_post(eDiag_Warning, b"All sequences in the set has been read");
-                vdbsrc_release_error_msg(&mut errMsg);
-                return Ok(None);
-            }
-            vdbsrc_release_error_msg(&mut errMsg);
-            if *cstrSeq == 0 {
-                return s_make_bioseq(cstrSeq, CSeq_id::default(), oid).map(Some);
-            }
-            let Some(id) = self.get_vdb_seq_id_from_oid(oid as u32)? else {
-                NCBI_THROW!(CException, eUnknown, STR!("Failed to seq id for OID=", oid.to_string()));
-            };
-            s_make_bioseq(cstrSeq, id, oid).map(Some)
+        // The original has a test for a missing reader that depends on an error message that is always empty there, so does nothing.
+        // It also has a case for a failure without a message, which there isn't.
+        let mut errMsg = kEmptyErrorMsg;
+        let Some(seq) = vdbsrc_get2na_sequence_as_string(unsafe { &*vdbData }, oid, &mut errMsg) else {
+            err_post(eDiag_Error, vdbsrc_format_error_msg(&errMsg).to_bytes());
+            NCBI_THROW!(CException, eUnknown, STR!("Failed to read the VDB sequence string for OID=", oid.to_string()));
+        };
+        if seq.is_empty() {
+            return s_make_bioseq(seq, CSeq_id::default(), oid).map(Some);
         }
+        let Some(id) = self.get_vdb_seq_id_from_oid(oid as u32)? else {
+            NCBI_THROW!(CException, eUnknown, STR!("Failed to seq id for OID=", oid.to_string()));
+        };
+        s_make_bioseq(seq, id, oid).map(Some)
     }
 
     /// Is this the name of an SRA run (with or without a path)?
@@ -350,7 +317,7 @@ impl CVDBBlastUtil {
     pub fn is_csra(db_name: &string) -> Result<bool, CException> {
         if Self::is_sra(db_name) {
             let name = CString::new(db_name.as_slice()).unwrap_or_default();
-            match unsafe { vdbsrc_is_csra(name.as_ptr()) } {
+            match vdbsrc_is_csra(&name) {
                 1 => return Ok(true),
                 -1 => NCBI_THROW!(CException, eInvalid, "Check for csra retruns error"),
                 _ => {}
@@ -378,30 +345,31 @@ impl CVDBBlastUtil {
     /// Number of sequences and total length
     pub fn get_vdb_stats(strAllRuns: &string, getRefStats: bool) -> Result<(u64, u64), CException> {
         let util = Self::x_new_for_stats(getRefStats, strAllRuns)?;
-        let vdbData = util.x_vdb_data()?;
-        unsafe { Ok(((*vdbData).numSeqs, vdbsrc_get_tot_seq_len(vdbData))) }
+        // Safety: only this has the object
+        let vdbData = unsafe { &mut *util.x_vdb_data()? };
+        Ok((vdbData.numSeqs, vdbsrc_get_tot_seq_len(vdbData)))
     }
 
     /// Number of sequences, and total, maximum and average length
     pub fn get_vdb_stats_lengths(strAllRuns: &string, getRefStats: bool) -> Result<(u64, u64, u64, u64), CException> {
         let util = Self::x_new_for_stats(getRefStats, strAllRuns)?;
-        let vdbData = util.x_vdb_data()?;
-        unsafe { Ok(((*vdbData).numSeqs, vdbsrc_get_tot_seq_len(vdbData), vdbsrc_get_max_seq_len(vdbData), vdbsrc_get_avg_seq_len(vdbData))) }
+        // Safety: only this has the object
+        let vdbData = unsafe { &mut *util.x_vdb_data()? };
+        Ok((vdbData.numSeqs, vdbsrc_get_tot_seq_len(vdbData), vdbsrc_get_max_seq_len(vdbData), vdbsrc_get_avg_seq_len(vdbData)))
     }
 
     /// Number of sequences and total length, of the reads and then of the reference sequences
     pub fn get_all_stats(strAllRuns: &string) -> Result<(u64, u64, u64, u64), CException> {
         let util = Self::x_new_for_stats(false, strAllRuns)?;
-        let vdbData = util.x_vdb_data()?;
-        unsafe {
-            let (num_seqs, length) = ((*vdbData).numSeqs, vdbsrc_get_tot_seq_len(vdbData));
-            let mut vdbErrMsg = kEmptyErrorMsg;
-            vdbsrc_make_csra_seq_src_from_sra_seq_src(vdbData, &mut vdbErrMsg, TRUE);
-            if vdbErrMsg.isError != FALSE {
-                return Ok((num_seqs, length, 0, 0));
-            }
-            Ok((num_seqs, length, (*vdbData).numSeqs, vdbsrc_get_tot_seq_len(vdbData)))
+        // Safety: only this has the object
+        let vdbData = unsafe { &mut *util.x_vdb_data()? };
+        let (num_seqs, length) = (vdbData.numSeqs, vdbsrc_get_tot_seq_len(vdbData));
+        let mut vdbErrMsg = kEmptyErrorMsg;
+        vdbsrc_make_csra_seq_src_from_sra_seq_src(vdbData, &mut vdbErrMsg, true);
+        if vdbErrMsg.isError {
+            return Ok((num_seqs, length, 0, 0));
         }
+        Ok((num_seqs, length, vdbData.numSeqs, vdbsrc_get_tot_seq_len(vdbData)))
     }
 
     /// Check if the runs can be opened; throws if not

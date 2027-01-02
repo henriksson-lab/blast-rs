@@ -86,7 +86,7 @@ def numbers(s, macros=()):
     return out - {0., 1., 2.}
 
 
-MACROS = {'__sfree': 'sfree!'}
+MACROS = {}
 c_macros = {(md, n) for _, md, n, _, _, _ in e.macro_defs}
 raw = 0
 bad, ok, seen, files = [], set(), {}, collections.defaultdict(list)

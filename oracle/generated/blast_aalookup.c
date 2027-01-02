@@ -5,18 +5,6 @@
 
 void oracle_report_blast_aalookup(oracle_sink sink, void* ctx)
 {
-    R("NeighborInfo", sizeof((*(NeighborInfo*)0)), 0, _Alignof(__typeof__((*(NeighborInfo*)0))));
-    F("NeighborInfo", "lookup", (*(NeighborInfo*)0), lookup);
-    F("NeighborInfo", "query_word", (*(NeighborInfo*)0), query_word);
-    F("NeighborInfo", "subject_word", (*(NeighborInfo*)0), subject_word);
-    F("NeighborInfo", "alphabet_size", (*(NeighborInfo*)0), alphabet_size);
-    F("NeighborInfo", "wordsize", (*(NeighborInfo*)0), wordsize);
-    F("NeighborInfo", "charsize", (*(NeighborInfo*)0), charsize);
-    F("NeighborInfo", "matrix", (*(NeighborInfo*)0), matrix);
-    F("NeighborInfo", "row_max", (*(NeighborInfo*)0), row_max);
-    F("NeighborInfo", "offset_list", (*(NeighborInfo*)0), offset_list);
-    F("NeighborInfo", "threshold", (*(NeighborInfo*)0), threshold);
-    F("NeighborInfo", "query_bias", (*(NeighborInfo*)0), query_bias);
     R("CompressedNeighborInfo", sizeof((*(CompressedNeighborInfo*)0)), 0, _Alignof(__typeof__((*(CompressedNeighborInfo*)0))));
     F("CompressedNeighborInfo", "lookup", (*(CompressedNeighborInfo*)0), lookup);
     F("CompressedNeighborInfo", "query_word", (*(CompressedNeighborInfo*)0), query_word);

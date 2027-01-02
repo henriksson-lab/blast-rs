@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::{CArray, ptr, ptr_mut};
+use crate::algo::blast::core::c_array::{CArray, array_ptr, ptr, ptr_mut};
 use crate::algo::blast::core::aa_ungapped::{blast_aa_word_finder, blast_rps_word_finder};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable};
 use crate::algo::blast::core::blast_aascan::blast_choose_protein_scan_subject;
@@ -1152,7 +1152,7 @@ pub unsafe fn s_rps_preliminary_search_engine(
     /* modify scoring and gap alignment structures for
     use with RPS blast. */
     (*gap_align).position_based = TRUE;
-    rps_psi_matrix_attach((*gap_align).sbp, (*lookup).rps_pssm, (*lookup).alphabet_size);
+    rps_psi_matrix_attach((*gap_align).sbp, array_ptr(&(*lookup).rps_pssm), (*lookup).alphabet_size);
 
     /* determine the total number of residues in the db.
     This figure must also include one trailing NULL for

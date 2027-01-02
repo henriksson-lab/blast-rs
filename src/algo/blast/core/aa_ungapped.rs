@@ -2,7 +2,7 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use crate::algo::blast::core::c_array::ptr_mut;
+use crate::algo::blast::core::c_array::{array_ptr, ptr_mut};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, RPSBucket};
 use crate::algo::blast::core::blast_aascan::{TAaScanSubjectFunction, blast_rps_scan_subject};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, NUM_FRAMES};
@@ -205,8 +205,8 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
         /* for each region of the concatenated database */
         i = 0;
         while i < (*lookup).num_buckets {
-            let curr_bucket: *mut RPSBucket = (*lookup).bucket_array.offset(i as isize);
-            let offset_pairs: *mut BlastOffsetPair = (*curr_bucket).offset_pairs;
+            let curr_bucket: *mut RPSBucket = array_ptr(&(*lookup).bucket_array).offset(i as isize);
+            let offset_pairs: *mut BlastOffsetPair = (*curr_bucket).offset_pairs.raw();
             hits = (*curr_bucket).num_filled;
 
             /* handle each hit in the neighborhood. Because the neighborhood
@@ -583,8 +583,8 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
         totalhits += hits;
         i = 0;
         while i < (*lookup).num_buckets {
-            let curr_bucket: *mut RPSBucket = (*lookup).bucket_array.offset(i as isize);
-            let offset_pairs: *mut BlastOffsetPair = (*curr_bucket).offset_pairs;
+            let curr_bucket: *mut RPSBucket = array_ptr(&(*lookup).bucket_array).offset(i as isize);
+            let offset_pairs: *mut BlastOffsetPair = (*curr_bucket).offset_pairs.raw();
             hits = (*curr_bucket).num_filled;
 
             /* handle each hit in the neighborhood. Because the neighborhood

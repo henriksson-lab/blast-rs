@@ -8,6 +8,7 @@ use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::*;
+use crate::algo::blast::core::c_array::free_box;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::{CCoreMut, CCoreRef};
 use super::query_data::ILocalQueryData;
@@ -65,6 +66,18 @@ impl<T> CStructWrapper<T> {
     /// The pointer managed by this object
     pub fn get_pointer(&self) -> *mut T {
         self.m_Data.as_ptr()
+    }
+}
+
+/// For structures that free themselves
+impl<T> From<Box<T>> for CStructWrapper<T> {
+    fn from(obj: Box<T>) -> Self {
+        unsafe extern "C-unwind" fn free<T>(obj: *mut T) -> *mut T {
+            // Safety: it is from the box below
+            unsafe { free_box(obj) };
+            null_mut()
+        }
+        CStructWrapper { m_Data: NonNull::from(Box::leak(obj)), m_DeleteFunction: Some(free) }
     }
 }
 
@@ -325,7 +338,7 @@ impl CSetupFactory {
     pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: &TBlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: Option<&TBlastSeqSrc>, num_threads: usize) -> Result<TLookupTableWrap, CException> {
         let queries = query_data.get_sequence_blk()?;
         let mut blast_msg = vec![];
-        let mut retval: *mut LookupTableWrap = null_mut();
+        let mut retval = None;
         let lookup_segments = lookup_segments_wrap.get_locs();
 
         unsafe {
@@ -346,22 +359,21 @@ impl CSetupFactory {
                 NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "LookupTableWrapInit", status)?);
             }
 
+            let mut retval = retval.expect("the core made the structure");
+
             // For PHI BLAST, save information about pattern occurrences in query in the BlastQueryInfo structure
             if blast_program_is_phi_blast(opts_memento.m_ProgramType) != 0 {
-                let phi_lookup_table = (*retval).lut.cast::<SPHIPatternSearchBlk>();
+                let phi_lookup_table = retval.lut.cast::<SPHIPatternSearchBlk>();
                 let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, queries, lookup_segments, query_data.get_query_info()?, Some(&mut blast_msg));
                 if status != 0 {
                     NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "Blast_SetPHIPatternInfo", status)?);
                 }
             }
-        }
 
-        // Safety: the table was just made
-        unsafe {
             if seqsrc.is_some() {
-                get_db_index_set_query_info_fn()(&mut *retval, lookup_segments_wrap);
+                get_db_index_set_query_info_fn()(&mut retval, lookup_segments_wrap);
             }
-            Ok(CStructWrapper::new(retval, Some(lookup_table_wrap_free)))
+            Ok(retval.into())
         }
     }
 

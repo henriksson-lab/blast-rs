@@ -1,9 +1,7 @@
 //! Port of `src/algo/blast/vdb/error_priv.h` and `error_priv.c` (NCBI BLAST+ 2.17.0): the internal error messages.
 use crate::algo::blast::core::c_array::CText;
 use super::vdb_blast::RCExplain;
-use crate::algo::blast::core::ncbi_std::*;
 use core::ffi::{CStr, c_char};
-use core::ptr::null_mut;
 
 /// Error codes
 pub type TVDBErrCode = u32;
@@ -63,63 +61,40 @@ pub const eVDBSRC_ID_OUT_OF_RANGE: TVDBErrCode = 25;
 pub const eVDBSRC_4NA_REF_SEQ_BUF_OVERFLOW: TVDBErrCode = 26;
 
 /// Structure describing an error
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct TVDBErrMsg {
     /// True if the object describes an error
-    pub isError: Boolean,
+    pub isError: bool,
     /// SRA error, rcNoErr if the error is local
     pub resultCode: u32,
     /// Local error code, set by this library
     pub localCode: TVDBErrCode,
     /// Optional context string for the error
-    pub msgContext: *mut c_char,
+    pub msgContext: Option<CText>,
 }
 
-/// Initialize the error message using the VDB error code. The structure must be initialized or empty, since its context string is freed.
-pub unsafe fn vdbsrc_init_error_msg(vdb_err_msg: *mut TVDBErrMsg, rc: u32, local_code: TVDBErrCode) {
-    libc::free((*vdb_err_msg).msgContext.cast());
-    (*vdb_err_msg).isError = (local_code != eVDBSRC_NO_ERROR) as Boolean;
-    (*vdb_err_msg).resultCode = rc;
-    (*vdb_err_msg).localCode = local_code;
-    (*vdb_err_msg).msgContext = null_mut();
+/// Initialize the error message using the VDB error code.
+pub fn vdbsrc_init_error_msg(vdb_err_msg: &mut TVDBErrMsg, rc: u32, local_code: TVDBErrCode) {
+    *vdb_err_msg = TVDBErrMsg { isError: local_code != eVDBSRC_NO_ERROR, resultCode: rc, localCode: local_code, msgContext: None };
 }
 
 /// Initialize the error message using the VDB error code and a context string.
-pub unsafe fn vdbsrc_init_error_msg_with_context(vdb_err_msg: *mut TVDBErrMsg, rc: u32, local_code: TVDBErrCode, msg_context: *const c_char) {
-    libc::free((*vdb_err_msg).msgContext.cast());
-    (*vdb_err_msg).isError = TRUE;
-    (*vdb_err_msg).resultCode = rc;
-    (*vdb_err_msg).localCode = local_code;
-    (*vdb_err_msg).msgContext = if msg_context.is_null() { null_mut() } else { libc::strdup(msg_context) };
+pub fn vdbsrc_init_error_msg_with_context(vdb_err_msg: &mut TVDBErrMsg, rc: u32, local_code: TVDBErrCode, msg_context: Option<CText>) {
+    *vdb_err_msg = TVDBErrMsg { isError: true, resultCode: rc, localCode: local_code, msgContext: msg_context };
 }
 
 /// Initialize the error message using only the local error code.
-pub unsafe fn vdbsrc_init_local_error_msg(vdb_err_msg: *mut TVDBErrMsg, local_code: TVDBErrCode) {
+pub fn vdbsrc_init_local_error_msg(vdb_err_msg: &mut TVDBErrMsg, local_code: TVDBErrCode) {
     vdbsrc_init_error_msg(vdb_err_msg, 0, local_code);
 }
 
-/// Initialize the empty (no error) message.
-pub unsafe fn vdbsrc_init_empty_error_msg(vdb_err_msg: *mut TVDBErrMsg) {
-    (*vdb_err_msg).isError = FALSE;
-    (*vdb_err_msg).resultCode = 0;
-    (*vdb_err_msg).localCode = eVDBSRC_NO_ERROR;
-    (*vdb_err_msg).msgContext = null_mut();
-}
-
 /// An empty message
-pub const kEmptyErrorMsg: TVDBErrMsg = TVDBErrMsg { isError: FALSE, resultCode: 0, localCode: eVDBSRC_NO_ERROR, msgContext: null_mut() };
+pub const kEmptyErrorMsg: TVDBErrMsg = TVDBErrMsg { isError: false, resultCode: 0, localCode: eVDBSRC_NO_ERROR, msgContext: None };
 
-/// Release the error message object.
-pub unsafe fn vdbsrc_release_error_msg(vdb_err_msg: *mut TVDBErrMsg) {
-    libc::free((*vdb_err_msg).msgContext.cast());
-    (*vdb_err_msg).msgContext = null_mut();
-}
-
-/// Format the error message as a user-readable string, to be freed by the caller.
-pub unsafe fn vdbsrc_format_error_msg(vdb_err_msg: *const TVDBErrMsg) -> CText {
+/// Format the error message as a user-readable string.
+pub fn vdbsrc_format_error_msg(vdb_err_msg: &TVDBErrMsg) -> CText {
     // Select the message prefix
-    let msg_prefix: &str = match (*vdb_err_msg).localCode {
+    let msg_prefix: &str = match vdb_err_msg.localCode {
         eVDBSRC_NO_ERROR => "No errors reported",
         eVDBSRC_MGR_LOAD_ERROR => "Failed to create the VDB manager object",
         eVDBSRC_MGR_FREE_ERROR => "Failed to release the VDB manager object",
@@ -151,18 +126,22 @@ pub unsafe fn vdbsrc_format_error_msg(vdb_err_msg: *const TVDBErrMsg) -> CText {
     };
     let mut text = msg_prefix.as_bytes().to_vec();
     // the context
-    if !(*vdb_err_msg).msgContext.is_null() {
+    if let Some(context) = &vdb_err_msg.msgContext {
         text.extend_from_slice(b" (");
-        text.extend_from_slice(CStr::from_ptr((*vdb_err_msg).msgContext).to_bytes());
+        text.extend_from_slice(context.to_bytes());
         text.push(b')');
     }
     // the message body: the library's own error
-    if (*vdb_err_msg).resultCode != 0 {
+    if vdb_err_msg.resultCode != 0 {
         let mut buffer = [0 as c_char; 512];
         let mut num_writ = 0;
-        RCExplain((*vdb_err_msg).resultCode, buffer.as_mut_ptr(), buffer.len(), &mut num_writ);
+        // Safety: it gets the size of the buffer, and ends the text with a zero
+        let explanation = unsafe {
+            RCExplain(vdb_err_msg.resultCode, buffer.as_mut_ptr(), buffer.len(), &mut num_writ);
+            CStr::from_ptr(buffer.as_ptr())
+        };
         text.extend_from_slice(b": ");
-        text.extend_from_slice(CStr::from_ptr(buffer.as_ptr()).to_bytes());
+        text.extend_from_slice(explanation.to_bytes());
     }
     CText::from(&text[..])
 }

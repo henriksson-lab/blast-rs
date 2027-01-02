@@ -6,9 +6,7 @@ use super::sseqloc::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_seqsrc::*;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
-use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::eNa_strand_both;
-use core::ffi::c_char;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -156,17 +154,6 @@ impl ISeqSrc for THandle {
 
     fn iterator_next(&self, itr: &mut CSeqSrcItr) -> Result<i32, CException> {
         Ok(itr.next_index(s_seq_info(self).get_num_seqs()))
-    }
-}
-
-/// `strdup(s.c_str())`
-pub(super) fn s_strdup(s: &string) -> *mut c_char {
-    let len = s.iter().position(|c| *c == 0).unwrap_or(s.len());
-    unsafe {
-        let r = libc::malloc(len + 1).cast::<u8>();
-        core::ptr::copy_nonoverlapping(s.as_ptr(), r, len);
-        *r.add(len) = 0;
-        r.cast()
     }
 }
 

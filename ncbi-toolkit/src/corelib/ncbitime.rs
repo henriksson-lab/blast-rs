@@ -1,6 +1,6 @@
 //! corelib/ncbitime: `CTime` as far as BLAST databases need it: reading, writing and comparing dates; `CStopWatch`.
 //!
-//! Formats are simple ones; the fraction symbols and offsets of time zones are not here, a weekday or `Z` can only be read, and to read a date all of
+//! Formats are simple ones; the fraction symbols and offsets of time zones are not here, `Z` can only be read, and to read a date all of
 //! year, month and day must be in the format.
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
@@ -234,6 +234,21 @@ impl CTime {
         (self.year, self.month, self.day, self.hour, self.min, self.sec)
     }
 
+    /// 0 for Sunday
+    pub fn day_of_week(&self) -> usize {
+        let (y, m) = if self.month <= 2 { (self.year - 1, self.month as u32 + 12) } else { (self.year, self.month as u32) };
+        // Zeller's congruence, where 0 is Saturday
+        ((self.day as u32 + 13 * (m + 1) / 5 + y + y / 4 - y / 100 + y / 400 + 6) % 7) as usize
+    }
+
+    /// `ctime()` of now: "Fri Jan  1 12:00:00 2027\n"
+    pub fn ctime() -> string {
+        let t = Self::current();
+        let weekday = kWeekdayAbbr[t.day_of_week()];
+        let month = kMonthAbbr[t.month as usize - 1];
+        STR!(weekday, " ", month, format!(" {:>2} {:02}:{:02}:{:02} {}\n", t.day, t.hour, t.min, t.sec, t.year))
+    }
+
     /// `CTime(CTime::eCurrent)`: local time
     pub fn current() -> Self {
         unsafe {
@@ -281,9 +296,10 @@ impl CTime {
                 b'H' => add(format!("{:02}", (self.hour + 11) % 12 + 1)),
                 b'm' => add(format!("{:02}", self.min)),
                 b's' => add(format!("{:02}", self.sec)),
+                b'w' => add(String::from_utf8_lossy(kWeekdayAbbr[self.day_of_week()]).into()),
                 b'p' => add(if self.hour < 12 { "am" } else { "pm" }.into()),
                 b'P' => add(if self.hour < 12 { "AM" } else { "PM" }.into()),
-                b'l' | b'r' | b'S' | b'G' | b'g' | b'o' | b'z' | b'Z' | b'w' | b'W' => {
+                b'l' | b'r' | b'S' | b'G' | b'g' | b'o' | b'z' | b'Z' | b'W' => {
                     NCBI_THROW!(CTimeException, eFormat, "Format symbol is not supported here")
                 }
                 _ => add((it as char).into()),
@@ -651,5 +667,18 @@ impl CTimeSpan {
             return Ok(self.x_as_smart_string_smart_small(flags));
         }
         Ok(self.x_as_smart_string_smart_big(flags))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weekdays() {
+        for (year, month, day, weekday) in [(2027, 1, 1, "Fri"), (2000, 2, 29, "Tue"), (1900, 3, 1, "Thu"), (1970, 1, 1, "Thu"), (2026, 12, 27, "Sun")] {
+            let time = CTime { year, month, day, ..Default::default() };
+            assert_eq!(time.as_string(b"w").unwrap(), weekday.as_bytes(), "{year}-{month}-{day}");
+        }
     }
 }

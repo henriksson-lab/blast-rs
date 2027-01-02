@@ -370,7 +370,14 @@ unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQu
     }
 }
 
-unsafe extern "C-unwind" fn matrix_dir(_: *const std::ffi::c_char, _: u8) -> *mut std::ffi::c_char { unsafe { libc::strdup(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/\0").as_ptr().cast()) } }
+/// Where the matrices of the tests are; the original frees what it gets
+fn matrix_dir(side: Side) -> blast_stat::GET_MATRIX_PATH {
+    use blast_rs::algo::blast::core::c_array::CText;
+    const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
+    unsafe extern "C-unwind" fn ours(_: *const std::ffi::c_char, _: u8) -> Option<CText> { Some(DIR.as_bytes().into()) }
+    unsafe extern "C-unwind" fn c(_: *const std::ffi::c_char, _: u8) -> *mut std::ffi::c_char { unsafe { libc::strdup(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/\0").as_ptr().cast()) } }
+    Some(if side == Side::C { unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*const std::ffi::c_char, u8) -> *mut std::ffi::c_char, unsafe extern "C-unwind" fn(*const std::ffi::c_char, u8) -> Option<CText>>(c) } } else { ours })
+}
 pub fn search(side: Side, spec: &Spec) -> String {
     let mut o = String::new();
     let p = spec.program;
@@ -401,7 +408,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let rps = (p & 128 != 0).then(|| rps_database(side, &spec.db, 100.));
         let rps_info = rps.as_ref().map_or(null(), |r| &raw const r.info);
         let (mut segs, mut mask, mut sbp, mut lut) = (None, None, null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
-        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B x.qsup, C x.score, D blk, E info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J Some(matrix_dir)));
+        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B x.qsup, C x.score, D blk, E info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J matrix_dir(side)));
         writeln!(o, "setup {st0}").unwrap();
         for (severity, context, message, _) in msg.list() { writeln!(o, "message {severity} {context} {message:?}").unwrap() }
         if st == 0 && st0 == 0 {
@@ -417,7 +424,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 o.push_str(&made.text);
                 use_profile(side, &made, sbp);
             }
-            let st = with_messages!(side, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A blk, B x.lut, C x.qsup, D segs.as_deref(), E sbp, F &mut lut, G rps_info; msg; H if mapping { src } else { null_mut() }));
+            let st = with_messages!(side, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A blk, B x.lut, C x.qsup, D segs.as_deref(), E sbp, F own(&mut lut), G rps_info; msg; H if mapping { src } else { null_mut() }));
             writeln!(o, "lookup {st} type {}", if lut.is_null() { 99 } else { (*lut).lut_type }).unwrap();
             if p & 256 != 0 {
                 let st = with_messages!(side, blast_setup::blast_set_phi_pattern_info, oracle_blast_setup__Blast_SetPHIPatternInfo, (A p, B (*lut).lut.cast(), C blk, D segs.as_deref(), E info; msg));
@@ -493,7 +500,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
             f!(side, blast_hits::blast_hsp_results_free, oracle_blast_hits__Blast_HSPResultsFree, (_))(res);
             f!(side, blast_hspstream::blast_hsp_stream_free, oracle_blast_hspstream__BlastHSPStreamFree, (_))(stream);
             if side == Side::C { crate::c_fn!(oracle_blast_diagnostics__Blast_DiagnosticsFree: FreeDiagnostics)(cdiag); }
-            f!(side, lookup_wrap::lookup_table_wrap_free, oracle_lookup_wrap__LookupTableWrapFree, (_))(lut);
+            give_back(side, blast_oracle::generated::oracle_lookup_wrap__LookupTableWrapFree as _, own(&mut lut).take());
         }
         let _ = code;
         give_back(side, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);

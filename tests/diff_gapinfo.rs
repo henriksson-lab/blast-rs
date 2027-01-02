@@ -1,6 +1,6 @@
-//! gapinfo.c and sfree against the original, plus NCBI's gapinfo_unit_test.cpp.
+//! gapinfo.c against the original, plus NCBI's gapinfo_unit_test.cpp.
 mod common;
-use blast_rs::algo::blast::core::{blast_gapalign::{s_gap_get_state, s_gap_purge_state}, blast_util::_sfree, gapinfo::*};
+use blast_rs::algo::blast::core::{blast_gapalign::{s_gap_get_state, s_gap_purge_state}, gapinfo::*};
 use common::{Rng, gaps::{self, Add, Block, Free, New, State}};
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -138,19 +138,6 @@ fn changes_of_edit_scripts() {
                 _ => { e.add(op, n); match v.last_mut() { Some(l) if l.0 == op => l.1 += n, _ => v.push((op, n)) } }
             }
             assert_eq!(script(&mut Some(e.clone())).unwrap(), (v.len() as i32, v.clone()), "seed {seed}");
-        }
-    }
-}
-
-#[test]
-fn sfree() {
-    type Sf = unsafe extern "C-unwind" fn(*mut *mut c_void);
-    for f in [c_fn!(oracle_blast_util____sfree: Sf), _sfree] {
-        unsafe {
-            let mut p = libc::malloc(10);
-            f(&raw mut p);
-            assert!(p.is_null());
-            f(&raw mut p);
         }
     }
 }

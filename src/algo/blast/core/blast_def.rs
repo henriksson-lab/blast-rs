@@ -25,14 +25,6 @@ pub fn BLAST_CMP<T: PartialOrd>(a: T, b: T) -> i32 {
     if a > b { 1 } else if a < b { -1 } else { 0 }
 }
 
-/// Safe free a pointer: belongs to a higher level header.
-macro_rules! sfree {
-    ($x:expr) => {
-        crate::algo::blast::core::blast_util::_sfree((&raw mut $x).cast())
-    };
-}
-pub(crate) use sfree;
-
 /// Structure holding a pair of offsets. Used for storing offsets for the
 /// initial seeds. In most programs the offsets are query offset and subject
 /// offset of an initial word match. For PHI BLAST, the offsets are start and

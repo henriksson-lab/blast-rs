@@ -157,7 +157,7 @@ struct CRPS_DbInfo {
     curr_seq_offset: i32,
     query_options: Option<Box<QuerySetUpOptions>>,
     lookup_options: Option<Box<LookupTableOptions>>,
-    lookup: *mut BlastAaLookupTable,
+    lookup: Option<Box<BlastAaLookupTable>>,
 
     matrix: string,
     output_db: Option<CWriteDB>,
@@ -180,19 +180,9 @@ impl CRPS_DbInfo {
             curr_seq_offset: 0,
             query_options: None,
             lookup_options: None,
-            lookup: null_mut(),
+            lookup: None,
             matrix: string::new(),
             output_db: None,
-        }
-    }
-}
-
-impl Drop for CRPS_DbInfo {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.lookup.is_null() {
-                blast_aa_lookup_table_destruct(self.lookup);
-            }
         }
     }
 }
@@ -742,7 +732,9 @@ impl CMakeProfileDBApp {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot allocate lookup table");
             }
 
-            (*rps_db_info.lookup).use_pssm = 1;
+            if let Some(lookup) = &mut rps_db_info.lookup {
+                lookup.use_pssm = 1;
+            }
 
             if blast_query_set_up_options_new(&mut rps_db_info.query_options) != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Generic query setup failed");
@@ -847,7 +839,10 @@ impl CMakeProfileDBApp {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Empty pos matrix");
             }
 
-            blast_aa_lookup_index_query(rps_db_info.lookup, pos_matrix, null_mut(), Some(&lookup_segment), rps_db_info.curr_seq_offset);
+            let Some(lookup) = &mut rps_db_info.lookup else {
+                NCBI_THROW!(CBlastException, eCoreBlastError, "Empty database");
+            };
+            blast_aa_lookup_index_query(lookup, pos_matrix, null_mut(), Some(&lookup_segment), rps_db_info.curr_seq_offset);
         }
         Ok(())
     }
@@ -939,25 +934,25 @@ impl CMakeProfileDBApp {
         rps_db_info.freq_file.seekp(end);
         rps_db_info.freq_file.write(&rps_db_info.curr_seq_offset.to_ne_bytes());
 
-        if rps_db_info.lookup.is_null() {
+        // It is freed at the end of this
+        let Some(mut lut) = rps_db_info.lookup.take() else {
             NCBI_THROW!(CBlastException, eCoreBlastError, "Empty database");
-        }
+        };
 
         unsafe {
             // Pack the lookup table into its compressed form
-            if blast_aa_lookup_finalize(rps_db_info.lookup, eBackbone) != 0 {
+            if blast_aa_lookup_finalize(&mut lut, eBackbone) != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Failed to compress lookup table");
             } else {
                 // Change the lookup table format to match that of the legacy BLAST lookup table
-                let lut = rps_db_info.lookup;
-                let overflow = (*lut).overflow.cast::<i32>();
+                let overflow = lut.overflow.cast::<i32>();
                 let mut header: BlastRPSLookupFileHeader = std::mem::zeroed();
                 header.magic_number = RPS_DATABASE_VERSION;
 
                 // for each lookup table cell
                 let mut cursor = 0i32;
-                for index in 0..(*lut).backbone_size {
-                    let cell = (*lut).thick_backbone.cast::<AaLookupBackboneCell>().offset(index as isize);
+                for index in 0..lut.backbone_size {
+                    let cell = lut.thick_backbone.cast::<AaLookupBackboneCell>().offset(index as isize);
                     if (*cell).num_used == 0 {
                         continue;
                     }
@@ -993,10 +988,10 @@ impl CMakeProfileDBApp {
                 rps_db_info.lookup_file.write(&s_bytes(&header, 1));
 
                 // write the thick backbone
-                rps_db_info.lookup_file.write(&s_bytes((*lut).thick_backbone.cast::<RPSBackboneCell>(), (*lut).backbone_size as usize));
+                rps_db_info.lookup_file.write(&s_bytes(lut.thick_backbone.cast::<RPSBackboneCell>(), lut.backbone_size as usize));
 
                 // write extra backbone cells
-                for _ in (*lut).backbone_size..RPS_NUM_LOOKUP_CELLS + 1 {
+                for _ in lut.backbone_size..RPS_NUM_LOOKUP_CELLS + 1 {
                     rps_db_info.lookup_file.write(&[0; size_of::<RPSBackboneCell>()]);
                 }
 
@@ -1007,7 +1002,6 @@ impl CMakeProfileDBApp {
             }
 
             // Free data, close files
-            rps_db_info.lookup = blast_aa_lookup_table_destruct(rps_db_info.lookup);
             rps_db_info.query_options = None;
         }
         rps_db_info.lookup_file.flush();
@@ -1116,7 +1110,7 @@ impl CMakeProfileDBApp {
             output_db.set_deflines(deflines);
 
             // Complete RpsDbInfo init with the first sequence
-            if rps_db_info.lookup.is_null() {
+            if rps_db_info.lookup.is_none() {
                 self.x_rpsadd_first_sequence(&mut rps_db_info, &mut pssm_w_parameters, sm == sm_valid_freq_only)?;
             } else {
                 self.x_fill_in_rpsdb_parameters(&rps_db_info, &mut pssm_w_parameters)?;
@@ -1141,7 +1135,9 @@ impl CMakeProfileDBApp {
                     Some(threshold) if self.m_UseModelThreshold => threshold,
                     _ => self.m_WordDefaultScoreThreshold,
                 };
-                unsafe { (*rps_db_info.lookup).threshold = (rps_db_info.scale_factor as f64 * threshold) as i32 };
+                if let Some(lookup) = &mut rps_db_info.lookup {
+                    lookup.threshold = (rps_db_info.scale_factor as f64 * threshold) as i32;
+                }
             }
 
             self.x_rpsupdate_pssm(&mut rps_db_info, &pssm_w_parameters.pssm, seq_index, seq_size)?;

@@ -29,7 +29,7 @@ fn small_na_scan_subject_8_4() {
             let blank = vec![unsafe { std::mem::transmute::<[u32; 2], BlastOffsetPair>([0xdeadbeef; 2]) }; (max_hits + k.longest_chain + 8) as usize];
             let (mut u, mut v) = (blank.clone(), blank);
             loop {      // resume until the range is used up, as the engine does
-                let (x, y) = unsafe { (c(&k.wrap, &k.subject, u.as_mut_ptr(), max_hits, a.as_mut_ptr()), s_blast_small_na_scan_subject_8_4(&k.wrap, &k.subject, v.as_mut_ptr(), max_hits, b.as_mut_ptr())) };
+                let (x, y) = unsafe { (c(&*k.wrap, &k.subject, u.as_mut_ptr(), max_hits, a.as_mut_ptr()), s_blast_small_na_scan_subject_8_4(&*k.wrap, &k.subject, v.as_mut_ptr(), max_hits, b.as_mut_ptr())) };
                 assert_eq!((x, a), (y, b), "round {round}, start {start}, end {end}, max_hits {max_hits}");
                 assert!(pairs(&u) == pairs(&v), "round {round}: different hits");
                 total += x as u64;

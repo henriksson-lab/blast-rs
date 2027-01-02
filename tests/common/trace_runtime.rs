@@ -5,9 +5,6 @@ use core::ffi::c_void;
 pub struct Log { pub on: bool, pub side: usize, pub events: [Vec<(u32, u64)>; 2], pub window: std::ops::Range<usize>, pub text: [Vec<String>; 2] }
 pub static mut LOG: Log = Log { on: false, side: 0, events: [vec![], vec![]], window: 0..0, text: [vec![], vec![]] };
 
-/// malloc with defined contents, so unset fields compare equal.
-pub unsafe fn malloc(n: usize) -> *mut c_void { unsafe { libc::calloc(1, n) } }
-
 pub unsafe fn record(id: u32, phase: u32, v: &[u64], p: &[(u32, *const c_void)]) {
     unsafe {
         let l = &mut LOG;

@@ -30,13 +30,10 @@ s_BlastSmallAaScanSubject | numbers | looks up blocks of 128 words before it cop
 s_BlastCompressedAaScanSubject | numbers | looks up blocks of 128 words before it copies their hits, for speed
 s_BlastEvenGapLinkHSPs | numbers | tests 16 HSPs at once, for speed
 s_FindFirstMismatch | numbers | compares 8 bases at a time, for speed
-s_SavedParametersFree | calls | a Box owns the memory
-s_SavedParametersNew | calls | allocations that fail end the program, so there is nothing to undo
 s_context_of | place | the sums that Blast_TargetFreqEntropy and Blast_EntropyOldFreqNewContext both compute
 s_copy_stop_scores | place | the end of s_ScoresStdAlphabet and s_ScaleSquareMatrix
 s_not_supported | place | the message of the functions of matrix_frequency_data.c
 nlm_rows_mut | place | the rows of a matrix of the core as slices
-s_NewAlignmentUsingXdrop | calls | allocations that fail end the program, so there is nothing to undo
 s_WindowsFromProteinAligns | calls | the windows own their memory
 s_WindowsFromTranslatedAligns | calls | the windows own their memory
 alignments_iter | place | iterator over a list of alignments
@@ -50,104 +47,51 @@ s_find_start | place | the body of the two functions *FindStart
 s_is_forbidden | place | the test for forbidden ranges
 s_matrix_row | place | a row of the score matrix, with its length known
 s_EntropyOn | calls | s_OpenWin always sets the state, so C never calls s_StateOn here
-s_MergeSegs | calls | a Vec owns the memory
-s_SegSeq | calls | a Vec owns the memory
-s_SegsToBlastSeqLoc | calls | allocations that fail end the program, so there is nothing to undo
 s_AA20alphaStd | numbers | 256 values, so that any byte can be looked up without a check
 SeqBufferSeg | calls | the parameters always exist, so there are none to make
 s_FindHitProbability | numbers | -4 is for memory that ran out, which ends the program
-s_MatrixDataReset | calls | the matrices are Vecs
 DynamicSGenCodeNodeArray_Append | calls | one search finds the element and the place for it; the string is made static by the singleton
-BlastHSPStreamMerge | calls | the arrays are slices of the block
 keep | place | makes a genetic code static
 s_append | place | what the three functions that add to a chunk have in common
-Kappa_posSearchItemsNew | calls | the matrix is a Vec
-PSIDiagnosticsResponseNew | calls | the matrices are Vecs
-PSIMatrixNew | calls | the matrix is a Vec
-PSIMsaNew | calls | the matrix is a Vec
 _PSICalculateNormalizedSequenceWeights | numbers | the counts have an element for each value of the 7 bits of a letter
-_PSIInternalPssmDataNew | calls | the matrices are Vecs
-_PSIMatrixFrequencyRatiosNew | calls | the matrix is a Box
-_PSIMsaNew | calls | the matrices are Vecs
-_PSIPackedMsaNew | calls | the matrix is a Vec
-_PSISaveCDDiagnostics | calls | a Vec owns the memory
-_PSISaveDiagnostics | calls | a Vec owns the memory
-_PSISequenceWeightsNew | calls | the matrices are Vecs
-impalaScaleMatrix | calls | the scores are a Box and a local variable
-s_GetPosBasedStartFreqRatios | calls | the probabilities are an array
 s_ScalePosMatrix | calls | the frequency ratios don't change, so they aren't copied back
 nlm_rows | place | the rows of a matrix of the core as slices
 s_check | place | the status of a stage of the PSSM engine as a Result
 s_has_karlin_blks | place | the original reads parameters that may be missing
 BlastHSPStreamResultsBatchArrayFree | calls | with s_BlastHSPStreamResultsBatchArrayReset, and the memory is a Vec's
 BlastHSPStreamToHSPStreamResultsBatch | calls | the batches free themselves; appending one can't fail
-debruijn | calls | the array is a Vec
 s_BlastHSPStreamResultsBatchArrayNew | calls | making a Vec can't fail
-ALIGN_EX | calls | the memory is a Vec's
-BLAST_GapAlignStructFree | calls | the memory is a Vec's
-Blast_SemiGappedAlign | calls | the memory is a Vec's
-s_BlastAlignPackedNucl | calls | the memory is a Vec's
-s_GapGetState | calls | the memory is a Vec's
-s_NuclSmithWaterman | calls | the memory is a Vec's
-s_OutOfFrameAlignWithTraceback | calls | the memory is a Vec's
-s_OutOfFrameGappedAlign | calls | the memory is a Vec's
-s_RestrictedGappedAlign | calls | the memory is a Vec's
-s_SmithWatermanScoreOnly | calls | the memory is a Vec's
-s_BlastGapAlignStruct_Copy | calls | GapEditScriptDup copies the edit script
-s_BlastGapAlignStruct_Free | calls | GapEditScriptDelete frees the edit script
 BLAST_AffineGreedyAlign | calls | the memory pool always has its first array, from s_BlastGreedyAlignMemAlloc
 BLAST_GreedyAlign | calls | the memory pool always has its first array, from s_BlastGreedyAlignMemAlloc
 BLAST_GapAlignStructNew | numbers | with ChainingStructNew
-MBSpaceNew | calls | the memory is a Vec's
-s_BlastGreedyAlignMemAlloc | calls | the memory is a Vec's
 s_CreateTable | numbers | the table's length is in its type
-Blast_PerrorEx | calls | Blast_MessageFree frees the structure that code 0 doesn't need; the port makes none
 Blast_PerrorEx | numbers | 512 is the size of the buffer for the text of an unknown code
-Blast_RunPreliminarySearchWithInterrupt | calls | the local BlastDiagnostics is a value, which needs no Blast_DiagnosticsInit and Blast_DiagnosticsFree
 ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
 ptr_mut | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
 text_ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<CText>
 free_box | place | of c_array.rs, which isn't in the original: frees what a Box gave away
-BLAST_FillQuerySetUpOptions | calls | a new value frees the old string
-BlastFilteringOptionsFromString | calls | a new value frees the old string
-BlastScoringOptionsSetMatrix | calls | a new value frees the old string
-SRepeatFilterOptionsResetDB | calls | a new value frees the old string
-SWindowMaskerOptionsResetDB | calls | a new value frees the old string
 BlastFilteringOptionsFromString | numbers | the message has no buffer of 1024 bytes
 LookupTableOptionsValidate | numbers | the message has no buffer of 256 bytes
 BlastFilteringOptionsToString | numbers | 23 characters fit in C's buffer of 24
 BLAST_ComplementMaskLocations | signature | C takes the masks as const, and then reverses those of a minus strand
-BlastSeqLocCombine | calls | the array of nodes is a Vec
-BlastSeqLocListReverse | calls | the array of nodes is a Vec
 BlastSeqLocListDup | calls | the copy of a node is only its call of blast_seq_loc_new()
 s_SubjectIndexNewCleanup | signature | the caller owns the location
 end_of | place | of blast_def.rs: where the next element of a list goes, for the pointer to the tail in C
 ranges | place | of blast_def.rs: the loop over a list
 ranges_mut | place | of blast_def.rs: the loop over a list
-BLAST_CheckRewardPenaltyScores | calls | the arrays are owned
-BLAST_GetAlphaBeta | calls | the values are constants, nothing to free
 BLAST_GetAlphaBeta | numbers | the columns of alpha and beta, which Blast_GetMatrixValues copies in C
-BLAST_GetNucleotideGapExistenceExtendParams | calls | the arrays are owned
-BLAST_GetProteinGapExistenceExtendParams | calls | the values are constants, nothing to free
 BLAST_PrintAllowedValues | calls | blast_get_matrix_values() has the search for the matrix, which C repeats
-BLAST_PrintMatrixMessage | calls | the values are constants, nothing to free
 BlastKarlinReportAllowedValues | calls | blast_get_matrix_values() has the search for the matrix, which C repeats
-BlastLoadMatrixValues | calls | a constant table instead of a list
 BlastLoadMatrixValues | numbers | the size of that table
-Blast_GetMatrixValues | calls | the values are constants, nothing to free
 Blast_GetMatrixValues | numbers | its callers take the columns they want
-Blast_GetNuclAlphaBeta | calls | the arrays are owned
 Blast_GumbelBlkCalc | calls | report_unsupported() writes the messages
 Blast_GumbelBlkCalc | numbers | the buffer of 256 bytes is in report_unsupported()
 Blast_GumbelBlkLoadFromTables | calls | blast_get_matrix_values() and find_gap_costs() have the searches that C repeats
 Blast_KarlinBlkGappedCalc | calls | report_unsupported() writes the messages
 Blast_KarlinBlkGappedCalc | numbers | the buffer of 256 bytes is in report_unsupported()
 Blast_KarlinBlkGappedLoadFromTables | calls | blast_get_matrix_values() and find_gap_costs() have the searches that C repeats
-Blast_KarlinBlkNuclGappedCalc | calls | the arrays are owned
 NCBISM_GetStandardMatrix | numbers | the lengths of the prefixes, which are taken off
-RPSfindUngappedLambda | calls | the values are constants, nothing to free
 RPSfindUngappedLambda | numbers | the column of lambda, which Blast_GetMatrixValues copies in C
-s_GetNuclValuesArray | calls | to_vec() copies the values
 printed | place | of blast_parameters.rs: what printf() makes of a null string
 before_comment | place | of blast_stat.rs: strchr() and a 0 written there in C
 find_gap_costs | place | of blast_stat.rs: a loop that is twice in C
@@ -159,20 +103,12 @@ skip_spaces | place | of blast_stat.rs: a loop over isspace() in C
 tokens | place | of blast_stat.rs: strtok()
 PHIBlastScanSubject | numbers | the number of bytes of packed DNA, for the slice
 PHIGetPatternOccurrences | numbers | the number of bytes of packed DNA, for the slice
-PHIGetPatternOccurrences | calls | the array of hits is a Vec
-s_FindHitsLong | calls | the arrays are Vecs
-s_PHIBlastAlignPatterns | calls | the arrays are Vecs
-s_PHIGetLongPattern | calls | the arrays are Vecs
 s_PackLongPattern | calls | the loop that s_PackPattern has too
 save_hit | place | of pattern.rs: checks the size of the array, and has the two lines that are in each search in C
 scan_range | place | of phi_lookup.rs: sscanf() with "%d,%d"
-BLAST_ScoreSetAmbigRes | calls | the array is owned
-BlastScoreBlkFree | calls | the structure owns its parts
-BlastSetup_ScoreBlkInit | calls | the Gumbel block is owned
 Blast_ScoreBlkKbpGappedCalc | calls | the blocks are owned, and cloned
 s_BlastScoreBlk_Copy | calls | the blocks are owned, and cloned
 s_JumperScoreBlkFill | calls | the blocks are owned, and cloned
-s_PHIScoreBlkFill | calls | the blocks are owned, and cloned
 s_RPSComputeTraceback | calls | the blocks are owned, and cloned
 s_RecordInitialSearch | calls | the blocks are owned, and cloned
 karlin_blk | place | of blast_stat.rs: an element of an owned array
@@ -180,13 +116,9 @@ karlin_blks_alias | place | of blast_stat.rs: an owned array as the pointer of `
 karlin_blks_ptr | place | of blast_stat.rs: an owned array as a pointer
 score_matrix | place | of blast_stat.rs: the field of a score block
 BlastScoreBlkNew | calls | memory that can't be allocated ends the program in Rust
-SBlastScoreMatrixNew | calls | the rows are owned
 SPsiBlastScoreMatrixNew | calls | the matrix of it has another type, which doesn't own the rows
-Blast_HSPClone | calls | the pattern information is cloned
-s_BlastHSPCopy | calls | the pattern information is cloned
 s_ExtendAlignment | calls | the structure is owned
 s_MergeHSPs | calls | memory that can't be allocated ends the program in Rust, and the overhangs are owned
-Blast_HSPFree | calls | a Box owns it
 Blast_HSPListFree | calls | the list owns its HSPs
 Blast_HSPListReapByEvalue | calls | the list owns its HSPs
 Blast_HSPListReapByQueryCoverage | calls | the list owns its HSPs
@@ -201,21 +133,15 @@ Blast_HSPResultsFree | calls | the results own their hit lists
 Blast_HSPResultsNew | calls | allocating does not fail
 Blast_RedoAlignmentCore_MT | calls | the results of each thread own their hit lists
 BlastHSPStreamFree | calls | the stream owns its lists
-s_BlastHSPBestHitFinal | calls | the data own their arrays
 s_BlastHSPBestHitRun | calls | the list of best hits owns its HSPs
 s_BlastHSPBestHitRun_RPS | calls | the list of best hits owns its HSPs
-s_BlastHSPCollectorRun | calls | a Vec owns the lists of HSPs
-s_BlastHSPCullingFinal | calls | the data own their trees
 s_ExportToHitlist | calls | a Box owns the temporary hit list
 s_ImportFromHitlist | calls | the hit list owns its lists
 s_TrimHitList | calls | the hit list owns its lists
 CloneChain | calls | it frees the chain when memory is short, which cannot happen
-HSPChainFree | calls | HSPChain owns its HSPs
 HSPContainerDup | calls | a Box owns what it frees when memory is short
 s_FindSpliceJunctions | calls | HSPContainer owns its HSP
-s_FindSpliceJunctionsForOverlaps | calls | a Vec owns the sequence
 s_IntronToGap | calls | HSPContainer owns its HSP
-s_PruneChains | calls | a Vec has the chains
 Blast_MappingResultsFree | calls | BlastMappingResults owns its chains
 s_BlastHSPCollectorNew | calls | the functions are in the methods of BlastHSPWriter
 s_BlastHSPBestHitNew | calls | the functions are in the methods of BlastHSPWriter
@@ -223,48 +149,22 @@ s_BlastHSPBestHitPipeNew | calls | the functions are in the methods of BlastHSPP
 s_BlastHSPCullingNew | calls | the functions are in the methods of BlastHSPWriter
 s_BlastHSPCullingPipeNew | calls | the functions are in the methods of BlastHSPPipe
 s_BlastHSPMapperPairedNew | calls | the functions are in the methods of BlastHSPWriter
-BlastKarlinLHtoK | calls | a Vec frees the probabilities
-Blast_ResFreqStdComp | calls | the letters are an array on the stack
-Blast_SetPHIPatternInfo | calls | the pattern is cloned
-Blast_TracebackFromHSPList | calls | the local query information is a clone, and it and the offsets of the frames are freed by their owners
-RPSRescalePssm | calls | a Vec and an array on the stack
-RPSPsiMatrixDetach | calls | a Box frees the matrix
 pssm_rows_new | place | of blast_stat.rs: _PSIAllocateMatrix with a type
 pssm_rows_ptr | place | of blast_stat.rs: owned rows as the pointer of C
 pssm_data | place | of blast_stat.rs: the field of a score block
 lend_pssm_data | place | of blast_stat.rs: sets that field
-BLAST_GetAllTranslations | calls | the arrays free themselves
-BlastTargetTranslationNew | calls | the arrays free themselves
-Blast_GetPartialTranslation | calls | the arrays free themselves
-Blast_HSPGetPartialSubjectTranslation | calls | the arrays free themselves
-Blast_HSPGetTargetTranslation | calls | the arrays free themselves
 BLAST_GetAllTranslations | numbers | the slice of the genetic code has a length
 Blast_HSPGetPartialSubjectTranslation | signature | the buffer is an owned array, which is the pointer of C in memory
 BlastSeqBlkSetCompressedSequence | signature | C takes the array as const, and then frees it
 BlastSeqBlkSetSequence | signature | C takes the array as const, and then frees it
-BlastSequenceBlkClean | calls | the arrays free themselves
-BlastSequenceBlkCopy | calls | a new structure with the fields of the other
-BlastSetUp_MaskQuery | calls | the copy is an array that frees itself
-s_AllocateSeqRange | calls | the ranges free themselves
-s_BlastSequenceBlkFreeSeqRanges | calls | the array frees itself
-s_RestoreSubject | calls | the ranges free themselves
 s_release | place | of blast_util.rs: sfree() of an array with a flag
-Blast_IntervalTreeInit | calls | a Box frees itself
-s_Align | calls | the arrays free themselves
-s_BlastEvenGapLinkHSPs | calls | the arrays free themselves
-s_BlastUnevenGapLinkHSPs | calls | the arrays free themselves
-s_CombineLinkedHSPSets | calls | the array frees itself
-s_LinkedHSPSetsAdmissible | calls | the array frees itself
-BLAST_GetGappedScore | calls | the arrays free themselves
-BlastExtendWordNew | calls | a Box frees itself
-BlastInitHitListReset | calls | a Box frees itself
-s_BlastInitHitListClean | calls | the array frees itself
-Blast_HSPResultsApplyMasklevel | calls | a Vec is freed by itself
-PHIBlast_HSPResultsSplit | calls | a Vec is freed by itself
 PHIBlast_HSPResultsSplit | signature | returns an array that owns its memory
-SThreadLocalDataArrayConsolidateResults | calls | a Vec is freed by itself
-s_TrimResultsByTotalHSPLimit | calls | a Vec is freed by itself
-BlastSeqSrcCopy | calls | a Box with a copy of the structure
-BlastSeqSrcIteratorNewEx | calls | a Box doesn't need to be freed on failure
-BlastSeqSrcNew | calls | a Box doesn't need to be freed on failure
 _BlastSeqSrcImpl_GetInitErrorStr | signature | the text stays with the structure
+BlastLookupAddWordHit | numbers | the chains are Vecs, which grow themselves
+RPSLookupTableNew | numbers | the size of a bucket is in the Default of RPSBucket
+s_AddPSSMWordHitsCore | signature | a lifetime, as the structure has slices
+s_AddWordHitsCore | signature | a lifetime, as the structure has slices
+s_ComputeCompressedIndex | signature | it only reads the table
+array_ptr | place | of c_array.rs, which isn't in the original: where an array begins, or null
+free_array | place | of c_array.rs, which isn't in the original: frees what a CArray gave away
+chain | place | the cells of a chain in s_BlastNaHashLookupFinalize()

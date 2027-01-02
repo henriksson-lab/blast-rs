@@ -189,8 +189,6 @@ for f, ed in rs.items():
     s = src[f]
     for at, t in sorted(ed, reverse=True):
         s = s[:at] + t + s[at:]
-    s = re.sub(r'(?m)^use libc::\{(.*?)\bmalloc\b,? ?(.*?)\};', r'use crate::trace::malloc;\nuse libc::{\1\2};', s)
-    s = s.replace('use libc::malloc;', 'use crate::trace::malloc;').replace('libc::malloc(', 'crate::trace::malloc(')
     if 'use core::ffi::c_void' not in s and not re.search(r'use (core|std)::ffi::\{[^}]*\bc_void\b', s):
         s = s.replace('as *const c_void)', 'as *const core::ffi::c_void)')
     if f.endswith('/core/pattern.rs'):                 # unset locals are 0 in C too, see build.rs below

@@ -4,7 +4,7 @@ use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::getenv;
 use std::mem::take;
-use crate::algo::blast::core::c_array::{CArray, ptr_mut};
+use crate::algo::blast::core::c_array::{CArray, array_ptr, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, eNoSubjMasking};
 use crate::algo::blast::core::blast_diagnostics::{BlastGappedStats, BlastUngappedStats, blast_ungapped_stats_update};
 use crate::algo::blast::core::blast_extend::{BLAST_DiagHash, BLAST_DiagTable, BlastInitHSP, BlastInitHitList, BlastUngappedData, Blast_ExtendWord, DIAGHASH_NUM_BUCKETS, DiagHashCell, DiagStruct, blast_extend_word_exit, blast_init_hit_list_sort_by_score, blast_save_initial_hit};
@@ -73,7 +73,7 @@ pub unsafe extern "C-unwind" fn s_mb_lookup(
     mut q_pos: i32,
 ) -> Boolean {
     let mb_lt: *mut BlastMBLookupTable = (*lookup_wrap).lut.cast();
-    let pv: *mut u32 = (*mb_lt).pv_array;
+    let pv: *mut u32 = array_ptr(&(*mb_lt).pv_array);
     let mut q_off: i32;
 
     index &= ((*mb_lt).hashsize - 1) as i32;
@@ -83,12 +83,12 @@ pub unsafe extern "C-unwind" fn s_mb_lookup(
         return FALSE;
     }
 
-    q_off = *(*mb_lt).hashtable.offset(index as isize);
+    q_off = *array_ptr(&(*mb_lt).hashtable).offset(index as isize);
     while q_off != 0 {
         if q_off == q_pos {
             return TRUE;
         }
-        q_off = *(*mb_lt).next_pos.offset(q_off as isize);
+        q_off = *array_ptr(&(*mb_lt).next_pos).offset(q_off as isize);
     }
 
     FALSE
@@ -105,10 +105,10 @@ pub unsafe extern "C-unwind" fn s_small_na_lookup(
     q_pos: i32,
 ) -> Boolean {
     let lookup: *mut BlastSmallNaLookupTable = (*lookup_wrap).lut.cast();
-    let overflow: *mut i16 = (*lookup).overflow;
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut src_off: i32;
 
-    index = *(*lookup).final_backbone.offset((index & (*lookup).mask) as isize) as i32;
+    index = *array_ptr(&(*lookup).final_backbone).offset((index & (*lookup).mask) as isize) as i32;
 
     if index == q_pos {
         return TRUE;
@@ -143,7 +143,7 @@ pub unsafe extern "C-unwind" fn s_na_lookup(
     q_pos: i32,
 ) -> Boolean {
     let lookup: *mut BlastNaLookupTable = (*lookup_wrap).lut.cast();
-    let pv: *mut u32 = (*lookup).pv;
+    let pv: *mut u32 = array_ptr(&(*lookup).pv);
     let num_hits: i32;
     let mut i: i32;
     let lookup_pos: *mut i32;
@@ -154,14 +154,13 @@ pub unsafe extern "C-unwind" fn s_na_lookup(
         return FALSE;
     }
 
-    num_hits = (*(*lookup).thick_backbone.offset(index as isize)).num_used;
+    num_hits = (*array_ptr(&(*lookup).thick_backbone).offset(index as isize)).num_used;
 
     lookup_pos = if num_hits <= NA_HITS_PER_CELL {
-        (&raw mut (*(*lookup).thick_backbone.offset(index as isize)).payload.entries).cast::<i32>()
+        (&raw mut (*array_ptr(&(*lookup).thick_backbone).offset(index as isize)).payload.entries).cast::<i32>()
     } else {
-        (*lookup)
-            .overflow
-            .offset((*(*lookup).thick_backbone.offset(index as isize)).payload.overflow_cursor as isize)
+        array_ptr(&(*lookup).overflow)
+            .offset((*array_ptr(&(*lookup).thick_backbone).offset(index as isize)).payload.overflow_cursor as isize)
     };
 
     i = 0;

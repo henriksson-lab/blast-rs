@@ -30,10 +30,10 @@ default-members = [".", "ncbi-toolkit"]
 exclude = ["target"]
 
 [dependencies]
-libc = "0.2"
 ncbi-toolkit = { path = "ncbi-toolkit" }
 
 [dev-dependencies]
+libc = "0.2"
 blast-oracle = { path = "oracle" }
 
 [[bench]]

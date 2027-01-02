@@ -121,7 +121,7 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastQueryInfo, BlastQueryInfo, free_box;
     CQuerySetUpOptions, QuerySetUpOptions, free_box;
     CLookupTableOptions, LookupTableOptions, free_box;
-    CLookupTableWrap, LookupTableWrap, lookup_table_wrap_free;
+    CLookupTableWrap, LookupTableWrap, free_box;
     CBlastInitialWordOptions, BlastInitialWordOptions, free_box;
     CBlast_ExtendWord, Blast_ExtendWord, free_box;
     CBlastExtensionOptions, BlastExtensionOptions, free_box;

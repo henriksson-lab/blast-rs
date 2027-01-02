@@ -12,6 +12,7 @@ use super::sequence_istream::{CSequenceIStream, TStreamPos};
 use super::sequence_istream_fasta::CSequenceIStreamFasta;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::algo::blast::core::blast_def::*;
+use ncbi_toolkit::c_compat::path_of_bytes;
 use crate::algo::blast::core::blast_extend::{BlastInitHitList};
 use crate::algo::blast::core::blast_gapalign::MAX_DBSEQ_LEN;
 use crate::algo::blast::core::blast_hits::DBSEQ_CHUNK_OVERLAP;
@@ -263,7 +264,7 @@ pub fn get_index_super_header(fname: &string) -> Result<Box<dyn IIndexSuperHeade
 
 /// `CFile(fname).CheckAccess(CFile::fRead)`
 fn s_check_access(fname: &string) -> bool {
-    std::ffi::CString::new(&fname[..]).is_ok_and(|f| unsafe { libc::access(f.as_ptr(), libc::R_OK) } == 0)
+    std::fs::File::open(path_of_bytes(fname)).is_ok()
 }
 
 /// Get the number of OIDs in the given index volume.

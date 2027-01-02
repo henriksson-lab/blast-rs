@@ -21,6 +21,7 @@ use crate::algo::blast::blastinput::igblastn_args::CIgBlastnAppArgs;
 use crate::algo::blast::format::blast_format::{CBlastFormat, SClone, SCommonArgs, SSearchArgs};
 use crate::algo::blast::igblast::igblast::{CIgBlast, CIgBlastOptions, TIgBlastResultSet, igblast_version_print};
 use crate::app::blast::blast_app_util::*;
+use ncbi_toolkit::corelib::ncbi_system::CSignal;
 use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
 use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgs};
 use ncbi_toolkit::corelib::ncbidiag::*;
@@ -81,15 +82,6 @@ struct SShared {
     m_new_batch_done: Condvar,
 }
 
-/// `CSignal::Raise(CSignal::eSignal_SEGV)`
-fn s_raise_segv() {
-    // Rust's handler would only return.
-    unsafe {
-        libc::signal(libc::SIGSEGV, libc::SIG_DFL);
-        libc::raise(libc::SIGSEGV);
-    }
-}
-
 fn s_report_exception(e: &CException, batch_number: i32) {
     let thm_tid = CThread::get_self();
     let what = if e.is_std() { STR!("EXCEPTION: ", e.what()) } else { STR!("CEXCEPTION: ", e.get_text()) };
@@ -108,7 +100,7 @@ impl CIgWorker<'_> {
         if let Err(e) = self.x_main(&mut current_batch_number) {
             s_report_exception(&e, current_batch_number);
             if e.is_std() {
-                s_raise_segv();
+                CSignal::raise_segv();
             }
         }
     }
@@ -208,7 +200,7 @@ impl CIgFormatter<'_> {
         let mut waiting_batch_number = 0;
         if let Err(e) = self.x_main(&mut waiting_batch_number) {
             s_report_exception(&e, waiting_batch_number);
-            s_raise_segv();
+            CSignal::raise_segv();
         }
     }
 

@@ -3,7 +3,6 @@
 use core::ffi::{CStr, c_char, c_long};
 use std::io::BufRead;
 use core::ptr::{null, null_mut};
-use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box, ptr_mut, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
@@ -13,7 +12,7 @@ use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInf
 use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, MAX, TRUE, };
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, MAX, TRUE};
 use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_dec, post_inc, pre_inc};
 use ncbi_toolkit::c_number::{sscanf_int, strtod};
 use ncbi_toolkit::STR;
@@ -36,7 +35,7 @@ pub const BLAST_MATRIX_BEST: i32 = 2;
 pub const BLASTMAT_DIR: &core::ffi::CStr = c"/usr/ncbi/blast/matrix";
 
 /// callback to resolve the path to blast score matrices
-pub type GET_MATRIX_PATH = Option<unsafe extern "C-unwind" fn(*const c_char, Boolean) -> *mut c_char>;
+pub type GET_MATRIX_PATH = Option<unsafe extern "C-unwind" fn(*const c_char, Boolean) -> Option<CText>>;
 
 /// Structure to hold the Karlin-Altschul parameters.
 #[repr(C)]
@@ -1820,10 +1819,8 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
     if matrix_found == FALSE && (*sbp).read_in_matrix != 0 && get_path.is_some() {
         // -RMH- Changed to FALSE
         let name = text_ptr(&(*sbp).name);
-        let mut matrix_path: *mut c_char = (get_path.unwrap_unchecked())(name, FALSE);
-        if !matrix_path.is_null() {
-            let full_matrix_path = [CStr::from_ptr(matrix_path).to_bytes(), CStr::from_ptr(name).to_bytes()].concat();
-            sfree!(matrix_path);
+        if let Some(matrix_path) = (get_path.unwrap_unchecked())(name, FALSE) {
+            let full_matrix_path = [matrix_path.to_bytes(), CStr::from_ptr(name).to_bytes()].concat();
 
             let Ok(file) = std::fs::File::open(path_of_bytes(&full_matrix_path)) else {
                 return -1;

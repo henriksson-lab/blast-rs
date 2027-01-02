@@ -2,6 +2,7 @@
 
 #![allow(unused_comparisons)] // of the original's assertions
 use core::ffi::{c_long, c_void};
+use crate::algo::blast::core::c_array::array_ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, COMPRESSION_RATIO, eNoSubjMasking};
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_TEST, TNaLookupHashFunction};
 use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLookupTable, BlastNaLookupTable, BlastSmallNaLookupTable, EDiscTemplateType, NA_HITS_PER_CELL, NA_OFFSETS_PER_HASH, NA_WORDS_PER_HASH, NaHashLookupBackboneCell, compute_discontiguous_index, eDiscTemplate_11_18_Coding, eDiscTemplate_11_21_Coding};
@@ -23,9 +24,9 @@ pub type TNaScanSubjectFunction = Option<unsafe extern "C-unwind" fn(*const Look
 /// @return The number of query offsets associated with this subject word.
 #[inline]
 pub unsafe extern "C-unwind" fn s_blast_lookup_get_num_hits(lookup: *mut BlastNaLookupTable, index: i32) -> i32 {
-    let pv: *mut u32 = (*lookup).pv;
+    let pv: *mut u32 = array_ptr(&(*lookup).pv);
     if *pv.offset((index >> PV_ARRAY_BTS) as isize) & 1u32 << (index & PV_ARRAY_MASK) != 0 {
-        return (*(*lookup).thick_backbone.offset(index as isize)).num_used;
+        return (*array_ptr(&(*lookup).thick_backbone).offset(index as isize)).num_used;
     } else {
         return 0;
     }
@@ -44,16 +45,15 @@ pub unsafe extern "C-unwind" fn s_blast_lookup_retrieve(
     s_off: i32,
 ) {
     let lookup_pos: *mut i32;
-    let num_hits: i32 = (*(*lookup).thick_backbone.offset(index as isize)).num_used;
+    let num_hits: i32 = (*array_ptr(&(*lookup).thick_backbone).offset(index as isize)).num_used;
     let mut i: i32;
 
     /* determine if hits live in the backbone or the overflow array */
     if num_hits <= NA_HITS_PER_CELL {
-        lookup_pos = (&raw mut (*(*lookup).thick_backbone.offset(index as isize)).payload.entries).cast();
+        lookup_pos = (&raw mut (*array_ptr(&(*lookup).thick_backbone).offset(index as isize)).payload.entries).cast();
     } else {
-        lookup_pos = (*lookup)
-            .overflow
-            .offset((*(*lookup).thick_backbone.offset(index as isize)).payload.overflow_cursor as isize);
+        lookup_pos = array_ptr(&(*lookup).overflow)
+            .offset((*array_ptr(&(*lookup).thick_backbone).offset(index as isize)).payload.overflow_cursor as isize);
     }
 
     /* Copy the (query,subject) offset pairs to the destination. */
@@ -359,8 +359,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_4(lookup_wrap: *
     let num_words: i32 = (*scan_range.add(1) - *scan_range.add(0)) / 4 + 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut init_index: i32;
     let mut index: i32;
 
@@ -443,8 +443,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_any(
     let mut scan_step: i32 = (*lookup).scan_step;
     let mask: i32 = (*lookup).mask;
     let lut_word_length: i32 = (*lookup).lut_word_length;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
 
     debug_assert!((*lookup_wrap).lut_type == eSmallNaLookupTable);
     debug_assert!(scan_step > 0);
@@ -548,8 +548,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_4_1(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     let mut init_index: i32 = 0;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -644,8 +644,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_5_1(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     let mut init_index: i32 = 0;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -738,8 +738,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_1(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     let mut init_index: i32 = 0;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -833,8 +833,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_2(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     let mut init_index: i32 = 0;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -896,8 +896,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_1(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     let mut init_index: i32 = 0;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -991,8 +991,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_2(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     let mut init_index: i32 = 0;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -1055,8 +1055,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_3(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     let mut init_index: i32 = 0;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -1156,8 +1156,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_1_mod4(
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
@@ -1255,8 +1255,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_2_mod4(
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
@@ -1321,8 +1321,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_3_mod4(
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
-    let backbone: *mut i16 = (*lookup).final_backbone;
-    let overflow: *mut i16 = (*lookup).overflow;
+    let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
+    let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
     let mut index: i32;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
@@ -1486,7 +1486,7 @@ pub unsafe extern "C-unwind" fn s_small_na_choose_scan_subject(lookup_wrap: *mut
 /// @return 1 if there are hits, 0 otherwise.
 #[inline]
 pub unsafe extern "C-unwind" fn s_blast_mb_lookup_has_hits(lookup: *mut BlastMBLookupTable, index: i64) -> i32 {
-    let pv: *mut u32 = (*lookup).pv_array;
+    let pv: *mut u32 = array_ptr(&(*lookup).pv_array);
     let pv_array_bts: i32 = (*lookup).pv_array_bts;
 
     if PV_TEST(pv, index, pv_array_bts) != 0 {
@@ -1510,12 +1510,12 @@ pub unsafe extern "C-unwind" fn s_blast_mb_lookup_retrieve(
     s_off: i32,
 ) -> i32 {
     let mut i: i32 = 0;
-    let mut q_off: i32 = *(*lookup).hashtable.offset(index as isize);
+    let mut q_off: i32 = *array_ptr(&(*lookup).hashtable).offset(index as isize);
 
     while q_off != 0 {
         (*offset_pairs.offset(i as isize)).qs_offsets.q_off = (q_off - 1) as u32;
         (*offset_pairs.offset(post_inc!(i) as isize)).qs_offsets.s_off = s_off as u32;
-        q_off = *(*lookup).next_pos.offset(q_off as isize);
+        q_off = *array_ptr(&(*lookup).next_pos).offset(q_off as isize);
     }
     i
 }
@@ -1534,12 +1534,12 @@ pub unsafe extern "C-unwind" fn s_blast_mb_lookup_retrieve2(
     s_off: i32,
 ) -> i32 {
     let mut i: i32 = 0;
-    let mut q_off: i32 = *(*lookup).hashtable2.offset(index as isize);
+    let mut q_off: i32 = *array_ptr(&(*lookup).hashtable2).offset(index as isize);
 
     while q_off != 0 {
         (*offset_pairs.offset(i as isize)).qs_offsets.q_off = (q_off - 1) as u32;
         (*offset_pairs.offset(post_inc!(i) as isize)).qs_offsets.s_off = s_off as u32;
-        q_off = *(*lookup).next_pos2.offset(q_off as isize);
+        q_off = *array_ptr(&(*lookup).next_pos2).offset(q_off as isize);
     }
     i
 }
@@ -2988,14 +2988,14 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_retieve_hits(
         core::mem::transmute::<*mut c_void, TNaLookupHashFunction>((*lookup).hash_callback);
 
     /* test word in pv array */
-    if PV_TEST((*lookup).pv, index as i64, pv_array_bts) == 0 {
+    if PV_TEST(array_ptr(&(*lookup).pv), index as i64, pv_array_bts) == 0 {
         return 0;
     }
 
     /* access words in lookup table */
     hashed_index = (hash_func.unwrap_unchecked())((&raw mut index).cast(), k_mask) as i64;
-    if (*(*lookup).thick_backbone.offset(hashed_index as isize)).num_words > 0 {
-        let cell: *mut NaHashLookupBackboneCell = (*lookup).thick_backbone.offset(hashed_index as isize);
+    if (*array_ptr(&(*lookup).thick_backbone).offset(hashed_index as isize)).num_words > 0 {
+        let cell: *mut NaHashLookupBackboneCell = array_ptr(&(*lookup).thick_backbone).offset(hashed_index as isize);
         let mut cursor: i32 = -1;
 
         /* if words are in thick backbone */
@@ -3045,7 +3045,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_retieve_hits(
         /* aceess overflow array */
         if cursor >= 0 {
             let mut k: i32 = 0;
-            let mut overflow: *mut i32 = (*lookup).overflow.offset((*cell).offsets[0] as isize);
+            let mut overflow: *mut i32 = array_ptr(&(*lookup).overflow).offset((*cell).offsets[0] as isize);
 
             /* cursor points to beginning of data for a given hashed
             word; the data are: word, number of offsets, offsets,

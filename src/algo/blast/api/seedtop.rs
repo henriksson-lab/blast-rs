@@ -144,9 +144,11 @@ impl CSeedTop {
         if let Some(lookup_options) = &mut lookup_options {
             lookup_options.phi_pattern = Some(self.m_Pattern[..].into());
         }
+        let mut lookup = None;
         // Safety: the table of PHI-BLAST needs the pattern and the scores only
         unsafe {
-            lookup_table_wrap_init(null_mut(), ptr(&lookup_options), null(), None, self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), None, null_mut());
+            lookup_table_wrap_init(null_mut(), ptr(&lookup_options), null(), None, self.m_ScoreBlk.get(), &mut lookup, null(), None, null_mut());
+            self.m_Lookup.reset(lookup.map_or(null_mut(), Box::into_raw));
         }
     }
 

@@ -2,7 +2,7 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::realloc;
+use crate::algo::blast::core::c_array::array_ptr;
 use crate::algo::blast::core::blast_aalookup::{AA_HITS_PER_CELL, AaLookupBackboneCell, AaLookupSmallboneCell, BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, COMPRESSED_HITS_CELL_MASK, COMPRESSED_HITS_PER_BACKBONE_CELL, COMPRESSED_HITS_PER_OVERFLOW_CELL, CompressedLookupBackboneCell, CompressedOverflowCell, RPSBackboneCell, RPSBucket, RPS_BUCKET_SIZE, RPS_HITS_PER_CELL, eBackbone, eSmallbone, s_compute_compressed_index};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair};
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_TEST, compute_table_index, compute_table_index_incremental};
@@ -50,7 +50,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
     debug_assert!((*lookup_wrap).lut_type == eAaLookupTable);
     lookup = (*lookup_wrap).lut.cast();
     debug_assert!((*lookup).bone_type == eBackbone);
-    pv = (*lookup).pv;
+    pv = array_ptr(&(*lookup).pv);
     bbc = (*lookup).thick_backbone.cast();
     ovfl = (*lookup).overflow.cast();
     word_length = (*lookup).word_length;
@@ -161,7 +161,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
     debug_assert!((*lookup_wrap).lut_type == eAaLookupTable);
     lookup = (*lookup_wrap).lut.cast();
     debug_assert!((*lookup).bone_type == eSmallbone);
-    pv = (*lookup).pv;
+    pv = array_ptr(&(*lookup).pv);
     bbc = (*lookup).thick_backbone.cast();
     ovfl = (*lookup).overflow.cast();
     word_length = (*lookup).word_length;
@@ -296,9 +296,9 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
         s_last = (*subject).sequence.offset(*s_range.add(2) as isize);
 
         compressed_alphabet_size = (*lookup).compressed_alphabet_size;
-        scaled_compress_table = (*lookup).scaled_compress_table;
+        scaled_compress_table = array_ptr(&(*lookup).scaled_compress_table);
         recip = (*lookup).reciprocal_alphabet_size;
-        pv = (*lookup).pv;
+        pv = array_ptr(&(*lookup).pv);
         pv_array_bts = (*lookup).pv_array_bts;
 
         /* prime the index */
@@ -395,7 +395,7 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
                 let s_off: i32 = s.offset_from((*subject).sequence) as i32;
 
                 let backbone_cell: *mut CompressedLookupBackboneCell =
-                    (*lookup).backbone.offset(index as isize);
+                    array_ptr(&(*lookup).backbone).offset(index as isize);
 
                 numhits = (*backbone_cell).num_used;
 
@@ -488,13 +488,12 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
 /// @param q_off query offset [in]
 /// @param s_off subject offset [in]
 pub unsafe extern "C-unwind" fn s_add_to_rps_bucket(b: *mut RPSBucket, q_off: u32, s_off: u32) {
-    let mut offset_pairs: *mut BlastOffsetPair = (*b).offset_pairs;
+    let mut offset_pairs: *mut BlastOffsetPair = (*b).offset_pairs.raw();
     let i: i32 = (*b).num_filled;
     if i == (*b).num_alloc {
         (*b).num_alloc *= 2;
-        (*b).offset_pairs =
-            realloc((*b).offset_pairs.cast(), (*b).num_alloc as usize * size_of::<BlastOffsetPair>()).cast();
-        offset_pairs = (*b).offset_pairs;
+        (*b).offset_pairs.grow((*b).num_alloc as usize);
+        offset_pairs = (*b).offset_pairs.raw();
     }
     (*offset_pairs.offset(i as isize)).qs_offsets.q_off = q_off;
     (*offset_pairs.offset(i as isize)).qs_offsets.s_off = s_off;
@@ -539,7 +538,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
 
     debug_assert!((*lookup_wrap).lut_type == eRPSLookupTable);
     lookup = (*lookup_wrap).lut.cast();
-    bucket_array = (*lookup).bucket_array;
+    bucket_array = array_ptr(&(*lookup).bucket_array);
 
     /* empty the previous collection of hits */
     index = 0;
@@ -550,7 +549,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
 
     s_first = abs_start.offset(*offset as isize);
     s_last = abs_start.offset((*sequence).length as isize).offset(-((*lookup).wordsize as isize));
-    pv = (*lookup).pv;
+    pv = array_ptr(&(*lookup).pv);
 
     /* Calling code expects the returned sequence offsets to refer to the
     *first letter* in a word. The legacy RPS blast lookup table stores

@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 use core::ffi::c_void;
-use core::ptr::null_mut;
-use libc::{calloc, free, malloc, memset};
-use crate::algo::blast::core::c_array::ptr_mut;
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, COMPRESSION_RATIO, end_of, ranges, sfree};
+use std::iter::successors;
+use crate::algo::blast::core::c_array::{CArray, Zeros, array_ptr, ptr_mut};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, COMPRESSION_RATIO, end_of, ranges};
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
 use crate::algo::blast::core::blast_filter::blast_seq_loc_new;
-use crate::algo::blast::core::blast_lookup::{BackboneCell, PV_ARRAY_BTS, PV_ARRAY_BYTES, PV_ARRAY_MASK, PV_SET, PV_TEST, TNaLookupHashFunction, backbone_cell_free, blast_hash_lookup_index_query_exact_matches, blast_lookup_index_query_exact_matches};
+use crate::algo::blast::core::blast_lookup::{BackboneCell, PV_ARRAY_BTS, PV_ARRAY_BYTES, PV_ARRAY_MASK, PV_SET, PV_TEST, TNaLookupHashFunction, blast_hash_lookup_index_query_exact_matches, blast_lookup_index_query_exact_matches};
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eMBLookupTable, eNaHashLookupTable, eNaLookupTable, eSmallNaLookupTable, s_blast_filter_options_mask_at_hash};
 use crate::algo::blast::core::blast_program::blast_program_is_mapping;
@@ -17,12 +16,13 @@ use crate::algo::blast::core::blast_seqsrc_impl::BlastSeqSrcIterator;
 use crate::algo::blast::core::blast_util::{blast_compress_blastna_sequence};
 use crate::algo::blast::core::lookup_util::ilog2;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
-use ncbi_toolkit::c_compat::{post_inc, pre_inc};
+use ncbi_toolkit::c_compat::pre_inc;
 
 // ===== include/algo/blast/core/blast_nalookup.h =====
 
 /// Lookup table structure for blastn searches with small queries
 #[repr(C)]
+#[derive(Default)]
 pub struct BlastSmallNaLookupTable {
     /// part of index to mask off, that is, top
     /// (wordsize*charsize) bits should be discarded.
@@ -41,10 +41,10 @@ pub struct BlastSmallNaLookupTable {
     pub longest_chain: i32,
     /// backbone structure used when scanning for
     /// hits
-    pub final_backbone: *mut i16,
+    pub final_backbone: Option<CArray<i16>>,
     /// the overflow array for the compacted
     /// lookup table
-    pub overflow: *mut i16,
+    pub overflow: Option<CArray<i16>>,
     /// Number of elements in the overflow array
     pub overflow_size: i32,
     /// function for scanning subject sequences
@@ -87,8 +87,12 @@ pub union NaLookupBackboneCell_payload {
     pub entries: [i32; NA_HITS_PER_CELL as usize],
 }
 
+// SAFETY: numbers
+unsafe impl Zeros for NaLookupBackboneCell {}
+
 /// The basic lookup table structure for blastn searches
 #[repr(C)]
+#[derive(Default)]
 pub struct BlastNaLookupTable {
     /// part of index to mask off, that is, top
     /// (wordsize*charsize) bits should be discarded.
@@ -111,16 +115,16 @@ pub struct BlastNaLookupTable {
     /// NA_HITS_PER_CELL hits on the
     /// backbone, otherwise point to
     /// some overflow storage
-    pub thick_backbone: *mut NaLookupBackboneCell,
+    pub thick_backbone: Option<CArray<NaLookupBackboneCell>>,
     /// the overflow array for the compacted
     /// lookup table
-    pub overflow: *mut i32,
+    pub overflow: Option<CArray<i32>>,
     /// Number of elements in the overflow array
     pub overflow_size: i32,
     /// Presence vector bitfield; bit positions that
     /// are set indicate that the corresponding thick
     /// backbone cell contains hits
-    pub pv: *mut u32,
+    pub pv: Option<CArray<u32>>,
     /// function for scanning subject sequences
     pub scansub_callback: *mut c_void,
     /// function for extending hits
@@ -181,6 +185,7 @@ pub const eDiscTemplate_12_21_Optimal: EDiscTemplateType = 12;
 
 /// The lookup table structure used for Mega BLAST
 #[repr(C)]
+#[derive(Default)]
 pub struct BlastMBLookupTable {
     /// number of exact letter matches that will trigger
     /// an ungapped extension
@@ -206,16 +211,16 @@ pub struct BlastMBLookupTable {
     /// Step size for scanning the database
     pub scan_step: i32,
     /// Array of positions
-    pub hashtable: *mut i32,
+    pub hashtable: Option<CArray<i32>>,
     /// Array of positions for second template
-    pub hashtable2: *mut i32,
+    pub hashtable2: Option<CArray<i32>>,
     /// Extra positions stored here
-    pub next_pos: *mut i32,
+    pub next_pos: Option<CArray<i32>>,
     /// Extra positions for the second template
-    pub next_pos2: *mut i32,
+    pub next_pos2: Option<CArray<i32>>,
     /// Presence vector, used for quick presence
     /// check
-    pub pv_array: *mut u32,
+    pub pv_array: Option<CArray<u32>>,
     /// The exponent of 2 by which pv_array is smaller than
     /// the backbone
     pub pv_array_bts: i32,
@@ -525,7 +530,11 @@ pub struct NaHashLookupBackboneCell {
     pub offsets: [i32; 9],
 }
 
+// SAFETY: numbers
+unsafe impl Zeros for NaHashLookupBackboneCell {}
+
 #[repr(C)]
+#[derive(Default)]
 pub struct BlastNaHashLookupTable {
     /// part of index to mask off, that is, top
     /// (wordsize*charsize) bits should be discarded.
@@ -548,16 +557,16 @@ pub struct BlastNaHashLookupTable {
     /// NA_HITS_PER_CELL hits on the
     /// backbone, otherwise point to
     /// some overflow storage
-    pub thick_backbone: *mut NaHashLookupBackboneCell,
+    pub thick_backbone: Option<CArray<NaHashLookupBackboneCell>>,
     /// the overflow array for the compacted
     /// lookup table
-    pub overflow: *mut i32,
+    pub overflow: Option<CArray<i32>>,
     /// Number of elements in the overflow array
     pub offsets_size: i32,
     /// Presence vector bitfield; bit positions that
     /// are set indicate that the corresponding thick
     /// backbone cell contains hits
-    pub pv: *mut u32,
+    pub pv: Option<CArray<u32>>,
     /// power of 2 by which to divide a word to access
     /// PV_ARRAY_TYPE element in pv array
     pub pv_array_bts: i32,
@@ -732,12 +741,11 @@ pub unsafe extern "C-unwind" fn blast_choose_na_lookup_table(
 /// @param lookup the lookup table [in]
 /// @param query the query sequence [in][out]
 /// @return zero if packing process succeeded
-pub unsafe extern "C-unwind" fn s_blast_small_na_lookup_finalize(
-    thin_backbone: *mut *mut i32,
-    lookup: *mut BlastSmallNaLookupTable,
+pub unsafe fn s_blast_small_na_lookup_finalize(
+    thin_backbone: Vec<Vec<i32>>,
+    lookup: &mut BlastSmallNaLookupTable,
     query: *mut BLAST_SequenceBlk,
 ) -> i32 {
-    let mut i: i32;
     let mut overflow_cells_needed: i32 = 2;
     let mut overflow_cursor: i32 = 2;
     let mut longest_chain: i32 = 0;
@@ -746,16 +754,12 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_lookup_finalize(
     backbone holds at most one hit per cell, so any cells
     that need more than that must go into the overflow array
     (along with a trailing null). */
-    i = 0;
-    while i < (*lookup).backbone_size {
-        if !(*thin_backbone.offset(i as isize)).is_null() {
-            let num_hits: i32 = *(*thin_backbone.offset(i as isize)).add(1);
-            if num_hits > 1 {
-                overflow_cells_needed += num_hits + 1;
-            }
-            longest_chain = MAX(longest_chain, num_hits);
+    for chain in &thin_backbone {
+        let num_hits: i32 = chain.len() as i32;
+        if num_hits > 1 {
+            overflow_cells_needed += num_hits + 1;
         }
-        i += 1;
+        longest_chain = MAX(longest_chain, num_hits);
     }
 
     /* there is a hard limit to the number of query offsets
@@ -764,11 +768,6 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_lookup_finalize(
     has so many trailing nulls in the overflow array that
     the limit gets exceeded */
     if overflow_cells_needed >= 32768 {
-        i = 0;
-        while i < (*lookup).backbone_size {
-            sfree!(*thin_backbone.offset(i as isize));
-            i += 1;
-        }
         return -1;
     }
 
@@ -776,60 +775,42 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_lookup_finalize(
     for computing ungapped extensions */
     blast_compress_blastna_sequence(query);
 
-    /* allocate the new lookup table */
-    (*lookup).final_backbone = malloc((*lookup).backbone_size as usize * size_of::<i16>()).cast();
-    debug_assert!(!(*lookup).final_backbone.is_null());
+    lookup.longest_chain = longest_chain;
 
-    (*lookup).longest_chain = longest_chain;
+    /* allocate the new lookup table. Cells without hits have -1 */
+    let final_backbone = lookup.final_backbone.insert(CArray::new(-1, lookup.backbone_size as usize));
 
     /* allocate the overflow array */
-    if overflow_cells_needed > 0 {
-        (*lookup).overflow = malloc(overflow_cells_needed as usize * size_of::<i16>()).cast();
-        debug_assert!(!(*lookup).overflow.is_null());
-    }
+    let overflow = lookup.overflow.insert(CArray::new(0, overflow_cells_needed as usize));
 
     /* for each position in the lookup table backbone, */
-    i = 0;
-    while i < (*lookup).backbone_size {
-        let mut j: i32;
-        let num_hits: i32;
-
-        /* skip if there are no hits in cell i */
-        if (*thin_backbone.offset(i as isize)).is_null() {
-            *(*lookup).final_backbone.offset(i as isize) = -1;
-            i += 1;
-            continue;
-        }
-        num_hits = *(*thin_backbone.offset(i as isize)).add(1);
-
-        if num_hits == 1 {
+    for (cell, chain) in final_backbone.iter_mut().zip(thin_backbone) {
+        match *chain {
+            /* skip if there are no hits in the cell */
+            [] => {}
             /* if there is only one hit, it goes into the backbone */
-            *(*lookup).final_backbone.offset(i as isize) = *(*thin_backbone.offset(i as isize)).add(2) as i16;
-        } else {
-            /* for more than one hit, the backbone stores
-            -(overflow offset where hits occur). Since a
-            cell value of -1 is reserved to mean 'empty cell',
-            the value stored begins at -2 */
-            *(*lookup).final_backbone.offset(i as isize) = -overflow_cursor as i16;
-            j = 0;
-            while j < num_hits {
-                *(*lookup).overflow.offset(post_inc!(overflow_cursor) as isize) =
-                    *(*thin_backbone.offset(i as isize)).offset((j + 2) as isize) as i16;
-                j += 1;
+            [hit] => *cell = hit as i16,
+            _ => {
+                /* for more than one hit, the backbone stores
+                -(overflow offset where hits occur). Since a
+                cell value of -1 is reserved to mean 'empty cell',
+                the value stored begins at -2 */
+                *cell = -overflow_cursor as i16;
+                for (to, &hit) in overflow[overflow_cursor as usize..].iter_mut().zip(&chain) {
+                    *to = hit as i16;
+                }
+                overflow_cursor += chain.len() as i32;
+
+                /* we don't have the room to store the number of hits,
+                so append a null to the end of the list to signal
+                that the current chain is finished */
+                overflow[overflow_cursor as usize] = -1;
+                overflow_cursor += 1;
             }
-
-            /* we don't have the room to store the number of hits,
-            so append a null to the end of the list to signal
-            that the current chain is finished */
-            *(*lookup).overflow.offset(post_inc!(overflow_cursor) as isize) = -1;
         }
-
-        /* done with this chain */
-        sfree!(*thin_backbone.offset(i as isize));
-        i += 1;
     }
 
-    (*lookup).overflow_size = overflow_cursor;
+    lookup.overflow_size = overflow_cursor;
 
     0
 }
@@ -900,148 +881,97 @@ pub extern "C-unwind" fn s_has_mask_at_hash_enabled(query_options: Option<&Query
 pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
-    lut: *mut *mut BlastSmallNaLookupTable,
+    lut: &mut Option<Box<BlastSmallNaLookupTable>>,
     opt: *const LookupTableOptions,
     _query_options: *const QuerySetUpOptions,
     lut_width: i32,
 ) -> i32 {
-    let mut status: i32 = 0;
-    let mut thin_backbone: *mut *mut i32;
-    let mut lookup: *mut BlastSmallNaLookupTable = calloc(1, size_of::<BlastSmallNaLookupTable>()).cast();
+    let mut lookup = Box::new(BlastSmallNaLookupTable::default());
 
-    debug_assert!(!lookup.is_null());
+    lookup.word_length = (*opt).word_size;
+    lookup.lut_word_length = lut_width;
+    lookup.backbone_size = 1i32 << BITS_PER_NUC * lookup.lut_word_length;
+    lookup.mask = lookup.backbone_size - 1;
+    lookup.scan_step = lookup.word_length - lookup.lut_word_length + 1;
 
-    (*lookup).word_length = (*opt).word_size;
-    (*lookup).lut_word_length = lut_width;
-    (*lookup).backbone_size = 1i32 << BITS_PER_NUC * (*lookup).lut_word_length;
-    (*lookup).mask = (*lookup).backbone_size - 1;
-    (*lookup).overflow = null_mut();
-    (*lookup).scan_step = (*lookup).word_length - (*lookup).lut_word_length + 1;
-
-    thin_backbone = calloc((*lookup).backbone_size as usize, size_of::<*mut i32>()).cast();
-    debug_assert!(!thin_backbone.is_null());
+    let mut thin_backbone = vec![vec![]; lookup.backbone_size as usize];
 
     blast_lookup_index_query_exact_matches(
-        thin_backbone,
-        (*lookup).word_length,
+        &mut thin_backbone,
+        lookup.word_length,
         BITS_PER_NUC,
-        (*lookup).lut_word_length,
+        lookup.lut_word_length,
         query,
         locations,
     );
-    if locations.is_some() && (*lookup).word_length > (*lookup).lut_word_length {
+    if locations.is_some() && lookup.word_length > lookup.lut_word_length {
         /* because we use compressed query, we must always check masked location*/
-        (*lookup).masked_locations = s_seq_loc_list_invert(locations, (*query).length);
+        lookup.masked_locations = s_seq_loc_list_invert(locations, (*query).length);
     }
 
-    status = s_blast_small_na_lookup_finalize(thin_backbone, lookup, query);
-    if status != 0 {
-        lookup = blast_small_na_lookup_table_destruct(lookup);
-    }
-
-    sfree!(thin_backbone);
-    *lut = lookup;
+    let status: i32 = s_blast_small_na_lookup_finalize(thin_backbone, &mut lookup, query);
+    *lut = (status == 0).then_some(lookup);
     status
-}
-
-pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_destruct(
-    mut lookup: *mut BlastSmallNaLookupTable,
-) -> *mut BlastSmallNaLookupTable {
-    sfree!((*lookup).final_backbone);
-    sfree!((*lookup).overflow);
-    (*lookup).masked_locations = None;
-    sfree!(lookup);
-    null_mut()
 }
 
 /// Pack the data structures comprising a nucleotide lookup table
 /// into their final form
 /// @param thin_backbone structure containing indexed query offsets [in][out]
 /// @param lookup the lookup table [in]
-pub unsafe extern "C-unwind" fn s_blast_na_lookup_finalize(
-    thin_backbone: *mut *mut i32,
-    lookup: *mut BlastNaLookupTable,
-) {
-    let mut i: i32;
+pub unsafe fn s_blast_na_lookup_finalize(thin_backbone: Vec<Vec<i32>>, lookup: &mut BlastNaLookupTable) {
     let mut overflow_cells_needed: i32 = 0;
     let mut overflow_cursor: i32 = 0;
     let mut longest_chain: i32 = 0;
-    let pv: *mut u32;
 
     /* allocate the new lookup table */
-    (*lookup).thick_backbone =
-        calloc((*lookup).backbone_size as usize, size_of::<NaLookupBackboneCell>()).cast();
-    debug_assert!(!(*lookup).thick_backbone.is_null());
+    lookup.thick_backbone = CArray::zeroed(lookup.backbone_size as usize);
+    let thick_backbone = lookup.thick_backbone.as_deref_mut().expect("there is enough memory");
 
     /* allocate the pv_array */
-    (*lookup).pv = calloc((((*lookup).backbone_size >> PV_ARRAY_BTS) + 1) as usize, size_of::<u32>()).cast();
-    pv = (*lookup).pv;
-    debug_assert!(!pv.is_null());
+    lookup.pv = CArray::zeroed(((lookup.backbone_size >> PV_ARRAY_BTS) + 1) as usize);
+    let pv = lookup.pv.as_deref_mut().expect("there is enough memory");
 
     /* find out how many cells need the overflow array */
-    i = 0;
-    while i < (*lookup).backbone_size {
-        if !(*thin_backbone.offset(i as isize)).is_null() {
-            let num_hits: i32 = *(*thin_backbone.offset(i as isize)).add(1);
-            if num_hits > NA_HITS_PER_CELL {
-                overflow_cells_needed += num_hits;
-            }
-            longest_chain = MAX(longest_chain, num_hits);
+    for chain in &thin_backbone {
+        let num_hits: i32 = chain.len() as i32;
+        if num_hits > NA_HITS_PER_CELL {
+            overflow_cells_needed += num_hits;
         }
-        i += 1;
+        longest_chain = MAX(longest_chain, num_hits);
     }
 
-    (*lookup).longest_chain = longest_chain;
+    lookup.longest_chain = longest_chain;
 
     /* allocate the overflow array */
     if overflow_cells_needed > 0 {
-        (*lookup).overflow = calloc(overflow_cells_needed as usize, size_of::<i32>()).cast();
-        debug_assert!(!(*lookup).overflow.is_null());
+        lookup.overflow = CArray::zeroed(overflow_cells_needed as usize);
     }
+    let overflow = lookup.overflow.as_deref_mut().unwrap_or_default();
 
     /* for each position in the lookup table backbone, */
-    i = 0;
-    while i < (*lookup).backbone_size {
-        let mut j: i32;
-        let num_hits: i32;
-
+    for (i, (cell, chain)) in thick_backbone.iter_mut().zip(thin_backbone).enumerate() {
         /* skip if there are no hits in cell i */
-        if (*thin_backbone.offset(i as isize)).is_null() {
-            i += 1;
+        if chain.is_empty() {
             continue;
         }
-        num_hits = *(*thin_backbone.offset(i as isize)).add(1);
-        (*(*lookup).thick_backbone.offset(i as isize)).num_used = num_hits;
+        let num_hits: i32 = chain.len() as i32;
+        cell.num_used = num_hits;
 
-        *pv.offset((i >> PV_ARRAY_BTS) as isize) |= 1u32 << (i & PV_ARRAY_MASK);
+        pv[i >> PV_ARRAY_BTS] |= 1u32 << (i as i32 & PV_ARRAY_MASK);
 
         /* if there are few enough hits, copy them into
         the thick_backbone cell; otherwise copy all
         hits to the overflow array */
         if num_hits <= NA_HITS_PER_CELL {
-            j = 0;
-            while j < num_hits {
-                (*(*lookup).thick_backbone.offset(i as isize)).payload.entries[j as usize] =
-                    *(*thin_backbone.offset(i as isize)).offset((j + 2) as isize);
-                j += 1;
-            }
+            cell.payload.entries[..chain.len()].copy_from_slice(&chain);
         } else {
-            (*(*lookup).thick_backbone.offset(i as isize)).payload.overflow_cursor = overflow_cursor;
-            j = 0;
-            while j < num_hits {
-                *(*lookup).overflow.offset(overflow_cursor as isize) =
-                    *(*thin_backbone.offset(i as isize)).offset((j + 2) as isize);
-                overflow_cursor += 1;
-                j += 1;
-            }
+            cell.payload.overflow_cursor = overflow_cursor;
+            overflow[overflow_cursor as usize..][..chain.len()].copy_from_slice(&chain);
+            overflow_cursor += num_hits;
         }
-
-        /* done with this chain */
-        sfree!(*thin_backbone.offset(i as isize));
-        i += 1;
     }
 
-    (*lookup).overflow_size = overflow_cursor;
+    lookup.overflow_size = overflow_cursor;
 }
 
 /// Create a new nucleotide lookup table.
@@ -1057,55 +987,37 @@ pub unsafe extern "C-unwind" fn s_blast_na_lookup_finalize(
 pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
-    lut: *mut *mut BlastNaLookupTable,
+    lut: &mut Option<Box<BlastNaLookupTable>>,
     opt: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     lut_width: i32,
 ) -> i32 {
-    let mut thin_backbone: *mut *mut i32;
-    *lut = calloc(1, size_of::<BlastNaLookupTable>()).cast();
-    let lookup: *mut BlastNaLookupTable = *lut;
+    let lookup = lut.insert(Box::new(BlastNaLookupTable::default()));
 
-    debug_assert!(!lookup.is_null());
+    lookup.word_length = (*opt).word_size;
+    lookup.lut_word_length = lut_width;
+    lookup.backbone_size = 1i32 << BITS_PER_NUC * lookup.lut_word_length;
+    lookup.mask = lookup.backbone_size - 1;
+    lookup.scan_step = lookup.word_length - lookup.lut_word_length + 1;
 
-    (*lookup).word_length = (*opt).word_size;
-    (*lookup).lut_word_length = lut_width;
-    (*lookup).backbone_size = 1i32 << BITS_PER_NUC * (*lookup).lut_word_length;
-    (*lookup).mask = (*lookup).backbone_size - 1;
-    (*lookup).overflow = null_mut();
-    (*lookup).scan_step = (*lookup).word_length - (*lookup).lut_word_length + 1;
-
-    thin_backbone = calloc((*lookup).backbone_size as usize, size_of::<*mut i32>()).cast();
-    debug_assert!(!thin_backbone.is_null());
+    let mut thin_backbone = vec![vec![]; lookup.backbone_size as usize];
 
     blast_lookup_index_query_exact_matches(
-        thin_backbone,
-        (*lookup).word_length,
+        &mut thin_backbone,
+        lookup.word_length,
         BITS_PER_NUC,
-        (*lookup).lut_word_length,
+        lookup.lut_word_length,
         query,
         locations,
     );
     if locations.is_some()
-        && (*lookup).word_length > (*lookup).lut_word_length
+        && lookup.word_length > lookup.lut_word_length
         && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
-        (*lookup).masked_locations = s_seq_loc_list_invert(locations, (*query).length);
+        lookup.masked_locations = s_seq_loc_list_invert(locations, (*query).length);
     }
     s_blast_na_lookup_finalize(thin_backbone, lookup);
-    sfree!(thin_backbone);
     0
-}
-
-pub unsafe extern "C-unwind" fn blast_na_lookup_table_destruct(
-    mut lookup: *mut BlastNaLookupTable,
-) -> *mut BlastNaLookupTable {
-    sfree!((*lookup).thick_backbone);
-    sfree!((*lookup).overflow);
-    (*lookup).masked_locations = None;
-    sfree!((*lookup).pv);
-    sfree!(lookup);
-    null_mut()
 }
 
 /// Convert weight, template length and template type from input options into
@@ -1171,7 +1083,7 @@ pub extern "C-unwind" fn s_get_disc_template_type(
 pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     query: *mut BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
-    mb_lt: *mut BlastMBLookupTable,
+    mb_lt: &mut BlastMBLookupTable,
     lookup_options: *const LookupTableOptions,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
@@ -1179,7 +1091,6 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     let mut second_template_type: EDiscTemplateType = eDiscTemplateContiguous;
     let k_two_templates: Boolean =
         ((*lookup_options).mb_template_type == eMBWordTwoTemplates as i32) as Boolean;
-    let mut pv_array: *mut u32 = null_mut();
     let pv_array_bts: i32;
     let mut index: i32;
     let template_length: i32;
@@ -1190,26 +1101,18 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     (high) estimate for longest_chain, but this does not seem to
     affect the overall performance of the rest of the program. */
     let mut longest_chain: u32;
-    let mut helper_array: *mut u32 = null_mut(); /* Helps to estimate longest chain. */
-    let mut helper_array2: *mut u32 = null_mut(); /* Helps to estimate longest chain. */
     let k_compression_factor: i32 = 2048; /* compress helper_array by this much */
 
-    debug_assert!(!mb_lt.is_null());
     debug_assert!((*lookup_options).mb_template_length > 0);
 
-    (*mb_lt).next_pos = calloc(((*query).length + 1) as usize, size_of::<i32>()).cast();
-    if (*mb_lt).next_pos.is_null() {
+    mb_lt.next_pos = CArray::zeroed(((*query).length + 1) as usize);
+    if mb_lt.next_pos.is_none() {
         return -1;
     }
 
-    helper_array =
-        calloc(((*mb_lt).hashsize / k_compression_factor as i64) as usize, size_of::<u32>()).cast();
-    if helper_array.is_null() {
-        if !(*mb_lt).next_pos.is_null() {
-            free((*mb_lt).next_pos.cast());
-        }
-        return -1;
-    }
+    /* Helps to estimate longest chain. */
+    let mut helper_array = vec![0u32; (mb_lt.hashsize / k_compression_factor as i64) as usize];
+    let mut helper_array2 = vec![]; /* Helps to estimate longest chain. */
 
     template_type = s_get_disc_template_type(
         (*lookup_options).word_size,
@@ -1219,8 +1122,8 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
 
     debug_assert!(template_type != eDiscTemplateContiguous);
 
-    (*mb_lt).template_type = template_type;
-    (*mb_lt).two_templates = k_two_templates;
+    mb_lt.template_type = template_type;
+    mb_lt.two_templates = k_two_templates;
     /* For now leave only one possibility for the second template.
     Note that the intention here is to select both the coding
     and the optimal templates for one combination of word size
@@ -1228,23 +1131,28 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     if k_two_templates != 0 {
         /* Use the temporaray to avoid annoying ICC warning. */
         let temp_int: i32 = (template_type + 1) as i32;
-        (*mb_lt).second_template_type = temp_int as EDiscTemplateType;
-        second_template_type = (*mb_lt).second_template_type;
+        mb_lt.second_template_type = temp_int as EDiscTemplateType;
+        second_template_type = mb_lt.second_template_type;
 
-        (*mb_lt).hashtable2 = calloc((*mb_lt).hashsize as usize, size_of::<i32>()).cast();
-        (*mb_lt).next_pos2 = calloc(((*query).length + 1) as usize, size_of::<i32>()).cast();
-        helper_array2 =
-            calloc(((*mb_lt).hashsize / k_compression_factor as i64) as usize, size_of::<u32>()).cast();
-        if (*mb_lt).hashtable2.is_null() || (*mb_lt).next_pos2.is_null() || helper_array2.is_null() {
+        mb_lt.hashtable2 = CArray::zeroed(mb_lt.hashsize as usize);
+        mb_lt.next_pos2 = CArray::zeroed(((*query).length + 1) as usize);
+        helper_array2 = vec![0u32; helper_array.len()];
+        if mb_lt.hashtable2.is_none() || mb_lt.next_pos2.is_none() {
             return -1;
         }
     }
 
-    (*mb_lt).discontiguous = TRUE;
-    (*mb_lt).template_length = (*lookup_options).mb_template_length;
+    mb_lt.discontiguous = TRUE;
+    mb_lt.template_length = (*lookup_options).mb_template_length;
     template_length = (*lookup_options).mb_template_length;
-    pv_array = (*mb_lt).pv_array;
-    pv_array_bts = (*mb_lt).pv_array_bts;
+    pv_array_bts = mb_lt.pv_array_bts;
+    let pv_array: *mut u32 = array_ptr(&mb_lt.pv_array);
+    let (Some(hashtable), Some(next_pos)) = (mb_lt.hashtable.as_deref_mut(), mb_lt.next_pos.as_deref_mut()) else {
+        return -1;
+    };
+    /* empty with one template */
+    let hashtable2 = mb_lt.hashtable2.as_deref_mut().unwrap_or_default();
+    let next_pos2 = mb_lt.next_pos2.as_deref_mut().unwrap_or_default();
 
     loc = location;
     while let Some(here) = loc {
@@ -1288,13 +1196,13 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
             /* compute the hashtable index for the first template
             and add 'index' at that position */
             ecode1 = compute_discontiguous_index(accum, template_type);
-            if *(*mb_lt).hashtable.offset(ecode1 as isize) == 0 {
+            if hashtable[ecode1 as usize] == 0 {
                 PV_SET(pv_array, ecode1 as i64, pv_array_bts);
             } else {
-                *helper_array.offset((ecode1 / k_compression_factor) as isize) += 1;
+                helper_array[(ecode1 / k_compression_factor) as usize] += 1;
             }
-            *(*mb_lt).next_pos.offset(index as isize) = *(*mb_lt).hashtable.offset(ecode1 as isize);
-            *(*mb_lt).hashtable.offset(ecode1 as isize) = index;
+            next_pos[index as usize] = hashtable[ecode1 as usize];
+            hashtable[ecode1 as usize] = index;
 
             if k_two_templates == 0 {
                 index += 1;
@@ -1303,40 +1211,28 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
 
             /* repeat for the second template, if applicable */
             ecode2 = compute_discontiguous_index(accum, second_template_type);
-            if *(*mb_lt).hashtable2.offset(ecode2 as isize) == 0 {
+            if hashtable2[ecode2 as usize] == 0 {
                 PV_SET(pv_array, ecode2 as i64, pv_array_bts);
             } else {
-                *helper_array2.offset((ecode2 / k_compression_factor) as isize) += 1;
+                helper_array2[(ecode2 / k_compression_factor) as usize] += 1;
             }
-            *(*mb_lt).next_pos2.offset(index as isize) = *(*mb_lt).hashtable2.offset(ecode2 as isize);
-            *(*mb_lt).hashtable2.offset(ecode2 as isize) = index;
+            next_pos2[index as usize] = hashtable2[ecode2 as usize];
+            hashtable2[ecode2 as usize] = index;
             index += 1;
         }
         loc = here.next.as_deref();
     }
 
-    longest_chain = 2;
-    index = 0;
-    while (index as i64) < (*mb_lt).hashsize / k_compression_factor as i64 {
-        longest_chain = MAX(longest_chain, *helper_array.offset(index as isize));
-        index += 1;
-    }
+    longest_chain = helper_array.into_iter().fold(2, MAX);
     /* +1 because helper_array is not incremented for the first position of a
     word */
-    (*mb_lt).longest_chain = (longest_chain + 1) as i32;
-    sfree!(helper_array);
+    mb_lt.longest_chain = (longest_chain + 1) as i32;
 
     if k_two_templates != 0 {
-        longest_chain = 2;
-        index = 0;
-        while (index as i64) < (*mb_lt).hashsize / k_compression_factor as i64 {
-            longest_chain = MAX(longest_chain, *helper_array2.offset(index as isize));
-            index += 1;
-        }
+        longest_chain = helper_array2.into_iter().fold(2, MAX);
         /* +1 because helper_array2 is not incremented for the first position of a
         word */
-        (*mb_lt).longest_chain = ((*mb_lt).longest_chain as u32 + (longest_chain + 1)) as i32;
-        sfree!(helper_array2);
+        mb_lt.longest_chain = (mb_lt.longest_chain as u32 + (longest_chain + 1)) as i32;
     }
     0
 }
@@ -1344,25 +1240,24 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
 pub unsafe extern "C-unwind" fn s_fill_pv(
     query: *mut BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
-    mb_lt: *mut BlastMBLookupTable,
+    mb_lt: &mut BlastMBLookupTable,
     _lookup_options: *const LookupTableOptions,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
     /* 12-mers (or perhaps 8-mers) are used to build the lookup table
     and this is what kLutWordLength specifies. */
-    let k_lut_word_length: i32 = (*mb_lt).lut_word_length;
-    let k_lut_mask: i64 = (*mb_lt).hashsize - 1;
+    let k_lut_word_length: i32 = mb_lt.lut_word_length;
+    let k_lut_mask: i64 = mb_lt.hashsize - 1;
     /* The user probably specified a much larger word size (like 28)
     and this is what full_word_size is. */
-    let full_word_size: i32 = (*mb_lt).word_length;
+    let full_word_size: i32 = mb_lt.word_length;
     let mut index: i32;
     let pv_array: *mut u32;
     let pv_array_bts: i32;
 
-    debug_assert!(!mb_lt.is_null());
 
-    pv_array = (*mb_lt).pv_array;
-    pv_array_bts = (*mb_lt).pv_array_bts;
+    pv_array = array_ptr(&mb_lt.pv_array);
+    pv_array_bts = mb_lt.pv_array_bts;
 
     loc = location;
     while let Some(here) = loc {
@@ -1422,15 +1317,20 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
 
 /// Remove words that appear in polyA tails from the lookup table: string of As,
 /// string of Ts, and As and Ts with one error.
-pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupTable) -> i16 {
-    let word_size: i32 = (*mb_lt).lut_word_length;
+pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: &mut BlastMBLookupTable) -> i16 {
+    let word_size: i32 = mb_lt.lut_word_length;
     let mut word: i64;
     let mut i: i32;
     let mut k: i32;
 
+    let Some(hashtable) = mb_lt.hashtable.as_deref_mut() else {
+        return -1;
+    };
+
     /* remove As and Ts */
-    *(*mb_lt).hashtable.add(0) = 0;
-    *(*mb_lt).hashtable.offset(((1i32 << 2 * word_size) - 1) as isize) = 0;
+    hashtable[0] = 0;
+    /* as the original, which has no table of words of 16 here */
+    hashtable[((1i32 << 2 * word_size) - 1) as usize] = 0;
 
     if word_size < 16 {
         return 0;
@@ -1444,7 +1344,7 @@ pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupT
         word = i as i64;
         k = 0;
         while k < word_size {
-            *(*mb_lt).hashtable.offset((word << k * 2) as isize) = 0;
+            hashtable[(word << k * 2) as usize] = 0;
             k += 1;
         }
         i += 1;
@@ -1456,7 +1356,7 @@ pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupT
         k = 0;
         while k < word_size {
             word = ((0xffffffff ^ (3i32 << k * 2) as u32 | (i << k * 2) as u32) & 0xffffffff) as i64;
-            *(*mb_lt).hashtable.offset(word as isize) = 0;
+            hashtable[word as usize] = 0;
             k += 1;
         }
         i += 1;
@@ -1475,18 +1375,18 @@ pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupT
 pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
     query: *mut BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
-    mb_lt: *mut BlastMBLookupTable,
+    mb_lt: &mut BlastMBLookupTable,
     lookup_options: *const LookupTableOptions,
     counts: *mut u8,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
     /* 12-mers (or perhaps 8-mers) are used to build the lookup table
     and this is what kLutWordLength specifies. */
-    let k_lut_word_length: i32 = (*mb_lt).lut_word_length;
-    let k_lut_mask: i64 = (*mb_lt).hashsize - 1;
+    let k_lut_word_length: i32 = mb_lt.lut_word_length;
+    let k_lut_mask: i64 = mb_lt.hashsize - 1;
     /* The user probably specified a much larger word size (like 28)
     and this is what full_word_size is. */
-    let full_word_size: i32 = (*mb_lt).word_length;
+    let full_word_size: i32 = mb_lt.word_length;
     let mut index: i32;
     let pv_array: *mut u32;
     let pv_array_bts: i32;
@@ -1497,34 +1397,24 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
     (high) estimate for longest_chain, but this does not seem to
     affect the overall performance of the rest of the program. */
     let k_compression_factor: i32 = 2048; /* compress helper_array by this much */
-    let mut longest_chain: u32;
-    let mut helper_array: *mut u32;
+    let longest_chain: u32;
     let k_db_filter: Boolean = (*lookup_options).db_filter;
 
-    debug_assert!(!mb_lt.is_null());
 
-    (*mb_lt).next_pos = calloc(((*query).length + 1) as usize, size_of::<i32>()).cast();
-    if (*mb_lt).next_pos.is_null() {
+    mb_lt.next_pos = CArray::zeroed(((*query).length + 1) as usize);
+    let (Some(next_pos), Some(hashtable)) = (mb_lt.next_pos.as_deref_mut(), mb_lt.hashtable.as_deref_mut()) else {
         return -1;
-    }
+    };
 
-    pv_array = (*mb_lt).pv_array;
-    pv_array_bts = (*mb_lt).pv_array_bts;
+    pv_array = array_ptr(&mb_lt.pv_array);
+    pv_array_bts = mb_lt.pv_array_bts;
 
-    helper_array =
-        calloc(((*mb_lt).hashsize / k_compression_factor as i64) as usize, size_of::<u32>()).cast();
-    if helper_array.is_null() {
-        return -1;
-    }
+    let mut helper_array = vec![0u32; (mb_lt.hashsize / k_compression_factor as i64) as usize];
 
     /* if filtering by database word counts, then reset the pv array to avoid
     too many bits set for database scanning */
     if k_db_filter != 0 {
-        memset(
-            pv_array.cast(),
-            0,
-            (((*mb_lt).hashsize >> (*mb_lt).pv_array_bts) * PV_ARRAY_BYTES as i64) as usize,
-        );
+        mb_lt.pv_array.as_deref_mut().unwrap_or_default()[..(mb_lt.hashsize >> mb_lt.pv_array_bts) as usize].fill(0);
     }
 
     loc = location;
@@ -1610,13 +1500,13 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
             counter--;
             }
             */
-            if *(*mb_lt).hashtable.offset(ecode as isize) == 0 {
+            if hashtable[ecode as usize] == 0 {
                 PV_SET(pv_array, ecode, pv_array_bts);
             } else {
-                *helper_array.offset((ecode / k_compression_factor as i64) as isize) += 1;
+                helper_array[(ecode / k_compression_factor as i64) as usize] += 1;
             }
-            *(*mb_lt).next_pos.offset(index as isize) = *(*mb_lt).hashtable.offset(ecode as isize);
-            *(*mb_lt).hashtable.offset(ecode as isize) = index;
+            next_pos[index as usize] = hashtable[ecode as usize];
+            hashtable[ecode as usize] = index;
 
             /* skip shift words */
             index += shift;
@@ -1631,15 +1521,9 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
         s_remove_poly_a_words(mb_lt);
     }
 
-    longest_chain = 2;
-    index = 0;
-    while (index as i64) < (*mb_lt).hashsize / k_compression_factor as i64 {
-        longest_chain = MAX(longest_chain, *helper_array.offset(index as isize));
-        index += 1;
-    }
+    longest_chain = helper_array.into_iter().fold(2, MAX);
 
-    (*mb_lt).longest_chain = longest_chain as i32;
-    sfree!(helper_array);
+    mb_lt.longest_chain = longest_chain as i32;
     0
 }
 
@@ -1651,27 +1535,27 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
 /// @param counts Word counters [in|out]
 pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
     sequence: *const BLAST_SequenceBlk,
-    mb_lt: *mut BlastMBLookupTable,
+    mb_lt: &mut BlastMBLookupTable,
     counts: *mut u8,
     max_word_count: u8,
 ) -> i16 {
     let s: *mut u8;
     let mut i: i32;
-    let mask: i64 = (*mb_lt).hashsize - 1;
+    let mask: i64 = mb_lt.hashsize - 1;
     let mut word: i64;
     let mut index: i64;
     let mut w: i64;
-    let k_num_words: i32 = (*sequence).length - (*mb_lt).lut_word_length;
+    let k_num_words: i32 = (*sequence).length - mb_lt.lut_word_length;
 
-    let pv: *mut u32 = (*mb_lt).pv_array;
-    let pv_array_bts: i32 = (*mb_lt).pv_array_bts;
+    let pv: *mut u32 = array_ptr(&mb_lt.pv_array);
+    let pv_array_bts: i32 = mb_lt.pv_array_bts;
     let mut shift: i32;
 
-    if sequence.is_null() || counts.is_null() || mb_lt.is_null() || pv.is_null() {
+    if sequence.is_null() || counts.is_null() || pv.is_null() {
         return -1;
     }
 
-    debug_assert!((*mb_lt).lut_word_length == 16);
+    debug_assert!(mb_lt.lut_word_length == 16);
 
     /* scan the words in the sequence */
     shift = 8;
@@ -1720,13 +1604,13 @@ pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
 /// @param mb_lt Megablast lookuptable [in|out]
 pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
     seq_src: *mut BlastSeqSrc,
-    mb_lt: *mut BlastMBLookupTable,
+    mb_lt: &mut BlastMBLookupTable,
     counts: *mut u8,
     max_word_count: u8,
 ) -> i16 {
     let mut itr: Box<BlastSeqSrcIterator>;
     let mut seq_arg = BlastSeqSrcGetSeqArg::default();
-    let pv: *mut u32 = (*mb_lt).pv_array;
+    let pv: *mut u32 = array_ptr(&mb_lt.pv_array);
 
     if seq_src.is_null() || pv.is_null() || counts.is_null() {
         return -1;
@@ -1753,7 +1637,7 @@ pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
 pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
-    mb_lt_ptr: *mut *mut BlastMBLookupTable,
+    mb_lt_ptr: &mut Option<Box<BlastMBLookupTable>>,
     lookup_options: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     approx_table_entries: i32,
@@ -1762,42 +1646,37 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
 ) -> i16 {
     let mut pv_size: i32;
     let mut status: i16 = 0;
-    let mb_lt: *mut BlastMBLookupTable;
     let k_target_pv_size: i32 = 131072;
     let k_small_query_cutoff: i32 = 15000;
     let k_large_query_cutoff: i32 = 800000;
-    let mut counts: *mut u8 = null_mut(); /* array of word counts */
+    let mut counts = None; /* array of word counts */
 
-    *mb_lt_ptr = null_mut();
+    *mb_lt_ptr = None;
 
     if location.is_none() || query.is_null() {
         /* Empty sequence location provided */
         return -1;
     }
 
-    mb_lt = calloc(1, size_of::<BlastMBLookupTable>()).cast();
-    if mb_lt.is_null() {
-        return -1;
-    }
+    let mut mb_lt = Box::new(BlastMBLookupTable::default());
 
     debug_assert!(lut_width >= 9);
-    (*mb_lt).word_length = (*lookup_options).word_size;
+    mb_lt.word_length = (*lookup_options).word_size;
     /*   mb_lt->skip = lookup_options->skip; */
-    (*mb_lt).stride = ((*lookup_options).stride > 0) as Boolean;
-    (*mb_lt).lut_word_length = lut_width;
-    (*mb_lt).hashsize = (1u64 << BITS_PER_NUC * (*mb_lt).lut_word_length) as i64;
+    mb_lt.stride = ((*lookup_options).stride > 0) as Boolean;
+    mb_lt.lut_word_length = lut_width;
+    mb_lt.hashsize = (1u64 << BITS_PER_NUC * mb_lt.lut_word_length) as i64;
 
-    (*mb_lt).hashtable = calloc((*mb_lt).hashsize as usize, size_of::<i32>()).cast();
-    if (*mb_lt).hashtable.is_null() {
-        blast_mb_lookup_table_destruct(mb_lt);
+    mb_lt.hashtable = CArray::zeroed(mb_lt.hashsize as usize);
+    if mb_lt.hashtable.is_none() {
         return -1;
     }
 
     if location.is_some()
-        && (*mb_lt).word_length > (*mb_lt).lut_word_length
+        && mb_lt.word_length > mb_lt.lut_word_length
         && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
-        (*mb_lt).masked_locations = s_seq_loc_list_invert(location, (*query).length);
+        mb_lt.masked_locations = s_seq_loc_list_invert(location, (*query).length);
     }
 
     /* Allocate the PV array. To fit in the external cache of
@@ -1811,9 +1690,9 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     should be higher. Small queries don't reuse the PV array,
     and large queries saturate it. In either case, cache
     is better used on something else */
-    if (*mb_lt).lut_word_length <= 12 {
-        if (*mb_lt).hashsize <= (8 * k_target_pv_size) as i64 {
-            pv_size = ((*mb_lt).hashsize >> PV_ARRAY_BTS) as i32;
+    if mb_lt.lut_word_length <= 12 {
+        if mb_lt.hashsize <= (8 * k_target_pv_size) as i64 {
+            pv_size = (mb_lt.hashsize >> PV_ARRAY_BTS) as i32;
         } else {
             pv_size = k_target_pv_size / PV_ARRAY_BYTES;
         }
@@ -1829,70 +1708,46 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
         pv_size = pv_size / 2;
     }
 
-    (*mb_lt).pv_array_bts = ilog2((*mb_lt).hashsize / pv_size as i64);
-    (*mb_lt).pv_array = calloc(PV_ARRAY_BYTES as usize, pv_size as usize).cast();
-    if (*mb_lt).pv_array.is_null() {
-        blast_mb_lookup_table_destruct(mb_lt);
+    mb_lt.pv_array_bts = ilog2(mb_lt.hashsize / pv_size as i64);
+    mb_lt.pv_array = CArray::zeroed(pv_size as usize);
+    if mb_lt.pv_array.is_none() {
         return -1;
     }
 
     /* allocate word counters, to save memory we are using 4 bits per word */
     if (*lookup_options).db_filter != 0 {
-        counts = calloc(((*mb_lt).hashsize / 2) as usize, size_of::<u8>()).cast();
-        if counts.is_null() {
-            blast_mb_lookup_table_destruct(mb_lt);
+        counts = CArray::zeroed((mb_lt.hashsize / 2) as usize);
+        if counts.is_none() {
             return -1;
         }
     }
 
     if (*lookup_options).db_filter != 0 {
-        s_fill_pv(query, location, mb_lt, lookup_options);
-        s_scan_subject_for_word_counts(seqsrc, mb_lt, counts, (*lookup_options).max_db_word_count);
+        s_fill_pv(query, location, &mut mb_lt, lookup_options);
+        s_scan_subject_for_word_counts(seqsrc, &mut mb_lt, array_ptr(&counts), (*lookup_options).max_db_word_count);
     }
 
     if (*lookup_options).mb_template_length > 0 {
         /* discontiguous megablast */
-        (*mb_lt).scan_step = 1;
-        status = s_fill_disc_mb_table(query, location, mb_lt, lookup_options);
+        mb_lt.scan_step = 1;
+        status = s_fill_disc_mb_table(query, location, &mut mb_lt, lookup_options);
     } else {
         /* contiguous megablast */
-        (*mb_lt).scan_step = (*mb_lt).word_length - (*mb_lt).lut_word_length + 1;
-        status = s_fill_contig_mb_table(query, location, mb_lt, lookup_options, counts);
+        mb_lt.scan_step = mb_lt.word_length - mb_lt.lut_word_length + 1;
+        status = s_fill_contig_mb_table(query, location, &mut mb_lt, lookup_options, array_ptr(&counts));
 
         if status != 0 {
-            blast_mb_lookup_table_destruct(mb_lt);
             return -1;
         }
     }
 
-    if (*lookup_options).db_filter != 0 && !counts.is_null() {
-        free(counts.cast());
-    }
-
-    if status > 0 {
-        blast_mb_lookup_table_destruct(mb_lt);
+    /* the original goes on without the table for discontiguous words, which is negative */
+    if status != 0 {
         return status;
     }
 
-    *mb_lt_ptr = mb_lt;
+    *mb_lt_ptr = Some(mb_lt);
     0
-}
-
-pub unsafe extern "C-unwind" fn blast_mb_lookup_table_destruct(
-    mut mb_lt: *mut BlastMBLookupTable,
-) -> *mut BlastMBLookupTable {
-    if mb_lt.is_null() {
-        return null_mut();
-    }
-
-    sfree!((*mb_lt).hashtable);
-    sfree!((*mb_lt).next_pos);
-    sfree!((*mb_lt).hashtable2);
-    sfree!((*mb_lt).next_pos2);
-    sfree!((*mb_lt).pv_array);
-    (*mb_lt).masked_locations = None;
-    sfree!(mb_lt);
-    mb_lt
 }
 
 /// Hash function: Fowler-Noll-Vo (FNV) hash
@@ -1917,19 +1772,17 @@ pub unsafe extern "C-unwind" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
 pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
     query: *mut BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
-    lookup: *mut BlastNaHashLookupTable,
+    lookup: &mut BlastNaHashLookupTable,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
     let word_length: i32;
     let lut_word_length: i32;
-    let mut pv: *mut u32 = null_mut();
-    let pv_array_bts: i32 = (*lookup).pv_array_bts;
+    let pv: *mut u32 = array_ptr(&lookup.pv);
+    let pv_array_bts: i32 = lookup.pv_array_bts;
 
-    debug_assert!(!lookup.is_null());
 
-    word_length = (*lookup).word_length;
-    lut_word_length = (*lookup).lut_word_length;
-    pv = (*lookup).pv;
+    word_length = lookup.word_length;
+    lut_word_length = lookup.lut_word_length;
     debug_assert!(!pv.is_null());
 
     loc = locations;
@@ -2089,7 +1942,7 @@ pub unsafe fn blast_sparse_uint1_array_get_element(array: &mut BlastSparseUint1A
 /// @param counts Word counters [in|out]
 pub unsafe fn s_na_hash_lookup_count_words_in_subject_16_1(
     sequence: *const BLAST_SequenceBlk,
-    lookup: *mut BlastNaHashLookupTable,
+    lookup: &mut BlastNaHashLookupTable,
     counts: &mut BlastSparseUint1Array,
     max_word_count: u8,
 ) -> i16 {
@@ -2098,19 +1951,19 @@ pub unsafe fn s_na_hash_lookup_count_words_in_subject_16_1(
     let mask: i64 = ((1u64 << 16 * BITS_PER_NUC) - 1) as i64;
     let mut word: i64;
     let mut w: i64;
-    let k_num_words: i32 = (*sequence).length - (*lookup).lut_word_length;
+    let k_num_words: i32 = (*sequence).length - lookup.lut_word_length;
 
-    let pv: *mut u32 = (*lookup).pv;
-    let pv_array_bts: i32 = (*lookup).pv_array_bts;
+    let pv: *mut u32 = array_ptr(&lookup.pv);
+    let pv_array_bts: i32 = lookup.pv_array_bts;
     let mut shift: i32;
     let mut pelem: &mut u8;
 
-    if sequence.is_null() || lookup.is_null() || pv.is_null() {
+    if sequence.is_null() || pv.is_null() {
         return -1;
     }
 
-    debug_assert!((*lookup).lut_word_length == 16);
-    if (*sequence).length < (*lookup).lut_word_length {
+    debug_assert!(lookup.lut_word_length == 16);
+    if (*sequence).length < lookup.lut_word_length {
         return -1;
     }
 
@@ -2158,10 +2011,10 @@ pub struct NaHashLookupThreadData {
 
 pub unsafe fn na_hash_lookup_thread_data_new(
     num_threads: i32,
-    lookup: *mut BlastNaHashLookupTable,
+    lookup: &mut BlastNaHashLookupTable,
     seq_src: *mut BlastSeqSrc,
 ) -> Option<NaHashLookupThreadData> {
-    if num_threads < 1 || lookup.is_null() || seq_src.is_null() {
+    if num_threads < 1 || seq_src.is_null() {
         return None;
     }
 
@@ -2176,7 +2029,7 @@ pub unsafe fn na_hash_lookup_thread_data_new(
         retval.itr.push(blast_seq_src_iterator_new_ex(1));
 
         let word_counts = if i == 0 {
-            blast_sparse_uint1_array_new((*lookup).pv, 1i64 << 2 * (*lookup).lut_word_length)?
+            blast_sparse_uint1_array_new(array_ptr(&lookup.pv), 1i64 << 2 * lookup.lut_word_length)?
         } else {
             /* Make shallow copies of the counts array. We do not copy data
             that are read only to save memory. */
@@ -2204,7 +2057,7 @@ pub unsafe fn na_hash_lookup_thread_data_new(
 /// @param num_threads Number of threads to use [in]
 pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     seq_src: *mut BlastSeqSrc,
-    lookup: *mut BlastNaHashLookupTable,
+    lookup: &mut BlastNaHashLookupTable,
     in_num_threads: u32,
     max_word_count: u8,
 ) -> i16 {
@@ -2215,14 +2068,14 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     let th_batch: i32;
     let num_threads: u32;
 
-    if seq_src.is_null() || lookup.is_null() || (*lookup).pv.is_null() {
+    if seq_src.is_null() || lookup.pv.is_none() {
         return -1;
     }
 
-    debug_assert!((*lookup).lut_word_length == 16);
+    debug_assert!(lookup.lut_word_length == 16);
 
     /* pv array must be one bit per word */
-    debug_assert!((*lookup).pv_array_bts == 5);
+    debug_assert!(lookup.pv_array_bts == 5);
 
     num_db_seqs = blast_seq_src_get_num_seqs(seq_src);
     num_threads = MIN(in_num_threads, num_db_seqs as u32);
@@ -2336,30 +2189,27 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     0
 }
 
-pub unsafe extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mut BlastNaHashLookupTable) -> i16 {
+pub unsafe extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: &mut BlastNaHashLookupTable) -> i16 {
     let mut word: i64;
     let word_size: i32;
     let mut i: i32;
     let mut k: i32;
-    let mut pv: *mut u32 = null_mut();
     let pv_array_bts: i32;
 
-    if lookup.is_null() {
-        return -1;
-    }
-
-    debug_assert!((*lookup).lut_word_length == 16);
+    debug_assert!(lookup.lut_word_length == 16);
 
     /* a bit must represent a single word */
-    debug_assert!((*lookup).pv_array_bts == 5);
+    debug_assert!(lookup.pv_array_bts == 5);
 
-    pv = (*lookup).pv;
-    pv_array_bts = (*lookup).pv_array_bts;
-    word_size = (*lookup).lut_word_length;
+    let Some(pv) = lookup.pv.as_deref_mut() else {
+        return -1;
+    };
+    pv_array_bts = lookup.pv_array_bts;
+    word_size = lookup.lut_word_length;
 
     /* remove As and Ts */
-    *pv.add(0) &= !1u32;
-    *pv.add((0xffffffffu32 >> pv_array_bts) as usize) &= !(1u32 << (0xffffffff & PV_ARRAY_MASK as u32));
+    pv[0] &= !1u32;
+    pv[(0xffffffffu32 >> pv_array_bts) as usize] &= !(1u32 << (0xffffffff & PV_ARRAY_MASK as u32));
 
     /* remove As with a single error */
     i = 1;
@@ -2367,7 +2217,7 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mu
         word = i as i64;
         k = 0;
         while k < word_size {
-            *pv.offset((word >> pv_array_bts) as isize) &= !(1u32 << (word & PV_ARRAY_MASK as i64));
+            pv[(word >> pv_array_bts) as usize] &= !(1u32 << (word & PV_ARRAY_MASK as i64));
             k += 1;
         }
         i += 1;
@@ -2380,7 +2230,7 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mu
         while k < word_size {
             word = ((0xffffffff ^ (3i32 << k * 2) as u32 | (i << k * 2) as u32) & 0xffffffff) as i64;
 
-            *pv.offset((word >> pv_array_bts) as isize) &= !(1u32 << (word & PV_ARRAY_MASK as i64));
+            pv[(word >> pv_array_bts) as usize] &= !(1u32 << (word & PV_ARRAY_MASK as i64));
             k += 1;
         }
         i += 1;
@@ -2393,54 +2243,44 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mu
 /// into their final form
 /// @param thin_backbone structure containing indexed query offsets [in][out]
 /// @param lookup the lookup table [in]
-pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_finalize(
-    thin_backbone: *mut BackboneCell,
-    offsets: *mut i32,
-    lookup: *mut BlastNaHashLookupTable,
+pub unsafe fn s_blast_na_hash_lookup_finalize(
+    thin_backbone: &mut [BackboneCell],
+    offsets: &[i32],
+    lookup: &mut BlastNaHashLookupTable,
 ) {
-    let mut i: i32;
     let mut overflow_cells_needed: i32 = 0;
     let mut overflow_cursor: i32 = 0;
     let mut longest_chain: i32 = 0;
-    let pv: *mut u32;
-    let pv_array_bts: i32 = (*lookup).pv_array_bts;
-    let k_num_words: i64 = 1i64 << 2 * (*lookup).lut_word_length;
+    let pv_array_bts: i32 = lookup.pv_array_bts;
+    let k_num_words: i64 = 1i64 << 2 * lookup.lut_word_length;
 
-    debug_assert!((*lookup).lut_word_length == 16);
+    debug_assert!(lookup.lut_word_length == 16);
 
-    if (*lookup).pv.is_null() {
-        (*lookup).pv = calloc((k_num_words >> (*lookup).pv_array_bts) as usize, size_of::<u32>()).cast();
-        debug_assert!(!(*lookup).pv.is_null());
-    } else {
+    if let Some(pv) = &mut lookup.pv {
         /* reset PV array, it might have been set earlier to count database
         words, and a few bits may need to be reset */
-        memset(
-            (*lookup).pv.cast(),
-            0,
-            ((k_num_words >> (*lookup).pv_array_bts) as u64 * size_of::<u32>() as u64) as usize,
-        );
+        pv.fill(0);
+    } else {
+        lookup.pv = CArray::zeroed((k_num_words >> lookup.pv_array_bts) as usize);
     }
-    pv = (*lookup).pv;
+    let pv: *mut u32 = array_ptr(&lookup.pv);
     debug_assert!(!pv.is_null());
 
     /* allocate the new lookup table */
-    (*lookup).thick_backbone =
-        calloc((*lookup).backbone_size as usize, size_of::<NaHashLookupBackboneCell>()).cast();
-    debug_assert!(!(*lookup).thick_backbone.is_null());
+    lookup.thick_backbone = CArray::zeroed(lookup.backbone_size as usize);
+    let thick_backbone = lookup.thick_backbone.as_deref_mut().expect("there is enough memory");
+
+    /* the cells with the same hash value. One without offsets is empty, and the only one */
+    fn chain(head: &BackboneCell) -> impl Iterator<Item = &BackboneCell> {
+        successors(Some(head), |b| b.next.as_deref()).filter(|b| b.num_offsets > 0)
+    }
+    /* the offsets of a word. The list has 1-based ones */
+    let hits = |b: &BackboneCell| successors(Some(b.offset), |&j| Some(offsets[j as usize])).take_while(|&j| j != 0).map(|j| j - 1);
 
     /* find out how many cells are needed for the overflow array */
-    i = 0;
-    while i < (*lookup).backbone_size {
-        let mut b: *mut BackboneCell = thin_backbone.offset(i as isize);
-        let mut num_hits: i32 = 0;
-        let mut num_words: i32 = 0;
-        if (*b).num_offsets > 0 {
-            while !b.is_null() {
-                num_hits += (*b).num_offsets;
-                num_words += 1;
-                b = (*b).next;
-            }
-        }
+    for head in &*thin_backbone {
+        let num_hits: i32 = chain(head).map(|b| b.num_offsets).sum();
+        let num_words: i32 = chain(head).count() as i32;
 
         if num_words > NA_WORDS_PER_HASH || num_hits > NA_OFFSETS_PER_HASH {
             /* +1 because we store unhashed word to resolve hash collisions
@@ -2448,173 +2288,107 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_finalize(
             overflow_cells_needed += num_hits + num_words * 2;
         }
         longest_chain = MAX(longest_chain, num_hits);
-        i += 1;
     }
 
-    (*lookup).longest_chain = longest_chain;
+    lookup.longest_chain = longest_chain;
 
     /* allocate the overflow array */
     if overflow_cells_needed > 0 {
-        (*lookup).overflow = calloc(overflow_cells_needed as usize, size_of::<i32>()).cast();
-        debug_assert!(!(*lookup).overflow.is_null());
+        lookup.overflow = CArray::zeroed(overflow_cells_needed as usize);
     }
+    let overflow = lookup.overflow.as_deref_mut().unwrap_or_default();
 
     /* for each position in the lookup table backbone, */
-    i = 0;
-    while i < (*lookup).backbone_size {
-        let mut num_words: i32 = 0;
-        let mut num_offsets: i32 = 0;
-        let cell: *mut NaHashLookupBackboneCell = (*lookup).thick_backbone.offset(i as isize);
-        let head: *mut BackboneCell = thin_backbone.offset(i as isize);
-        let mut b: *mut BackboneCell = null_mut();
-        let mut is_overflow: Boolean = FALSE;
-
-        if (*head).num_offsets == 0 {
-            i += 1;
+    for (cell, head) in thick_backbone.iter_mut().zip(thin_backbone) {
+        if head.num_offsets == 0 {
             continue;
         }
 
         /* for each cell with the same hash value in the thin backbone
         count number of words and offsets stored */
-        b = head;
-        while !b.is_null() {
-            num_words += 1;
-            num_offsets += (*b).num_offsets;
-            b = (*b).next;
-        }
-        (*cell).num_words = num_words as i8;
+        let num_words: i32 = chain(head).count() as i32;
+        let num_offsets: i32 = chain(head).map(|b| b.num_offsets).sum();
+        cell.num_words = num_words as i8;
 
         /* if the thin cell stores at most 3 words and 9 offsets, store them
         all in the thick backbone */
         if num_words <= NA_WORDS_PER_HASH && num_offsets <= NA_OFFSETS_PER_HASH {
-            let mut k: i32 = 0;
-            let mut n: i32 = 0;
+            let mut n: usize = 0;
 
-            b = head;
-            while !b.is_null() {
-                let mut j: i32;
-                (*cell).words[k as usize] = (*b).word;
-                (*cell).num_offsets[k as usize] = (*b).num_offsets as i8;
+            for (k, b) in chain(head).enumerate() {
+                cell.words[k] = b.word;
+                cell.num_offsets[k] = b.num_offsets as i8;
 
-                PV_SET(pv, (*b).word as i64, pv_array_bts);
+                PV_SET(pv, b.word as i64, pv_array_bts);
 
-                j = (*b).offset;
-                while j != 0 {
-                    debug_assert!(n <= NA_OFFSETS_PER_HASH);
-                    /* offsets array stores 1-based offsets */
-                    (*cell).offsets[post_inc!(n) as usize] = j - 1;
-                    j = *offsets.offset(j as isize);
+                for hit in hits(b) {
+                    cell.offsets[n] = hit;
+                    n += 1;
                 }
-                b = (*b).next;
-                k += 1;
             }
         } else {
             /* otherwise, store them in the overflow array */
             if num_words <= NA_WORDS_PER_HASH {
-                let mut k: i32 = 0;
-                b = head;
-                while !b.is_null() {
-                    (*cell).words[k as usize] = (*b).word;
-                    b = (*b).next;
-                    k += 1;
+                for (word, b) in cell.words.iter_mut().zip(chain(head)) {
+                    *word = b.word;
                 }
-                is_overflow = TRUE;
-            } else {
-                is_overflow = TRUE;
             }
-        }
 
-        /* add words and offsets to overflow array: word, number of offsets,
-        offsets */
-        if is_overflow != 0 {
-            (*cell).offsets[0] = overflow_cursor;
-            b = head;
-            while !b.is_null() {
-                let mut j: i32;
-                *(*lookup).overflow.offset(post_inc!(overflow_cursor) as isize) =
-                    *(&raw mut (*b).word).cast();
-                *(*lookup).overflow.offset(post_inc!(overflow_cursor) as isize) = (*b).num_offsets;
-
-                j = (*b).offset;
-                while j != 0 {
-                    /* offsets array stores 1-based offsets */
-                    *(*lookup).overflow.offset(post_inc!(overflow_cursor) as isize) = j - 1;
-                    j = *offsets.offset(j as isize);
+            /* add words and offsets to overflow array: word, number of offsets,
+            offsets */
+            cell.offsets[0] = overflow_cursor;
+            for b in chain(head) {
+                for x in [b.word as i32, b.num_offsets].into_iter().chain(hits(b)) {
+                    overflow[overflow_cursor as usize] = x;
+                    overflow_cursor += 1;
                 }
 
                 debug_assert!(overflow_cursor <= overflow_cells_needed);
-                PV_SET(pv, (*b).word as i64, pv_array_bts);
-                b = (*b).next;
+                PV_SET(pv, b.word as i64, pv_array_bts);
             }
         }
 
         /* done with this chain */
-        backbone_cell_free((*thin_backbone.offset(i as isize)).next);
-        i += 1;
+        head.next = None;
     }
-    (*lookup).offsets_size = overflow_cursor;
-}
-
-/// Free a nucleotide lookup table.
-///  @param lookup The lookup table structure to be freed
-///  @return NULL
-pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_destruct(
-    mut lookup: *mut BlastNaHashLookupTable,
-) -> *mut BlastNaHashLookupTable {
-    sfree!((*lookup).thick_backbone);
-    sfree!((*lookup).overflow);
-    (*lookup).masked_locations = None;
-    if !(*lookup).pv.is_null() {
-        sfree!((*lookup).pv);
-    }
-    sfree!(lookup);
-
-    null_mut()
+    lookup.offsets_size = overflow_cursor;
 }
 
 pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: Option<&BlastSeqLoc>,
-    lut: *mut *mut BlastNaHashLookupTable,
+    lut: &mut Option<Box<BlastNaHashLookupTable>>,
     opt: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
     seqsrc: *mut BlastSeqSrc,
     num_threads: u32,
 ) -> i32 {
-    let mut thin_backbone: *mut BackboneCell = null_mut();
-    let mut offsets: *mut i32 = null_mut();
-    *lut = calloc(1, size_of::<BlastNaHashLookupTable>()).cast();
-    let lookup: *mut BlastNaHashLookupTable = *lut;
+    let lookup = lut.insert(Box::new(BlastNaHashLookupTable::default()));
     /* Number of possible 16-base words */
     let k_num_words: i64 = 1i64 << 32;
     let mut num_hash_bits: i32 = 8;
-    let mut i: i32;
-    let mut num_unique_words: i32 = 0;
-
-    debug_assert!(!lookup.is_null());
 
     if (*opt).db_filter != 0 && seqsrc.is_null() {
         return -1;
     }
 
-    (*lookup).word_length = (*opt).word_size;
-    (*lookup).lut_word_length = 16;
-    (*lookup).overflow = null_mut();
-    (*lookup).hash_callback = fnv_hash as *const () as *mut c_void;
+    lookup.word_length = (*opt).word_size;
+    lookup.lut_word_length = 16;
+    lookup.hash_callback = fnv_hash as *const () as *mut c_void;
 
     if (*opt).db_filter != 0 {
         /* with database filtering some query words are not put in the lookup
         table and neighboring query words would be missed with larger scan
         step */
-        (*lookup).scan_step = 1;
+        lookup.scan_step = 1;
     } else {
-        (*lookup).scan_step = (*lookup).word_length - (*lookup).lut_word_length + 1;
+        lookup.scan_step = lookup.word_length - lookup.lut_word_length + 1;
     }
 
     /* PV array does not use hashing */
-    (*lookup).pv_array_bts = PV_ARRAY_BTS;
-    (*lookup).pv = calloc((k_num_words >> (*lookup).pv_array_bts) as usize, size_of::<u32>()).cast();
-    if (*lookup).pv.is_null() {
+    lookup.pv_array_bts = PV_ARRAY_BTS;
+    lookup.pv = CArray::zeroed((k_num_words >> lookup.pv_array_bts) as usize);
+    if lookup.pv.is_none() {
         return BLASTERR_MEMORY;
     }
 
@@ -2627,53 +2401,45 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     }
 
     /* find number of unique query words */
-    i = 0;
-    while (i as i64) < k_num_words >> (*lookup).pv_array_bts {
-        num_unique_words = (num_unique_words as u32 + s_popcount(*(*lookup).pv.offset(i as isize))) as i32;
-        i += 1;
-    }
+    let num_unique_words: i32 = lookup.pv.iter().flat_map(|pv| &**pv).map(|&bits| s_popcount(bits)).sum::<u32>() as i32;
 
     /* find number of bits to use for hash function */
     while num_hash_bits < 32 && 1i64 << num_hash_bits < num_unique_words as i64 {
         num_hash_bits += 1;
     }
 
-    (*lookup).backbone_size = 1i32 << num_hash_bits;
-    (*lookup).mask = (*lookup).backbone_size - 1;
+    lookup.backbone_size = 1i32 << num_hash_bits;
+    lookup.mask = lookup.backbone_size - 1;
 
-    thin_backbone = calloc((*lookup).backbone_size as usize, size_of::<BackboneCell>()).cast();
-    if thin_backbone.is_null() {
+    let Some(mut thin_backbone) = CArray::<BackboneCell>::zeroed(lookup.backbone_size as usize) else {
         return BLASTERR_MEMORY;
-    }
+    };
 
     /* it will store 1-based offsets, hence length + 1 */
-    offsets = calloc(((*query).length + 1) as usize, size_of::<i32>()).cast();
-    if offsets.is_null() {
+    let Some(mut offsets) = CArray::zeroed(((*query).length + 1) as usize) else {
         return BLASTERR_MEMORY;
-    }
+    };
 
     blast_hash_lookup_index_query_exact_matches(
-        thin_backbone,
-        offsets,
-        (*lookup).word_length,
+        &mut thin_backbone,
+        &mut offsets,
+        lookup.word_length,
         BITS_PER_NUC,
-        (*lookup).lut_word_length,
+        lookup.lut_word_length,
         query,
         locations,
-        core::mem::transmute::<*mut c_void, TNaLookupHashFunction>((*lookup).hash_callback),
-        (*lookup).mask as u32,
-        (*lookup).pv,
+        core::mem::transmute::<*mut c_void, TNaLookupHashFunction>(lookup.hash_callback),
+        lookup.mask as u32,
+        array_ptr(&lookup.pv),
     );
 
     if locations.is_some()
-        && (*lookup).word_length > (*lookup).lut_word_length
+        && lookup.word_length > lookup.lut_word_length
         && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
-        (*lookup).masked_locations = s_seq_loc_list_invert(locations, (*query).length);
+        lookup.masked_locations = s_seq_loc_list_invert(locations, (*query).length);
     }
-    s_blast_na_hash_lookup_finalize(thin_backbone, offsets, lookup);
-    sfree!(thin_backbone);
-    sfree!(offsets);
+    s_blast_na_hash_lookup_finalize(&mut thin_backbone, &offsets, lookup);
 
     0
 }

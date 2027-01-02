@@ -9,3 +9,17 @@ impl CSystemInfo {
         if pages <= 0 || size <= 0 { 0 } else { pages as u64 * size as u64 }
     }
 }
+
+pub struct CSignal;
+
+impl CSignal {
+    /// `Raise(eSignal_SEGV)`
+    pub fn raise_segv() {
+        // Rust's handler would only return.
+        // Safety: these take numbers
+        unsafe {
+            libc::signal(libc::SIGSEGV, libc::SIG_DFL);
+            libc::raise(libc::SIGSEGV);
+        }
+    }
+}

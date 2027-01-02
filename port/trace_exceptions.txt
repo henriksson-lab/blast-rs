@@ -20,7 +20,6 @@ Blast_HSPResultsFromHSPStreamWithLimit | hit_param | freed by the function
 Blast_HSPResultsFromHSPStreamWithLimitEx | hit_param | freed by the function
 s_HSPChainListInsertOne_OLD | chain | freed by the function when it is a duplicate
 ComputeTableIndexIncremental | function | the scan of protein subjects computes a block of indexes before it copies hits, so there are more calls when the array of hits is full
-__sfree | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct.rs
 s_IsContained | alignments? | a reference to the list, which may be empty
 SplitQueryBlk_GetChunkBounds | return | the status is None in the port
 SplitQueryBlk_GetNumQueriesForChunk | return | the status is None in the port
@@ -30,7 +29,6 @@ SplitQueryBlk_GetContextOffsetsForChunk | return | the status is None in the por
 DynamicSGenCodeNodeArray_Find | function | C calls it before it adds an element, the port finds the place for it at the same time. Compared directly in tests/diff_direct.rs
 s_MergeSegs | segs? | a reference to the list, which may be empty
 s_SegsToBlastSeqLoc | segs? | a slice, which may be empty
-BlastMemDup | function | the genetic codes are copied with it in C. Compared directly in tests/diff_direct.rs
 fillSfp | return | a pointer to the last argument in C
 Blast_ScoreFreqFree | function | impalaScaleMatrix has the frequencies in a local variable, and the original frees them. Compared directly in tests/diff_direct.rs
 s_GapPrelimEditBlockRealloc | function | the edit block has a Vec, which grows itself. Compared directly in tests/diff_gapinfo.rs
@@ -89,3 +87,4 @@ BlastInitHitListReset | function | the original also calls it when it frees a li
 s_BlastInitHitListClean | function | as BlastInitHitListReset(); compared through BlastInitHitListMove() in tests/diff_direct.rs
 s_LinkHSPStructReset | return | the same structure, which the port does not return
 s_LinkHSPStructReset | lhsp | there is none yet in the first call of the original; s_BlastEvenGapLinkHSPs() is compared with what it does to the HSPs
+s_BlastNaHashLookupFinalize | thin_backbone | the original frees the chains and leaves the pointers to them, the port has none afterwards. The cells are not used again

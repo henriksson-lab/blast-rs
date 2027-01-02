@@ -82,6 +82,7 @@ unsafe impl Zeros for u8 {}
 unsafe impl Zeros for i32 {}
 unsafe impl Zeros for u32 {}
 unsafe impl Zeros for BlastOffsetPair {}
+unsafe impl Zeros for i16 {}
 
 impl<T: Zeros> CArray<T> {
     /// Zeros, which cost nothing where the system has them anyway. None if there isn't enough memory
@@ -174,6 +175,22 @@ pub unsafe fn free_box<T>(p: *mut T) {
     if !p.is_null() {
         drop(unsafe { Box::from_raw(p) });
     }
+}
+
+/// The same for what a `CArray` gave away, where the type of the elements depends on something
+///
+/// # Safety
+/// `p` is null or from `CArray::<T>::into_raw()`, and nothing uses it any more.
+pub unsafe fn free_array<T>(p: *mut T) {
+    if !p.is_null() {
+        drop(unsafe { CArray::from_raw(p) });
+    }
+}
+
+/// Where an array begins, null if there is none. For the loops that read tables through raw pointers
+#[inline(always)]
+pub fn array_ptr<T>(array: &Option<CArray<T>>) -> *mut T {
+    array.as_ref().map_or(null_mut(), CArray::raw)
 }
 
 /// A string that is owned: `char*` in C, which is null where this is None. It is a `CString` that has the size of a pointer.

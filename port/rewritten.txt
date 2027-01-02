@@ -352,3 +352,15 @@ BlastSparseUint1ArrayFree | gone | it owns its memory
 NaHashLookupThreadDataFree | gone | it owns its memory
 BlastSparseUint1Array | gone | the counts are shared with an Arc, where the original has copies of the pointer
 NaHashLookupThreadData | gone | it owns what each thread has
+BackboneCellFree | gone | a Box
+BlastSmallNaLookupTableDestruct | gone | a Box
+BlastNaLookupTableDestruct | gone | a Box
+BlastMBLookupTableDestruct | gone | a Box
+BlastNaHashLookupTableDestruct | gone | a Box
+RPSLookupTableDestruct | gone | a Box
+BlastAaLookupTableDestruct | gone | a Box with a Drop
+BlastCompressedAaLookupTableDestruct | gone | a Box
+LookupTableWrapFree | gone | a Box with a Drop
+NeighborInfo | gone | it has slices
+__sfree | gone | everything frees itself
+BlastMemDup | gone | the types have Clone
