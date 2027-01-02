@@ -1,7 +1,7 @@
 //! Port of `include/algo/blast/core/spliced_hits.h` and `src/algo/blast/core/spliced_hits.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use crate::algo::blast::core::c_array::{CArray, free_box};
+use core::num::NonZeroU32;
+use core::ops::{Index, IndexMut};
 use crate::algo::blast::core::blast_hits::{BlastHSP, blast_hsp_clone};
 
 // ===== include/algo/blast/core/spliced_hits.h =====
@@ -24,7 +24,6 @@ impl HSPContainer {
 }
 
 /// A chain of HSPs: spliced alignment
-#[repr(C)]
 pub struct HSPChain {
     /// Contex number of query sequence
     pub context: i32,
@@ -36,17 +35,17 @@ pub struct HSPChain {
     pub hsps: Option<Box<HSPContainer>>,
     /// Number of placements for the read
     pub count: i32,
-    /// Pointer to mapped mate alignmemt
+    /// Mapped mate alignmemt
     /// (for paired reads)
-    pub pair: *mut HSPChain,
+    pub pair: Option<ChainId>,
     /// Pair configuration
     pub pair_conf: u8,
     /// Position of detected adapter sequence in the query
     pub adapter: i32,
     /// Position of detected PolyA sequence in the query
     pub poly_a: i32,
-    /// Pointer to the next chain in a list
-    pub next: *mut HSPChain,
+    /// The next chain in a list
+    pub next: Option<ChainId>,
 }
 
 impl HSPChain {
@@ -76,24 +75,72 @@ impl HSPChain {
     }
 }
 
-/// Structure that contains BLAST mapping results
-#[repr(C)]
-pub struct BlastMappingResults {
-    pub num_queries: i32,
-    pub chain_array: Option<CArray<*mut HSPChain>>,
-}
+/// Which one of `HSPChains`; the original has pointers to the chains
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChainId(NonZeroU32);
 
-impl Drop for BlastMappingResults {
-    fn drop(&mut self) {
-        for &chain in self.chain_array.iter().flat_map(|chains| chains.iter()) {
-            // Safety: the results own the chains
-            unsafe { hsp_chain_free(chain) };
-        }
+impl ChainId {
+    fn index(self) -> usize {
+        self.0.get() as usize - 1
     }
 }
 
+/// The owner of chains, which are in lists and may refer to each other as pairs
+#[derive(Default)]
+pub struct HSPChains {
+    chains: Vec<HSPChain>,
+    /// Places of chains that are gone
+    free: Vec<ChainId>,
+}
+
+impl Index<ChainId> for HSPChains {
+    type Output = HSPChain;
+
+    #[inline]
+    fn index(&self, chain: ChainId) -> &HSPChain {
+        &self.chains[chain.index()]
+    }
+}
+
+impl IndexMut<ChainId> for HSPChains {
+    #[inline]
+    fn index_mut(&mut self, chain: ChainId) -> &mut HSPChain {
+        &mut self.chains[chain.index()]
+    }
+}
+
+impl HSPChains {
+    /// Takes a chain
+    pub fn add(&mut self, chain: HSPChain) -> ChainId {
+        match self.free.pop() {
+            Some(id) => {
+                self[id] = chain;
+                id
+            }
+            None => {
+                self.chains.push(chain);
+                ChainId(u32::try_from(self.chains.len()).ok().and_then(NonZeroU32::new).expect("too many chains"))
+            }
+        }
+    }
+
+    /// The chains of a list, from its first
+    pub fn list(&self, first: Option<ChainId>) -> impl Iterator<Item = (ChainId, &HSPChain)> + Clone {
+        core::iter::successors(first, |&id| self[id].next).map(|id| (id, &self[id]))
+    }
+}
+
+/// Structure that contains BLAST mapping results
+#[derive(Default)]
+pub struct BlastMappingResults {
+    /// The first chain of each query
+    pub chain_array: Vec<Option<ChainId>>,
+    /// All the chains
+    pub chains: HSPChains,
+}
+
 /// Create HSPContainer and take ownership of the HSP
-pub extern "C-unwind" fn hsp_container_new(hsp: &mut Option<Box<BlastHSP>>) -> Box<HSPContainer> {
+pub fn hsp_container_new(hsp: &mut Option<Box<BlastHSP>>) -> Box<HSPContainer> {
     /* take ownership of this HSP */
     Box::new(HSPContainer { hsp: hsp.take(), next: None })
 }
@@ -104,8 +151,7 @@ pub fn hsp_container_dup(inh: Option<&HSPContainer>) -> Option<Box<HSPContainer>
     let mut ho = &mut retval;
     let mut hi = inh;
     while let Some(h) = hi {
-        // Safety: the HSP is valid, and the clone belongs to nobody else
-        let mut new_hsp = Some(unsafe { Box::from_raw(blast_hsp_clone(Some(h.hsp()))) });
+        let mut new_hsp = blast_hsp_clone(Some(h.hsp()));
         ho = &mut ho.insert(hsp_container_new(&mut new_hsp)).next;
         hi = h.next.as_deref();
     }
@@ -113,62 +159,43 @@ pub fn hsp_container_dup(inh: Option<&HSPContainer>) -> Option<Box<HSPContainer>
     retval
 }
 
-pub unsafe extern "C-unwind" fn hsp_chain_free(chain_list: *mut HSPChain) -> *mut HSPChain {
-    let mut chain: *mut HSPChain = chain_list;
-    while !chain.is_null() {
-        let next: *mut HSPChain = (*chain).next;
-        if !(*chain).pair.is_null() {
-            (*(*chain).pair).pair = null_mut();
+pub fn hsp_chain_free(chains: &mut HSPChains, chain_list: Option<ChainId>) {
+    let mut next = chain_list;
+    while let Some(id) = next {
+        let chain = &mut chains[id];
+        next = chain.next;
+        debug_assert!(chain.hsps.is_some());
+        chain.hsps = None;
+        if let Some(pair) = chain.pair {
+            chains[pair].pair = None;
         }
-        debug_assert!((*chain).hsps.is_some());
-        free_box(chain);
-        chain = next;
+        chains.free.push(id);
     }
-
-    null_mut()
 }
 
-pub extern "C-unwind" fn hsp_chain_new(context: i32) -> *mut HSPChain {
-    Box::into_raw(Box::new(HSPChain {
+pub fn hsp_chain_new(context: i32) -> HSPChain {
+    HSPChain {
         context,
         oid: 0,
         score: 0,
         hsps: None,
         count: 0,
-        pair: null_mut(),
+        pair: None,
         pair_conf: 0,
         adapter: -1,
         poly_a: 0,
-        next: null_mut(),
-    }))
+        next: None,
+    }
 }
 
 /// Clone a single HSP chain
-pub unsafe extern "C-unwind" fn clone_chain(chain: Option<&HSPChain>) -> *mut HSPChain {
-    let mut retval: *mut HSPChain = null_mut();
-
-    let Some(chain) = chain else {
-        return null_mut();
-    };
-
-    retval = hsp_chain_new(chain.context);
-    (*retval).hsps = hsp_container_dup((&chain.hsps).as_deref());
-    (*retval).oid = chain.oid;
-    (*retval).score = chain.score;
-    (*retval).adapter = chain.adapter;
-    (*retval).poly_a = chain.poly_a;
+pub fn clone_chain(chain: &HSPChain) -> HSPChain {
+    let mut retval = hsp_chain_new(chain.context);
+    retval.hsps = hsp_container_dup(chain.hsps.as_deref());
+    retval.oid = chain.oid;
+    retval.score = chain.score;
+    retval.adapter = chain.adapter;
+    retval.poly_a = chain.poly_a;
 
     retval
-}
-
-pub extern "C-unwind" fn blast_mapping_results_new() -> *mut BlastMappingResults {
-    Box::into_raw(Box::new(BlastMappingResults { num_queries: 0, chain_array: None }))
-}
-
-pub unsafe extern "C-unwind" fn blast_mapping_results_free(results: *mut BlastMappingResults) -> *mut BlastMappingResults {
-    if !results.is_null() {
-        free_box(results);
-    }
-
-    null_mut()
 }

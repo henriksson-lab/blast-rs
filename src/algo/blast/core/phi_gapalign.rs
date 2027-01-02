@@ -804,11 +804,10 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     hit_params: Option<&BlastHitSavingParameters>,
     _word_params: &BlastInitialWordParameters,
     init_hitlist: Option<&mut BlastInitHitList>,
-    hsp_list_ptr: *mut *mut BlastHSPList,
+    hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
     gapped_stats: *mut BlastGappedStats,
     fence_hit: *mut Boolean,
 ) -> i16 {
-    let hsp_list: *mut BlastHSPList;
     let mut init_hsp: *mut BlastInitHSP;
     let mut index: i32;
     let mut status: i16 = 0;
@@ -825,9 +824,6 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     else {
         return -1;
     };
-    if hsp_list_ptr.is_null() {
-        return -1;
-    }
 
     if init_hitlist.total == 0 {
         return 0;
@@ -836,12 +832,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     hit_options = hit_params.options;
     hsp_num_max = blast_hsp_num_max((*score_params.options).gapped_calculation, &*hit_options);
 
-    if (*hsp_list_ptr).is_null() {
-        hsp_list = blast_hsp_list_new(hsp_num_max);
-        *hsp_list_ptr = hsp_list;
-    } else {
-        hsp_list = *hsp_list_ptr;
-    }
+    let hsp_list = hsp_list_ptr.get_or_insert_with(|| blast_hsp_list_new(hsp_num_max));
 
     num_patterns = (&query_info.pattern_info).as_ref().unwrap().num_patterns;
 
@@ -854,7 +845,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
 
         index = 0;
         while index < init_hitlist.total {
-            let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
+            let mut new_hsp: Option<Box<BlastHSP>> = None;
             let s_pat_offset: i32;
             let s_pat_length: i32;
 
@@ -897,13 +888,14 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
                     subject.frame,
                     gap_align.score,
                     Some(&mut gap_align.edit_script),
-                    &raw mut new_hsp,
+                    &mut new_hsp,
                 );
+                let mut new_hsp = new_hsp.unwrap();
 
                 /* Save pattern index and subject length in the HSP structure. */
-                (*new_hsp).pat_info = Some(Box::new(SPHIHspInfo { index: pattern_index, length: s_pat_length }));
+                new_hsp.pat_info = Some(Box::new(SPHIHspInfo { index: pattern_index, length: s_pat_length }));
 
-                blast_hsp_list_save_hsp(&mut *hsp_list, new_hsp);
+                blast_hsp_list_save_hsp(hsp_list, new_hsp);
             }
             index += 1;
         }
@@ -911,9 +903,8 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     }
 
     /* Sort the HSP array by score */
-    blast_hsp_list_sort_by_score(hsp_list.as_mut());
+    blast_hsp_list_sort_by_score(Some(hsp_list));
 
-    *hsp_list_ptr = hsp_list;
     status
 }
 

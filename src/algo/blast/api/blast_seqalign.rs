@@ -716,7 +716,7 @@ fn phi_blast_results2_seq_align_omf(results: CCoreMut<BlastHSPResults>, prog: EB
     for (one_phi_results, masks) in phi_results.iter_mut().zip(subj_masks) {
         // PHI BLAST does not work with multiple queries, so we only need to look at the first hit
         // list. Makes an empty SeqAlign set if this pattern had no hits.
-        let mut one = one_phi_results.view_mut();
+        let mut one = one_phi_results.as_deref_mut().map(CCoreMut::from);
         let hit_list = one.as_mut().and_then(|one| one.hit_lists().next().flatten());
         let query_loc = query.get_seq_loc(0)?;
         retval.push(Some(Arc::new(blast_hit_list2_seq_align_omf(hit_list, prog, &query_loc, query.get_seq_length(0)? as TSeqPos, seqinfo_src, true, false, masks)?)));

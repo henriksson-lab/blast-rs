@@ -1,6 +1,7 @@
 //! algo/blast/api/blast_aux_priv: auxiliary functions of the C++ side.
 use super::blast_dbindex::{clear_db_index_callbacks, set_up_db_index_callbacks};
 use super::blast_aux::CSBlastProgress;
+use crate::algo::blast::core::blast_hspstream::blast_hsp_stream_register_pipe;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::*;
 use super::blast_exception::CBlastException;
@@ -151,7 +152,6 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
     let mut retval = SBlastSetupData::new(qf.clone(), options.clone())?;
     options.validate()?;
 
-    let is_multi_threaded = num_threads > 1;
 
     // Try to open the index
     if options.get_use_index() {
@@ -217,10 +217,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
 
     let hsp_writer = CSetupFactory::create_hsp_writer(&opts_memento, &*query_data)?;
     let hsp_stream = CSetupFactory::create_hsp_stream(&opts_memento, query_data.get_num_queries(), hsp_writer);
-    if is_multi_threaded {
-        hsp_stream.register_mt_lock();
-    }
-    hsp_stream.register_pipe(CSetupFactory::create_hsp_pipe(&opts_memento, &*query_data)?, eTracebackSearch);
+    blast_hsp_stream_register_pipe(&mut s_hsp_stream(&hsp_stream), CSetupFactory::create_hsp_pipe(&opts_memento, &*query_data)?, eTracebackSearch);
     internal_data.m_HspStream = Some(Arc::new(hsp_stream));
 
     // get any warning messages from the setup

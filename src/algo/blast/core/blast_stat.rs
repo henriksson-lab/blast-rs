@@ -3,7 +3,7 @@
 use core::ffi::{CStr, c_char};
 use std::io::BufRead;
 use core::ptr::{null, null_mut};
-use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box, ptr_mut, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef, ptr_mut, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
@@ -1074,59 +1074,48 @@ pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: Option<&BlastScoreBlk
 }
 
 /// Allocates memory for the BlastScoreBlk*.
-pub unsafe extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i32) -> *mut BlastScoreBlk {
-    let sbp: *mut BlastScoreBlk;
+pub extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i32) -> Box<BlastScoreBlk> {
     let use_old_fsc: bool;
 
     // Safety: 0 is None, null and FALSE
-    sbp = Box::into_raw(Box::new(core::mem::zeroed()));
+    let mut sbp: Box<BlastScoreBlk> = Box::new(unsafe { core::mem::zeroed() });
 
-    (*sbp).alphabet_code = alphabet;
+    sbp.alphabet_code = alphabet;
     if alphabet as i32 != BLASTNA_SEQ_CODE {
-        (*sbp).alphabet_size = BLASTAA_SIZE as i16;
+        sbp.alphabet_size = BLASTAA_SIZE as i16;
     } else {
-        (*sbp).alphabet_size = BLASTNA_SIZE as i16;
+        sbp.alphabet_size = BLASTNA_SIZE as i16;
     }
 
     /* set the alphabet type (protein or not). */
     match alphabet as i32 {
         BLASTAA_SEQ_CODE => {
-            (*sbp).protein_alphabet = TRUE;
+            sbp.protein_alphabet = TRUE;
         }
         BLASTNA_SEQ_CODE => {
-            (*sbp).protein_alphabet = FALSE;
+            sbp.protein_alphabet = FALSE;
         }
         _ => {}
     }
 
-    (*sbp).matrix = Some(s_blast_score_matrix_new((*sbp).alphabet_size as usize, (*sbp).alphabet_size as usize));
-    (*sbp).scale_factor = 1.0;
+    sbp.matrix = Some(s_blast_score_matrix_new(sbp.alphabet_size as usize, sbp.alphabet_size as usize));
+    sbp.scale_factor = 1.0;
 
     /* FSCOLD: to switch back to original FSC, comment out the following line */
     use_old_fsc = getenv("OLD_FSC").is_some();
     if !use_old_fsc {
-        (*sbp).gbp = Some(Box::default());
+        sbp.gbp = Some(Box::default());
     }
 
-    (*sbp).number_of_contexts = number_of_contexts;
+    sbp.number_of_contexts = number_of_contexts;
     let contexts = number_of_contexts as usize;
-    (*sbp).sfp = Some(CArray::with_defaults(contexts));
-    (*sbp).kbp_std = Some(CArray::with_defaults(contexts));
-    (*sbp).kbp_gap_std = Some(CArray::with_defaults(contexts));
-    (*sbp).kbp_psi = Some(CArray::with_defaults(contexts));
-    (*sbp).kbp_gap_psi = Some(CArray::with_defaults(contexts));
+    sbp.sfp = Some(CArray::with_defaults(contexts));
+    sbp.kbp_std = Some(CArray::with_defaults(contexts));
+    sbp.kbp_gap_std = Some(CArray::with_defaults(contexts));
+    sbp.kbp_psi = Some(CArray::with_defaults(contexts));
+    sbp.kbp_gap_psi = Some(CArray::with_defaults(contexts));
 
     sbp
-}
-
-pub unsafe extern "C-unwind" fn blast_score_blk_free(sbp: *mut BlastScoreBlk) -> *mut BlastScoreBlk {
-    if sbp.is_null() {
-        return null_mut();
-    }
-
-    free_box(sbp);
-
-    null_mut()
 }
 
 /// Set the ambiguous residue (e.g, 'N', 'X') in the BlastScoreBlk*.

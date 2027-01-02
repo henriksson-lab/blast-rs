@@ -1658,7 +1658,7 @@ pub unsafe fn s_linked_hsp_set_array_index_query_ends(hsp_array: &[*mut BlastLin
 /// @param gapped_calculation TRUE if input HSPs are from a gapped search [in]
 pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     program: EBlastProgramType,
-    hsp_list: *mut BlastHSPList,
+    hsp_list: Option<&mut BlastHSPList>,
     query_info: Option<&BlastQueryInfo>,
     subject_length: i32,
     sbp: Option<&BlastScoreBlk>,
@@ -1685,9 +1685,9 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     };
 
     /* If HSP list is not available or has <= 1 HSPs, there is nothing to do. */
-    if hsp_list.is_null() || (*hsp_list).hspcnt <= 1 {
+    let Some(hsp_list) = hsp_list.filter(|hsp_list| hsp_list.hspcnt > 1) else {
         return 0;
-    }
+    };
 
     if gapped_calculation != 0 {
         kbp_array = sbp.kbp_gap;
@@ -1702,8 +1702,8 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
         link_hsp_params.gap_size
     };
 
-    hspcnt = (*hsp_list).hspcnt;
-    hsp_array = (*hsp_list).hsps_ptr();
+    hspcnt = hsp_list.hspcnt;
+    hsp_array = hsp_list.hsps_ptr();
 
     /* Set up an array of HSP structure wrappers. */
     let mut link_hsp_array = s_linked_hsp_set_array_set_up(hsp_array, hspcnt, kbp_array, program);
@@ -1880,7 +1880,7 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
             } else {
                 subject_length
             },
-            hsp_list,
+            Some(hsp_list),
             gapped_calculation,
             FALSE,
             sbp,
@@ -1890,7 +1890,7 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
 
         s_blast_uneven_gap_link_hs_ps(
             program_number,
-            hsp_list,
+            Some(hsp_list),
             Some(query_info),
             subject_length,
             Some(sbp),

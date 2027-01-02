@@ -3,15 +3,15 @@
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
+use std::sync::{Mutex, PoisonError};
 use crate::algo::blast::core::c_array::{CArray, array_ptr, ptr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_free, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
 use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_write};
-use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
-use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaLookupTable, NA_HITS_PER_CELL, blast_na_lookup_table_new};
-use crate::algo::blast::core::blast_options::{LookupTableOptions, QuerySetUpOptions, SReadQualityOptions, eMBLookupTable};
+use crate::algo::blast::core::blast_nalookup::{BlastNaLookupTable, NA_HITS_PER_CELL, blast_na_lookup_table_new};
+use crate::algo::blast::core::blast_options::{LookupTableOptions, QuerySetUpOptions, SReadQualityOptions};
 use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo, b_search_context_info};
 use crate::algo::blast::core::blast_util::NCBI2NA_UNPACK_BASE;
@@ -19,9 +19,8 @@ use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPreli
 use crate::algo::blast::core::hspfilter_mapper::find_partialy_covered_queries;
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
-use crate::algo::blast::core::spliced_hits::{HSPChain, HSPContainer, hsp_chain_free};
+use crate::algo::blast::core::spliced_hits::HSPContainer;
 use ncbi_toolkit::c_compat::{log, post_dec, post_inc, pre_inc};
-use ncbi_toolkit::connect::ncbi_core::{eMT_Lock, eMT_Unlock, mt_lock_do_internal};
 
 // ===== src/algo/blast/core/jumper.h =====
 
@@ -2989,15 +2988,15 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
     query_info: &BlastQueryInfo,
     subject: &BLAST_SequenceBlk,
     query_len: i32,
-) -> *mut BlastHSP {
-    let mut retval: *mut BlastHSP = null_mut();
+) -> Option<Box<BlastHSP>> {
+    let mut retval: Option<Box<BlastHSP>> = None;
     let mut edit_script: Option<Box<GapEditScript>> = gap_edit_script_new(1);
     let status: i16;
     let mut i: i32;
     let mut num_ns: i32 = 0;
 
     let Some(script) = &mut edit_script else {
-        return null_mut();
+        return None;
     };
     let (op_type, num) = script.arrays();
 
@@ -3016,16 +3015,14 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
         subject.frame,
         length,
         Some(&mut edit_script),
-        &raw mut retval,
+        &mut retval,
     );
     if status != 0 {
-        if !retval.is_null() {
-            blast_hsp_free(retval.as_mut());
-        }
-        return null_mut();
+        return None;
     }
+    let mut retval = retval?;
 
-    (*retval).map_info = Some(blast_hsp_mapping_info_new());
+    retval.map_info = Some(blast_hsp_mapping_info_new());
 
     /* ambiguous bases in query are allowed for extending small word matches,
     so there can be Ns within the word hit */
@@ -3037,15 +3034,15 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
         i += 1;
     }
 
-    (*retval).num_ident = length - num_ns;
-    (*retval).evalue = 0.0;
-    (*retval).mapping_mut().edits = jumper_edits_block_new(num_ns);
+    retval.num_ident = length - num_ns;
+    retval.evalue = 0.0;
+    retval.mapping_mut().edits = jumper_edits_block_new(num_ns);
 
     /* add edits for ambiguous bases */
     i = 0;
     while i < length {
         if *query.offset((q_offset + i) as isize) & 0xfc != 0 {
-            (*retval).edits_mut().add(JumperEdit {
+            retval.edits_mut().add(JumperEdit {
                 query_pos: q_offset + i,
                 query_base: *query.offset((q_offset + i) as isize),
                 subject_base: UNPACK_BASE(subject.sequence, s_offset + i) as u8,
@@ -3056,11 +3053,11 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
 
     /* FIXME: This is currently needed because these splice sites are used
     in finding splice signals for overlapping HSPs */
-    jumper_find_splice_signals(retval.as_mut(), query_len, subject.sequence, subject.length);
+    jumper_find_splice_signals(Some(&mut retval), query_len, subject.sequence, subject.length);
 
-    s_save_subject_overhangs(&mut *retval, subject.sequence, query_len);
+    s_save_subject_overhangs(&mut retval, subject.sequence, query_len);
 
-    retval
+    Some(retval)
 }
 
 pub unsafe extern "C-unwind" fn s_create_hsp(
@@ -3072,10 +3069,10 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
     subject: &BLAST_SequenceBlk,
     score_params: &BlastScoringParameters,
     hit_params: &BlastHitSavingParameters,
-) -> *mut BlastHSP {
+) -> Option<Box<BlastHSP>> {
     let mut num_identical: i32 = 0;
     let status: i32;
-    let mut new_hsp: *mut BlastHSP = null_mut();
+    let mut new_hsp: Option<Box<BlastHSP>> = None;
 
     if !getenv("MAPPER_NO_GAP_SHIFT").is_some() {
         s_shift_gaps(
@@ -3106,28 +3103,29 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
         subject.frame,
         gap_align.score,
         Some(&mut gap_align.edit_script),
-        &raw mut new_hsp,
+        &mut new_hsp,
     ) as i32;
 
-    if new_hsp.is_null() || status != 0 {
-        return null_mut();
+    if status != 0 {
+        return None;
     }
-    (*new_hsp).map_info = Some(blast_hsp_mapping_info_new());
+    let mut new_hsp = new_hsp?;
+    new_hsp.map_info = Some(blast_hsp_mapping_info_new());
 
-    (*new_hsp).num_ident = num_identical;
-    (*new_hsp).evalue = 0.0;
-    (*new_hsp).mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence, &*gap_align);
+    new_hsp.num_ident = num_identical;
+    new_hsp.evalue = 0.0;
+    new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence, &*gap_align);
 
     if (*hit_params.options).splice != 0 {
         /* FIXME: This is currently needed because these splice
         sites are used in finding splice signals for overlapping
         HSPs */
-        jumper_find_splice_signals(new_hsp.as_mut(), query_len, subject.sequence, subject.length);
+        jumper_find_splice_signals(Some(&mut new_hsp), query_len, subject.sequence, subject.length);
 
-        s_save_subject_overhangs(&mut *new_hsp, subject.sequence, query_len);
+        s_save_subject_overhangs(&mut new_hsp, subject.sequence, query_len);
     }
 
-    new_hsp
+    Some(new_hsp)
 }
 
 /// for mapping this may only work if we hash genome and scan reads
@@ -3158,15 +3156,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     let mut skip_until: i32 = 0;
     let mut last_diag: i32 = 0;
 
-    if lookup_wrap.lut_type == eMBLookupTable {
-        let lut: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
-        word_length = (*lut).word_length;
-        lut_word_length = (*lut).lut_word_length;
-    } else {
-        let lut: *mut BlastNaLookupTable = lookup_wrap.lut.cast();
-        word_length = (*lut).word_length;
-        lut_word_length = (*lut).lut_word_length;
-    }
+    /* The original takes each other table for a BlastNaLookupTable, all of which begin alike */
+    (word_length, lut_word_length) = lookup_wrap.word_lengths();
     ext_to = word_length - lut_word_length;
 
     /* We trust that the bases of the hit itself are exact matches,
@@ -3290,7 +3281,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             &query_info.contexts()[context as usize],
         ) != 0
         {
-            let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
+            let mut new_hsp: Option<Box<BlastHSP>> = None;
             let query_seq: *mut u8 = (*query).sequence.offset(query_start as isize);
             /* minimum length of the unaligned part of the subject to search
             for matching small words */
@@ -3333,26 +3324,27 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 (*subject).frame,
                 gap_align.score,
                 Some(&mut gap_align.edit_script),
-                &raw mut new_hsp,
+                &mut new_hsp,
             ) as i32;
-            if new_hsp.is_null() {
+            let Some(mut new_hsp) = new_hsp else {
                 return -1;
-            }
-            (*new_hsp).map_info = Some(blast_hsp_mapping_info_new());
-            (*new_hsp).num_ident = num_identical;
-            (*new_hsp).evalue = 0.0;
-            (*new_hsp).mapping_mut().edits = jumper_find_edits(query_seq, (*subject).sequence, &*gap_align);
+            };
+            new_hsp.map_info = Some(blast_hsp_mapping_info_new());
+            new_hsp.num_ident = num_identical;
+            new_hsp.evalue = 0.0;
+            new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, (*subject).sequence, &*gap_align);
 
             if (*hit_params.options).splice != 0 {
                 /* FIXME: This is currently needed because these splice
                 sites are used in finding splice signals for overlapping
                 HSPs */
-                jumper_find_splice_signals(new_hsp.as_mut(), query_len, (*subject).sequence, (*subject).length);
+                jumper_find_splice_signals(Some(&mut new_hsp), query_len, (*subject).sequence, (*subject).length);
 
-                s_save_subject_overhangs(&mut *new_hsp, (*subject).sequence, query_len);
+                s_save_subject_overhangs(&mut new_hsp, (*subject).sequence, query_len);
             }
 
-            debug_assert!(!new_hsp.is_null());
+            /* the original still reads its offsets when the list has it */
+            let (query_range, subject_range) = (new_hsp.query, new_hsp.subject);
             status = blast_hsp_list_save_hsp(hsp_list, new_hsp) as i32;
             if status != 0 {
                 break;
@@ -3366,11 +3358,11 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             query overhangs. */
             /* first for the right end of the query */
             if getenv("MAPPER_USE_SMALL_WORDS").is_some()
-                && query_len - (*new_hsp).query.end < 16
-                && query_len - (*new_hsp).query.end >= SUBJECT_INDEX_WORD_LENGTH
-                && (*subject).length - (*new_hsp).subject.end >= k_min_subject_overhang
+                && query_len - query_range.end < 16
+                && query_len - query_range.end >= SUBJECT_INDEX_WORD_LENGTH
+                && (*subject).length - subject_range.end >= k_min_subject_overhang
             {
-                let mut q: i32 = (*new_hsp).query.end;
+                let mut q: i32 = query_range.end;
                 let mut round: i32 = 0;
                 let found: Boolean = FALSE;
                 debug_assert!(!s_index.is_null());
@@ -3378,12 +3370,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 /* if number of unaligned query bases is smaller than
                 mismatch penalty, then try extending the alignment past the
                 mismatch to the end of the query */
-                if query_len - (*new_hsp).query.end < -(score_params.penalty as i32) {
+                if query_len - query_range.end < -(score_params.penalty as i32) {
                     let mut i: i32;
                     i = 1;
-                    while i < query_len - (*new_hsp).query.end {
-                        if *query_seq.offset(((*new_hsp).query.end + i) as isize) as i32
-                            != UNPACK_BASE((*subject).sequence, (*new_hsp).subject.end + i)
+                    while i < query_len - query_range.end {
+                        if *query_seq.offset((query_range.end + i) as isize) as i32
+                            != UNPACK_BASE((*subject).sequence, subject_range.end + i)
                         {
                             break;
                         }
@@ -3392,10 +3384,10 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
 
                     /* if extension succeeded through 4 bases or till the end
                     of thequery, create and save an HSP */
-                    if i > 4 || i == query_len - (*new_hsp).query.end {
-                        let w_hsp: *mut BlastHSP = s_create_hsp_for_word_hit(
-                            (*new_hsp).query.end + 1,
-                            (*new_hsp).subject.end + 1,
+                    if i > 4 || i == query_len - query_range.end {
+                        let w_hsp = s_create_hsp_for_word_hit(
+                            query_range.end + 1,
+                            subject_range.end + 1,
                             i - 1,
                             context,
                             query_seq,
@@ -3404,8 +3396,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             query_len,
                         );
 
-                        debug_assert!((*w_hsp).query.offset >= 0 && (*w_hsp).query.end <= query_len);
-                        status = blast_hsp_list_save_hsp(hsp_list, w_hsp) as i32;
+                        debug_assert!(w_hsp.as_ref().is_some_and(|hsp| hsp.query.offset >= 0 && hsp.query.end <= query_len));
+                        status = blast_hsp_list_save_hsp(hsp_list, w_hsp.unwrap()) as i32;
                         if status != 0 {
                             return -1;
                         }
@@ -3451,7 +3443,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     }
 
                     /* search subject for matching words from this position */
-                    from = (*new_hsp).subject.end;
+                    from = subject_range.end;
 
                     /* create subject word iterator and iterate from the end
                     of current HSP through the max intron length or up to
@@ -3489,7 +3481,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                         if qt == query_len {
                             let mut qf: i32 = q;
                             let mut sf: i32 = s_pos;
-                            let mut w_hsp: *mut BlastHSP = null_mut();
+                            let w_hsp: Option<Box<BlastHSP>>;
 
                             while qf >= 0
                                 && sf >= 0
@@ -3504,7 +3496,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             sf += 1;
                             debug_assert!(qt - qf == st - sf);
 
-                            if qt - qf < 5 || qf > (*new_hsp).query.end + 1 || qf <= (*new_hsp).query.offset {
+                            if qt - qf < 5 || qf > query_range.end + 1 || qf <= query_range.offset {
                                 s_pos = subject_index_iterator_next(it.as_mut());
                                 continue;
                             }
@@ -3538,15 +3530,15 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                                 query_len,
                             );
 
-                            debug_assert!((*w_hsp).query.offset >= 0 && (*w_hsp).query.end <= query_len);
+                            debug_assert!(w_hsp.as_ref().is_some_and(|hsp| hsp.query.offset >= 0 && hsp.query.end <= query_len));
 
-                            debug_assert!(!w_hsp.is_null());
-                            if w_hsp.is_null() {
+                            debug_assert!(w_hsp.is_some());
+                            if w_hsp.is_none() {
                                 return -1;
                             }
 
                             /* add HSP to the list */
-                            status = blast_hsp_list_save_hsp(hsp_list, w_hsp) as i32;
+                            status = blast_hsp_list_save_hsp(hsp_list, w_hsp.unwrap()) as i32;
                             if status != 0 {
                                 return -1;
                             }
@@ -3559,11 +3551,11 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             }
 
             if getenv("MAPPER_USE_SMALL_WORDS").is_some()
-                && (*new_hsp).query.offset < 16
-                && (*new_hsp).query.offset >= SUBJECT_INDEX_WORD_LENGTH
-                && (*new_hsp).subject.offset >= k_min_subject_overhang
+                && query_range.offset < 16
+                && query_range.offset >= SUBJECT_INDEX_WORD_LENGTH
+                && subject_range.offset >= k_min_subject_overhang
             {
-                let mut q: i32 = MAX((*new_hsp).query.offset - SUBJECT_INDEX_WORD_LENGTH, 0);
+                let mut q: i32 = MAX(query_range.offset - SUBJECT_INDEX_WORD_LENGTH, 0);
                 let mut round: i32 = 0;
                 let found: Boolean = FALSE;
                 debug_assert!(!s_index.is_null());
@@ -3571,12 +3563,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 /* if number of unaligned query bases is smaller than
                 mismatch penalty, then try extending the alignment past the
                 mismatch to beginning of the query */
-                if (*new_hsp).query.offset < -(score_params.penalty as i32) {
+                if query_range.offset < -(score_params.penalty as i32) {
                     let mut i: i32;
                     i = 2;
-                    while i < (*new_hsp).query.offset - 1 {
-                        if *query_seq.offset(((*new_hsp).query.offset - i) as isize) as i32
-                            != UNPACK_BASE((*subject).sequence, (*new_hsp).subject.offset - i)
+                    while i < query_range.offset - 1 {
+                        if *query_seq.offset((query_range.offset - i) as isize) as i32
+                            != UNPACK_BASE((*subject).sequence, subject_range.offset - i)
                         {
                             break;
                         }
@@ -3585,10 +3577,10 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
 
                     /* if the extension suceeded thrught at least 4 bases or
                     to the beginning of the query, create and save the HSP */
-                    if i > 4 || i == (*new_hsp).query.offset - 1 {
-                        let w_hsp: *mut BlastHSP = s_create_hsp_for_word_hit(
-                            (*new_hsp).query.offset - 1 - i,
-                            (*new_hsp).subject.offset - 1 - i,
+                    if i > 4 || i == query_range.offset - 1 {
+                        let w_hsp = s_create_hsp_for_word_hit(
+                            query_range.offset - 1 - i,
+                            subject_range.offset - 1 - i,
                             i,
                             context,
                             query_seq,
@@ -3597,8 +3589,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             query_len,
                         );
 
-                        debug_assert!((*w_hsp).query.offset >= 0 && (*w_hsp).query.end <= query_len);
-                        status = blast_hsp_list_save_hsp(hsp_list, w_hsp) as i32;
+                        debug_assert!(w_hsp.as_ref().is_some_and(|hsp| hsp.query.offset >= 0 && hsp.query.end <= query_len));
+                        status = blast_hsp_list_save_hsp(hsp_list, w_hsp.unwrap()) as i32;
                         if status != 0 {
                             return -1;
                         }
@@ -3644,7 +3636,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     }
 
                     /* search subject for matching words from this position */
-                    from = (*new_hsp).subject.offset - SUBJECT_INDEX_WORD_LENGTH;
+                    from = subject_range.offset - SUBJECT_INDEX_WORD_LENGTH;
 
                     it = subject_index_iterator_new(
                         s_index.as_mut(),
@@ -3671,7 +3663,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                         if k == -1 {
                             let mut qt: i32 = q;
                             let mut st: i32 = s_pos;
-                            let mut w_hsp: *mut BlastHSP = null_mut();
+                            let w_hsp: Option<Box<BlastHSP>>;
 
                             k += 1;
                             s += 1;
@@ -3688,8 +3680,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             debug_assert!(k - qt == s - st);
 
                             if qt - k < 5
-                                || s >= (*new_hsp).subject.offset
-                                || (*new_hsp).query.offset > qt + 1
+                                || s >= subject_range.offset
+                                || query_range.offset > qt + 1
                             {
                                 s_pos = subject_index_iterator_prev(it.as_mut());
                                 continue;
@@ -3724,14 +3716,14 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                                 query_len,
                             );
 
-                            debug_assert!((*w_hsp).query.offset >= 0 && (*w_hsp).query.end <= query_len);
+                            debug_assert!(w_hsp.as_ref().is_some_and(|hsp| hsp.query.offset >= 0 && hsp.query.end <= query_len));
 
-                            debug_assert!(!w_hsp.is_null());
-                            if w_hsp.is_null() {
+                            debug_assert!(w_hsp.is_some());
+                            if w_hsp.is_none() {
                                 return -1;
                             }
 
-                            status = blast_hsp_list_save_hsp(hsp_list, w_hsp) as i32;
+                            status = blast_hsp_list_save_hsp(hsp_list, w_hsp.unwrap()) as i32;
                             if status != 0 {
                                 return -1;
                             }
@@ -3979,7 +3971,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
     hsp_list: &mut BlastHSPList,
 ) -> i32 {
     let mut q: i32 = query_from;
-    let mut hsp: *mut BlastHSP = null_mut();
+    let mut hsp: Option<Box<BlastHSP>> = None;
     let mut num: i32 = 0;
     let k_max_num_matches: i32 = MAX_NUM_MATCHES;
     #[allow(unused_variables)] // as in the original
@@ -4213,10 +4205,6 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
 
         best_score = gap_align.score;
 
-        if !hsp.is_null() {
-            hsp = blast_hsp_free(hsp.as_mut());
-        }
-
         hsp = s_create_hsp(
             query_seq,
             query_len,
@@ -4228,13 +4216,13 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
             hit_params,
         );
 
-        if (*hsp).score >= query_len - query_from {
+        if hsp.as_ref().unwrap().score >= query_len - query_from {
             break;
         }
         i += scan_step;
     }
 
-    if !hsp.is_null() {
+    if let Some(hsp) = hsp {
         blast_hsp_list_save_hsp(hsp_list, hsp);
         num += 1;
     }
@@ -4256,7 +4244,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
 ///  @param hsp_stream Queries will be selected based on hits in hsp_stream and
 ///  new hits will be written to it [in|out]
 ///  @return Status
-pub unsafe extern "C-unwind" fn do_anchored_search(
+pub unsafe fn do_anchored_search(
     query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     word_size: i32,
@@ -4264,41 +4252,32 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
     gap_align: Option<&mut BlastGapAlignStruct>,
     score_params: Option<&BlastScoringParameters>,
     hit_params: Option<&BlastHitSavingParameters>,
-    hsp_stream: *mut BlastHSPStream,
+    hsp_stream: Option<&Mutex<BlastHSPStream>>,
 ) -> i16 {
-    let mut chains: *mut HSPChain = null_mut();
-    let mut ch: *mut HSPChain = null_mut();
-    let mut hsp_list: *mut BlastHSPList = null_mut();
-
-    let (Some(query_info), Some(gap_align), Some(score_params), Some(hit_params)) = (query_info, gap_align, score_params, hit_params) else {
+    let (Some(query_info), Some(gap_align), Some(score_params), Some(hit_params), Some(hsp_stream)) =
+        (query_info, gap_align, score_params, hit_params, hsp_stream)
+    else {
         return -1;
     };
-    if query.is_null() || subject.is_null() || hsp_stream.is_null() {
+    if query.is_null() || subject.is_null() {
         return -1;
     }
 
-    hsp_list = blast_hsp_list_new(MAX((*query_info).num_queries, 100));
-    if hsp_list.is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
-    (*hsp_list).oid = (*subject).oid;
+    let mut hsp_list = blast_hsp_list_new(MAX((*query_info).num_queries, 100));
+    hsp_list.oid = (*subject).oid;
 
     /* Collect HSPs for HSP chains with that cover queries partially */
-    if !(*hsp_stream).x_lock.is_null() {
-        mt_lock_do_internal((*hsp_stream).x_lock, eMT_Lock);
-    }
-    let Some(BlastHSPWriter::Mapper(data)) = (&mut (*hsp_stream).writer).as_deref_mut() else {
-        panic!("the search is not a mapping");
+    let chains = {
+        let hsp_stream = hsp_stream.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(BlastHSPWriter::Mapper(data)) = hsp_stream.writer.as_deref() else {
+            panic!("the search is not a mapping");
+        };
+        find_partialy_covered_queries(data, hsp_list.oid, word_size)
     };
-    chains = find_partialy_covered_queries(data, (*hsp_list).oid, word_size);
-    if !(*hsp_stream).x_lock.is_null() {
-        mt_lock_do_internal((*hsp_stream).x_lock, eMT_Unlock);
-    }
 
     /* Search uncovered parts of the queries */
-    ch = chains;
-    while !ch.is_null() {
-        let first: &BlastHSP = (*ch).first();
+    for mut ch in chains {
+        let first: &BlastHSP = ch.first();
         let context: i32 = first.context;
         let query_seq: *mut u8 = (*query)
             .sequence
@@ -4319,11 +4298,11 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
                 gap_align,
                 score_params,
                 hit_params,
-                &mut *hsp_list,
+                &mut hsp_list,
             );
         }
 
-        let last: &BlastHSP = (*ch).last();
+        let last: &BlastHSP = ch.last();
 
         if query_len - last.query.end > 12 {
             num += do_anchored_scan(
@@ -4338,23 +4317,20 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
                 gap_align,
                 score_params,
                 hit_params,
-                &mut *hsp_list,
+                &mut hsp_list,
             );
         }
 
         if num != 0 {
-            let mut h = (&mut (*ch).hsps).as_deref_mut();
+            let mut h = ch.hsps.as_deref_mut();
             while let Some(HSPContainer { hsp, next }) = h {
-                blast_hsp_list_save_hsp(&mut *hsp_list, Box::into_raw(hsp.take().unwrap()));
+                blast_hsp_list_save_hsp(&mut hsp_list, hsp.take().unwrap());
                 h = next.as_deref_mut();
             }
         }
-        ch = (*ch).next;
     }
 
-    blast_hsp_stream_write(hsp_stream, &raw mut hsp_list);
-    hsp_chain_free(chains);
-    blast_hsp_list_free(hsp_list);
+    blast_hsp_stream_write(hsp_stream, &mut Some(hsp_list));
 
     0
 }

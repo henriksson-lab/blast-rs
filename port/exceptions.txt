@@ -1,6 +1,4 @@
 # function | check | reason. Used by tools/check_port.py.
-BLAST_Erf | numbers | C body has a second branch for systems without erf(); it is not compiled (HAVE_ERF)
-BLAST_ErfC | numbers | same as BLAST_Erf
 BLAST_MainSetUp | numbers | line number that __LINE__ gives in the C file
 BlastSetup_ScoreBlkInit | numbers | line number that __LINE__ gives in the C file
 Blast_ScoreBlkKbpGappedCalc | numbers | line number that __LINE__ gives in the C file
@@ -10,7 +8,6 @@ s_ExtendAlignment | numbers | array size that C counts from the initialiser
 LookupTableOptionsNew | numbers | numbers of the fall-through cases
 s_UpdateEditScript | numbers | numbers of the fall-through cases
 BLAST_GetTranslation | numbers | 250 comes from the macro IS_residue
-_PSIMsaNew | numbers | 250 comes from the macro IS_residue
 s_GetSubjectLength | numbers | 5 comes from the macro GET_NUCL_LENGTH
 s_GetTranslatedLength | numbers | 5 comes from the macro GET_NUCL_LENGTH
 s_SequenceGetProteinRange | numbers | 3 and 5 come from GET_NUCL_LENGTH and GET_TRANSLATED_LENGTH
@@ -19,10 +16,7 @@ s_GetAlignParams | calls | referenced by the table redo_align_callbacks
 MB_IndexedWordFinder | calls | ir_locate is called by the macro IR_LOCATE
 ShortRead_IndexedWordFinder | calls | ir_locate is called by the macro IR_LOCATE
 s_CompoHeapIsValid | calls | C compiles its body only in debug builds
-mt_lock_delete | place | from src/connect/ncbi_core.c, which the core links against
-mt_lock_do_internal | place | from src/connect/ncbi_core.c, which the core links against
 BlastScoringOptionsValidate | calls | the C has these two calls behind `if (0 && ...)`, and so has the port; the compiler drops them
-unpack_eight | place | splits the word comparison of s_FindFirstMismatch, for speed
 Blast_RedoOneMatchSmithWaterman | numbers | 6 frames per query: C indexes the heaps, one per query, by frame
 LookupTableWrapInit_MT | calls | C ignores that the compressed table failed, and crashes; here it is an error with a message
 s_BlastAaScanSubject | numbers | looks up blocks of 128 words before it copies their hits, for speed
@@ -30,54 +24,25 @@ s_BlastSmallAaScanSubject | numbers | looks up blocks of 128 words before it cop
 s_BlastCompressedAaScanSubject | numbers | looks up blocks of 128 words before it copies their hits, for speed
 s_BlastEvenGapLinkHSPs | numbers | tests 16 HSPs at once, for speed
 s_FindFirstMismatch | numbers | compares 8 bases at a time, for speed
-s_context_of | place | the sums that Blast_TargetFreqEntropy and Blast_EntropyOldFreqNewContext both compute
-s_copy_stop_scores | place | the end of s_ScoresStdAlphabet and s_ScaleSquareMatrix
-s_not_supported | place | the message of the functions of matrix_frequency_data.c
-nlm_rows_mut | place | the rows of a matrix of the core as slices
 s_WindowsFromProteinAligns | calls | the windows own their memory
 s_WindowsFromTranslatedAligns | calls | the windows own their memory
-alignments_iter | place | iterator over a list of alignments
-calc_lambda | place | method for a function pointer of Blast_RedoAlignCallbacks
-get_range | place | method for a function pointer of Blast_RedoAlignCallbacks
-new_xdrop_align | place | method for a function pointer of Blast_RedoAlignCallbacks
-redo_one_alignment | place | method for a function pointer of Blast_RedoAlignCallbacks
-matrix | place | method for the matrix that C passes to Blast_RedoOneMatch*
-s_score_only | place | the body of the two functions *ScoreOnly
-s_find_start | place | the body of the two functions *FindStart
-s_is_forbidden | place | the test for forbidden ranges
-s_matrix_row | place | a row of the score matrix, with its length known
 s_EntropyOn | calls | s_OpenWin always sets the state, so C never calls s_StateOn here
 s_AA20alphaStd | numbers | 256 values, so that any byte can be looked up without a check
 SeqBufferSeg | calls | the parameters always exist, so there are none to make
 s_FindHitProbability | numbers | -4 is for memory that ran out, which ends the program
 DynamicSGenCodeNodeArray_Append | calls | one search finds the element and the place for it; the string is made static by the singleton
-keep | place | makes a genetic code static
-s_append | place | what the three functions that add to a chunk have in common
 _PSICalculateNormalizedSequenceWeights | numbers | the counts have an element for each value of the 7 bits of a letter
 s_ScalePosMatrix | calls | the frequency ratios don't change, so they aren't copied back
-nlm_rows | place | the rows of a matrix of the core as slices
-s_check | place | the status of a stage of the PSSM engine as a Result
-s_has_karlin_blks | place | the original reads parameters that may be missing
-BlastHSPStreamResultsBatchArrayFree | calls | with s_BlastHSPStreamResultsBatchArrayReset, and the memory is a Vec's
-BlastHSPStreamToHSPStreamResultsBatch | calls | the batches free themselves; appending one can't fail
-s_BlastHSPStreamResultsBatchArrayNew | calls | making a Vec can't fail
 BLAST_AffineGreedyAlign | calls | the memory pool always has its first array, from s_BlastGreedyAlignMemAlloc
 BLAST_GreedyAlign | calls | the memory pool always has its first array, from s_BlastGreedyAlignMemAlloc
 BLAST_GapAlignStructNew | numbers | with ChainingStructNew
 s_CreateTable | numbers | the table's length is in its type
 Blast_PerrorEx | numbers | 512 is the size of the buffer for the text of an unknown code
-ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
-ptr_mut | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
-text_ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<CText>
-free_box | place | of c_array.rs, which isn't in the original: frees what a Box gave away
 BlastFilteringOptionsFromString | numbers | the message has no buffer of 1024 bytes
 LookupTableOptionsValidate | numbers | the message has no buffer of 256 bytes
 BlastFilteringOptionsToString | numbers | 23 characters fit in C's buffer of 24
 BLAST_ComplementMaskLocations | signature | C takes the masks as const, and then reverses those of a minus strand
 BlastSeqLocListDup | calls | the copy of a node is only its call of blast_seq_loc_new()
-end_of | place | of blast_def.rs: where the next element of a list goes, for the pointer to the tail in C
-ranges | place | of blast_def.rs: the loop over a list
-ranges_mut | place | of blast_def.rs: the loop over a list
 BLAST_GetAlphaBeta | numbers | the columns of alpha and beta, which Blast_GetMatrixValues copies in C
 BLAST_PrintAllowedValues | calls | blast_get_matrix_values() has the search for the matrix, which C repeats
 BlastKarlinReportAllowedValues | calls | blast_get_matrix_values() has the search for the matrix, which C repeats
@@ -91,6 +56,73 @@ Blast_KarlinBlkGappedCalc | numbers | the buffer of 256 bytes is in report_unsup
 Blast_KarlinBlkGappedLoadFromTables | calls | blast_get_matrix_values() and find_gap_costs() have the searches that C repeats
 NCBISM_GetStandardMatrix | numbers | the lengths of the prefixes, which are taken off
 RPSfindUngappedLambda | numbers | the column of lambda, which Blast_GetMatrixValues copies in C
+PHIBlastScanSubject | numbers | the number of bytes of packed DNA, for the slice
+PHIGetPatternOccurrences | numbers | the number of bytes of packed DNA, for the slice
+s_PackLongPattern | calls | the loop that s_PackPattern has too
+Blast_ScoreBlkKbpGappedCalc | calls | the blocks are owned, and cloned
+s_BlastScoreBlk_Copy | calls | the blocks are owned, and cloned
+s_JumperScoreBlkFill | calls | the blocks are owned, and cloned
+s_RPSComputeTraceback | calls | the blocks are owned, and cloned
+s_RecordInitialSearch | calls | the blocks are owned, and cloned
+BlastScoreBlkNew | calls | memory that can't be allocated ends the program in Rust
+SPsiBlastScoreMatrixNew | calls | the matrix of it has another type, which doesn't own the rows
+s_ExtendAlignment | calls | the structure is owned
+Blast_RedoAlignmentCore_MT | calls | the results of each thread own their hit lists
+CloneChain | calls | it frees the chain when memory is short, which cannot happen
+Blast_MappingResultsFree | calls | BlastMappingResults owns its chains
+s_BlastHSPCollectorNew | calls | the functions are in the methods of BlastHSPWriter
+s_BlastHSPBestHitNew | calls | the functions are in the methods of BlastHSPWriter
+s_BlastHSPBestHitPipeNew | calls | the functions are in the methods of BlastHSPPipe
+s_BlastHSPCullingNew | calls | the functions are in the methods of BlastHSPWriter
+s_BlastHSPCullingPipeNew | calls | the functions are in the methods of BlastHSPPipe
+s_BlastHSPMapperPairedNew | calls | the functions are in the methods of BlastHSPWriter
+BLAST_GetAllTranslations | numbers | the slice of the genetic code has a length
+Blast_HSPGetPartialSubjectTranslation | signature | the buffer is an owned array, which is the pointer of C in memory
+BlastSeqBlkSetCompressedSequence | signature | C takes the array as const, and then frees it
+BlastSeqBlkSetSequence | signature | C takes the array as const, and then frees it
+PHIBlast_HSPResultsSplit | signature | returns an array that owns its memory
+BlastLookupAddWordHit | numbers | the chains are Vecs, which grow themselves
+RPSLookupTableNew | numbers | the size of a bucket is in the Default of RPSBucket
+s_AddPSSMWordHitsCore | signature | a lifetime, as the structure has slices
+s_AddWordHitsCore | signature | a lifetime, as the structure has slices
+BlastSeqSrcGetSeqLen | signature | gets the OID itself, which C passes as the address of a structure or number that begins with it
+BlastChooseNucleotideScanSubjectAny | signature | the function pointer has its type
+s_BlastNaExtend | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastNaExtendAligned | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastNaExtendDirect | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastSmallNaExtend | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastSmallNaExtendAlignedOneByte | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_HSPIsContained | signature | the tree has copies of what it needs of an HSP
+s_HSPQueryRangeIsContained | signature | the tree has copies of what it needs of an HSP
+s_HSPQueryRangeIsMasklevelContained | signature | the tree has copies of what it needs of an HSP
+s_HSPListFromDistinctAlignments | calls | an empty list takes the place of the one that C frees while the caller still has it
+unpack_eight | place | splits the word comparison of s_FindFirstMismatch, for speed
+s_context_of | place | the sums that Blast_TargetFreqEntropy and Blast_EntropyOldFreqNewContext both compute
+s_copy_stop_scores | place | the end of s_ScoresStdAlphabet and s_ScaleSquareMatrix
+s_not_supported | place | the message of the functions of matrix_frequency_data.c
+nlm_rows_mut | place | the rows of a matrix of the core as slices
+alignments_iter | place | iterator over a list of alignments
+calc_lambda | place | method for a function pointer of Blast_RedoAlignCallbacks
+get_range | place | method for a function pointer of Blast_RedoAlignCallbacks
+new_xdrop_align | place | method for a function pointer of Blast_RedoAlignCallbacks
+redo_one_alignment | place | method for a function pointer of Blast_RedoAlignCallbacks
+matrix | place | method for the matrix that C passes to Blast_RedoOneMatch*
+s_score_only | place | the body of the two functions *ScoreOnly
+s_find_start | place | the body of the two functions *FindStart
+s_is_forbidden | place | the test for forbidden ranges
+s_matrix_row | place | a row of the score matrix, with its length known
+keep | place | makes a genetic code static
+s_append | place | what the three functions that add to a chunk have in common
+nlm_rows | place | the rows of a matrix of the core as slices
+s_check | place | the status of a stage of the PSSM engine as a Result
+s_has_karlin_blks | place | the original reads parameters that may be missing
+ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
+ptr_mut | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
+text_ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<CText>
+free_box | place | of c_array.rs, which isn't in the original: frees what a Box gave away
+end_of | place | of blast_def.rs: where the next element of a list goes, for the pointer to the tail in C
+ranges | place | of blast_def.rs: the loop over a list
+ranges_mut | place | of blast_def.rs: the loop over a list
 printed | place | of blast_parameters.rs: what printf() makes of a null string
 before_comment | place | of blast_stat.rs: strchr() and a 0 written there in C
 find_gap_costs | place | of blast_stat.rs: a loop that is twice in C
@@ -100,79 +132,21 @@ read_line | place | of blast_stat.rs: fgets()
 report_unsupported | place | of blast_stat.rs: messages that are twice in C
 skip_spaces | place | of blast_stat.rs: a loop over isspace() in C
 tokens | place | of blast_stat.rs: strtok()
-PHIBlastScanSubject | numbers | the number of bytes of packed DNA, for the slice
-PHIGetPatternOccurrences | numbers | the number of bytes of packed DNA, for the slice
-s_PackLongPattern | calls | the loop that s_PackPattern has too
 save_hit | place | of pattern.rs: checks the size of the array, and has the two lines that are in each search in C
 scan_range | place | of phi_lookup.rs: sscanf() with "%d,%d"
-Blast_ScoreBlkKbpGappedCalc | calls | the blocks are owned, and cloned
-s_BlastScoreBlk_Copy | calls | the blocks are owned, and cloned
-s_JumperScoreBlkFill | calls | the blocks are owned, and cloned
-s_RPSComputeTraceback | calls | the blocks are owned, and cloned
-s_RecordInitialSearch | calls | the blocks are owned, and cloned
 karlin_blk | place | of blast_stat.rs: an element of an owned array
 karlin_blks_alias | place | of blast_stat.rs: an owned array as the pointer of `kbp` and `kbp_gap`
 karlin_blks_ptr | place | of blast_stat.rs: an owned array as a pointer
 score_matrix | place | of blast_stat.rs: the field of a score block
-BlastScoreBlkNew | calls | memory that can't be allocated ends the program in Rust
-SPsiBlastScoreMatrixNew | calls | the matrix of it has another type, which doesn't own the rows
-s_ExtendAlignment | calls | the structure is owned
-s_MergeHSPs | calls | memory that can't be allocated ends the program in Rust, and the overhangs are owned
-Blast_HSPListFree | calls | the list owns its HSPs
-Blast_HSPListReapByEvalue | calls | the list owns its HSPs
-Blast_HSPListReapByQueryCoverage | calls | the list owns its HSPs
-Blast_HSPListReapByRawScore | calls | the list owns its HSPs
-s_Blast_HSPListReapByPrelimEvalue | calls | the list owns its HSPs
-Blast_TrimHSPListByMaxHsps | calls | the list owns its HSPs
-s_BlastHSPListsCombineByScore | calls | the lists own their HSPs
-Blast_HitListFree | calls | the hit list owns its lists
-Blast_HitListHSPListsFree | calls | the hit list owns its lists
-s_BlastHitListPurge | calls | the hit list owns its lists
-Blast_HSPResultsFree | calls | the results own their hit lists
-Blast_HSPResultsNew | calls | allocating does not fail
-Blast_RedoAlignmentCore_MT | calls | the results of each thread own their hit lists
-BlastHSPStreamFree | calls | the stream owns its lists
-s_BlastHSPBestHitRun | calls | the list of best hits owns its HSPs
-s_BlastHSPBestHitRun_RPS | calls | the list of best hits owns its HSPs
-s_ExportToHitlist | calls | a Box owns the temporary hit list
-s_ImportFromHitlist | calls | the hit list owns its lists
-s_TrimHitList | calls | the hit list owns its lists
-CloneChain | calls | it frees the chain when memory is short, which cannot happen
-HSPContainerDup | calls | a Box owns what it frees when memory is short
-s_FindSpliceJunctions | calls | HSPContainer owns its HSP
-s_IntronToGap | calls | HSPContainer owns its HSP
-Blast_MappingResultsFree | calls | BlastMappingResults owns its chains
-s_BlastHSPCollectorNew | calls | the functions are in the methods of BlastHSPWriter
-s_BlastHSPBestHitNew | calls | the functions are in the methods of BlastHSPWriter
-s_BlastHSPBestHitPipeNew | calls | the functions are in the methods of BlastHSPPipe
-s_BlastHSPCullingNew | calls | the functions are in the methods of BlastHSPWriter
-s_BlastHSPCullingPipeNew | calls | the functions are in the methods of BlastHSPPipe
-s_BlastHSPMapperPairedNew | calls | the functions are in the methods of BlastHSPWriter
 pssm_rows_new | place | of blast_stat.rs: _PSIAllocateMatrix with a type
 pssm_rows_ptr | place | of blast_stat.rs: owned rows as the pointer of C
 pssm_data | place | of blast_stat.rs: the field of a score block
 lend_pssm_data | place | of blast_stat.rs: sets that field
-BLAST_GetAllTranslations | numbers | the slice of the genetic code has a length
-Blast_HSPGetPartialSubjectTranslation | signature | the buffer is an owned array, which is the pointer of C in memory
-BlastSeqBlkSetCompressedSequence | signature | C takes the array as const, and then frees it
-BlastSeqBlkSetSequence | signature | C takes the array as const, and then frees it
 s_release | place | of blast_util.rs: sfree() of an array with a flag
-PHIBlast_HSPResultsSplit | signature | returns an array that owns its memory
-BlastLookupAddWordHit | numbers | the chains are Vecs, which grow themselves
-RPSLookupTableNew | numbers | the size of a bucket is in the Default of RPSBucket
-s_AddPSSMWordHitsCore | signature | a lifetime, as the structure has slices
-s_AddWordHitsCore | signature | a lifetime, as the structure has slices
-s_ComputeCompressedIndex | signature | it only reads the table
 array_ptr | place | of c_array.rs, which isn't in the original: where an array begins, or null
 free_array | place | of c_array.rs, which isn't in the original: frees what a CArray gave away
 chain | place | the cells of a chain in s_BlastNaHashLookupFinalize()
-s_BlastHSPListInsertHSPInHeap | calls | the HSP that loses is dropped with its Box
-s_BlastHitListInsertHSPListInHeap | calls | the worst list is dropped when its place is taken
-s_TrimResultsByTotalHSPLimitEx | calls | the HSPs beyond the limit are dropped with their Box
-BlastSeqSrcGetSeqLen | signature | gets the OID itself, which C passes as the address of a structure or number that begins with it
-BlastChooseNucleotideScanSubjectAny | signature | the function pointer has its type
-s_BlastNaExtend | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
-s_BlastNaExtendAligned | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
-s_BlastNaExtendDirect | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
-s_BlastSmallNaExtend | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
-s_BlastSmallNaExtendAlignedOneByte | signature | s_range is Int4 as in TNaExtendFunction, through which it is called; C declares it as Uint4 here
+s_BlastSetUpAuxStructures | calls | LookupTableWrapInit_MT chooses the functions, as several threads use the table
+array_slice | place | not in the original: helper for arrays without a type
+array_slice_mut | place | not in the original: helper for arrays without a type
+DoAnchoredSearch | calls | the copies of the chains free themselves, which the original does with HSPChainFree

@@ -4,7 +4,7 @@ use super::messages::Messages;
 use super::{Rng, search::*};
 use crate::{c_fn, f};
 use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
-use blast_rs::algo::blast::core::{blast_aalookup::*, blast_options::*, blast_program::*, blast_psi::*, blast_rps::*, blast_stat::*, spliced_hits::*};
+use blast_rs::algo::blast::core::{blast_aalookup::*, blast_options::*, blast_program::*, blast_psi::*, blast_rps::*, blast_stat::*};
 use std::fmt::Write;
 use std::ptr::null_mut;
 
@@ -232,7 +232,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             let mut so = null_mut();
             f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, own(&mut so));
             let (mut sbp, mut msg) = (null_mut(), Messages::new(side));
-            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B &*info, C so, D eBlastTypePsiBlast, E &mut sbp, F 1.0; mut msg; G None));
+            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B &*info, C so, D eBlastTypePsiBlast, E own(&mut sbp), F 1.0; mut msg; G None));
             assert_eq!(st, 0);
             let p = profile(side, d, 77 + k as u64, 12, From::Msa, sbp, opt);
             karlin.push(p.kappa);
@@ -247,15 +247,15 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             for r in &p.ratios { freq.extend(r.iter().map(|&v| (v * 1e9).round() as i32)) }
             freq.extend([0; 28]);
             offsets.push(offsets.last().unwrap() + d.len() as i32 + 1);
-            f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
+            free_score_blk(side, sbp);
             give_back(side, blast_oracle::generated::oracle_blast_options__BlastScoringOptionsFree as _, own(&mut so).take());
             free_blk(side, blk);
             free_info(side, info);
         }
         f!(side, blast_aalookup::blast_aa_lookup_finalize, oracle_blast_aalookup__BlastAaLookupFinalize, (_, _))(&mut *lut, eBackbone);
         // The legacy layout: hits point at the end of the word, holes in the overflow array closed.
-        let cells = std::slice::from_raw_parts((*lut).thick_backbone as *const [i32; 4], (*lut).backbone_size as usize);
-        let over = (*lut).overflow as *const i32;
+        let cells = std::slice::from_raw_parts((*lut).raw_bones().0 as *const [i32; 4], (*lut).backbone_size as usize);
+        let over = (*lut).raw_bones().1 as *const i32;
         let (mut backbone, mut overflow) = (vec![], vec![]);
         for c in cells {
             let mut c = *c;
@@ -291,15 +291,13 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
     }
 }
 
-pub unsafe fn show_mapping(o: &mut String, r: *mut BlastMappingResults) {
+pub unsafe fn show_mapping(o: &mut String, r: &super::hits::Mapping) {
     unsafe {
-        for q in 0..(*r).num_queries as usize {
-            let mut c = *(&raw const (*r).chain_array).cast::<*const *mut blast_rs::algo::blast::core::spliced_hits::HSPChain>().read().add(q);
+        for (q, list) in r.lists().iter().enumerate() {
             writeln!(o, "read {q}").unwrap();
-            while !c.is_null() {
-                let x = &*c;
-                writeln!(o, " chain ctx {} oid {} score {} count {} conf {} adapter {} polyA {} pair {}", x.context, x.oid, x.score, x.count, x.pair_conf, x.adapter, x.poly_a, if x.pair.is_null() { -1 } else { (*x.pair).score }).unwrap();
-                for h in x.hits() {
+            for x in list {
+                writeln!(o, " chain ctx {} oid {} score {} count {} conf {} adapter {} polyA {} pair {}", x.context, x.oid, x.score, x.count, x.pair_conf, x.adapter, x.poly_a, x.pair.unwrap_or(-1)).unwrap();
+                for &h in &x.hits {
                     show_hsp(o, (&raw const *h).cast_mut());
                     let i = &h.map_info;
                     if let Some(i) = i {
@@ -311,7 +309,6 @@ pub unsafe fn show_mapping(o: &mut String, r: *mut BlastMappingResults) {
                         o.push('\n');
                     }
                 }
-                c = x.next;
             }
         }
     }

@@ -5,9 +5,6 @@
 
 void oracle_report_hspfilter_collector(oracle_sink sink, void* ctx)
 {
-    R("BlastHSPCollectorData", sizeof((*(BlastHSPCollectorData*)0)), 0, _Alignof(__typeof__((*(BlastHSPCollectorData*)0))));
-    F("BlastHSPCollectorData", "params", (*(BlastHSPCollectorData*)0), params);
-    F("BlastHSPCollectorData", "results", (*(BlastHSPCollectorData*)0), results);
 }
 
 /* Addresses of the functions here, static ones included, for comparison. */

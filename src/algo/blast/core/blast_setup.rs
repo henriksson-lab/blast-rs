@@ -8,7 +8,7 @@ use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, Blast
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTNA_SEQ_CODE};
 use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_protein_to_dna, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_new};
-use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY, BLASTERR_SUBJECT_LENGTH_INVALID, Blast_Message, blast_message_write, blast_perror_ex, eBlastSevWarning, kBlastMessageNoContext};
+use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_SUBJECT_LENGTH_INVALID, Blast_Message, blast_message_write, blast_perror_ex, eBlastSevWarning, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_options::{BLAST_GAP_EXTN_MEGABLAST, BLAST_GAP_OPEN_MEGABLAST, BLAST_PENALTY, BLAST_REWARD, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions, QuerySetUpOptions, SBlastFilterOptions, blast_effective_lengths_options_is_search_space_set, s_blast_filter_options_mask_at_hash};
 use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, blast_effective_lengths_parameters_new, blast_extension_parameters_new, blast_hit_saving_parameters_new, blast_hit_saving_parameters_update, blast_initial_word_parameters_update, blast_link_hsp_parameters_update, blast_scoring_parameters_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_program_is_phi_blast, blast_query_is_pssm, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn};
@@ -431,40 +431,30 @@ pub unsafe fn blast_setup_score_blk_init(
     query_info: &BlastQueryInfo,
     scoring_options: *const BlastScoringOptions,
     program_number: EBlastProgramType,
-    sbpp: *mut *mut BlastScoreBlk,
+    sbpp: &mut Option<Box<BlastScoreBlk>>,
     scale_factor: f64,
     blast_message: &mut Vec<Blast_Message>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
-    let sbp: *mut BlastScoreBlk;
+    let sbp: &mut BlastScoreBlk;
     let mut status: i16 = 0; /* return value. */
 
-    if sbpp.is_null() {
-        return 1;
-    }
-
     if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
-        sbp = blast_score_blk_new(BLASTNA_SEQ_CODE as u8, query_info.last_context() + 1);
+        sbp = sbpp.insert(blast_score_blk_new(BLASTNA_SEQ_CODE as u8, query_info.last_context() + 1));
         /* disable new FSC rules for nucleotide case for now */
-        if !sbp.is_null() && (*sbp).gbp.is_some() {
-            (*sbp).gbp = None;
+        if sbp.gbp.is_some() {
+            sbp.gbp = None;
         }
     } else {
-        sbp = blast_score_blk_new(BLASTAA_SEQ_CODE as u8, query_info.last_context() + 1);
+        sbp = sbpp.insert(blast_score_blk_new(BLASTAA_SEQ_CODE as u8, query_info.last_context() + 1));
     }
 
-    if sbp.is_null() {
-        blast_perror_ex(blast_message, BLASTERR_MEMORY as i16, Some(c"blast_setup.c"), 486, -1);
-        return 1;
-    }
-
-    *sbpp = sbp;
-    (*sbp).scale_factor = scale_factor;
+    sbp.scale_factor = scale_factor;
 
     /* Flag to indicate if we are using cross_match-like complexity
     adjustments on the raw scores.  RMBlastN is the currently
     the only program using this flag. -RMH- */
-    (*sbp).complexity_adjusted_scoring = (*scoring_options).complexity_adjusted_scoring;
+    sbp.complexity_adjusted_scoring = (*scoring_options).complexity_adjusted_scoring;
 
     status = blast_score_blk_matrix_init(program_number, scoring_options.as_ref(), sbp, get_path);
     if status != 0 {
@@ -499,10 +489,10 @@ pub unsafe fn blast_setup_score_blk_init(
                 Some(blast_message),
             );
         } else {
-            debug_assert!((*sbp).kbp_gap.is_null());
+            debug_assert!(sbp.kbp_gap.is_null());
             /* for ungapped cases we do not have gbp filled */
-            if (*sbp).gbp.is_some() {
-                (*sbp).gbp = None;
+            if sbp.gbp.is_some() {
+                sbp.gbp = None;
             }
         }
     }
@@ -567,7 +557,7 @@ pub unsafe fn blast_main_set_up(
     scale_factor: f64,
     lookup_segments: Option<&mut Option<Box<BlastSeqLoc>>>,
     mut mask: Option<&mut Option<Box<BlastMaskLoc>>>,
-    sbpp: *mut *mut BlastScoreBlk,
+    sbpp: &mut Option<Box<BlastScoreBlk>>,
     blast_message: &mut Vec<Blast_Message>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
@@ -654,7 +644,7 @@ pub unsafe fn blast_main_set_up(
         return status;
     }
 
-    status = (blast_setup_validate(query_info, *sbpp) != 0) as i16;
+    status = (blast_setup_validate(query_info, ptr(sbpp)) != 0) as i16;
     if status != 0 {
         if blast_message.is_empty() {
             blast_perror_ex(blast_message, status, Some(c"blast_setup.c"), 661, kBlastMessageNoContext);
@@ -929,7 +919,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     ext_params: &mut Option<Box<BlastExtensionParameters>>,
     hit_params: &mut Option<Box<BlastHitSavingParameters>>,
     eff_len_params: &mut Option<Box<BlastEffectiveLengthsParameters>>,
-    gap_align: *mut *mut BlastGapAlignStruct,
+    gap_align: &mut Option<Box<BlastGapAlignStruct>>,
 ) -> i16 {
     let mut status: i16 = 0;
     let max_subject_length: u32;

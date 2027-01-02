@@ -2,6 +2,9 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use crate::algo::blast::core::na_ungapped::blast_choose_na_extend;
+use crate::algo::blast::core::blast_nascan::blast_choose_nucleotide_scan_subject;
+use crate::algo::blast::core::blast_aascan::blast_choose_protein_scan_subject;
 use crate::algo::blast::core::mb_indexed_lookup::{T_MB_IdbCheckOid, T_MB_IdbGetResults, T_MB_IdxEndSearchIndication};
 use crate::algo::blast::core::c_array::free_box;
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, EBoneType, blast_aa_lookup_finalize, blast_aa_lookup_index_query, blast_aa_lookup_table_new, blast_compressed_aa_lookup_table_new, eBackbone, eSmallbone, rps_lookup_table_new};
@@ -26,9 +29,9 @@ use crate::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new;
 #[derive(Default)]
 pub struct LookupTableWrap {
     /// What kind of a lookup table it is?
-    pub lut_type: ELookupTableType,
-    /// Pointer to the actual lookup table structure
-    pub lut: *mut c_void,
+    lut_type: ELookupTableType,
+    /// Pointer to the actual lookup table structure, which this one owns; null if there is none
+    lut: *mut c_void,
     /// function used to retrieve hits
     /// from an indexed database
     pub read_indexed_db: T_MB_IdbGetResults,
@@ -45,10 +48,80 @@ pub struct LookupTableWrap {
     pub lookup_callback: T_Lookup_Callback,
 }
 
+/// A structure that `LookupTableWrap` can have
+///
+/// # Safety
+/// No two of them have a number in common.
+pub unsafe trait LookupTable {
+    /// Its values of `lut_type`
+    const TYPES: &'static [ELookupTableType];
+}
+
+macro_rules! LOOKUP_TABLES {
+    ($($table:ty: $($lut_type:ident)|+;)*) => { $(
+        // Safety: see the list below
+        unsafe impl LookupTable for $table {
+            const TYPES: &'static [ELookupTableType] = &[$($lut_type),+];
+        }
+    )* };
+}
+
+/* eIndexedMBLookupTable and eMixedMBLookupTable have none */
+LOOKUP_TABLES! {
+    BlastMBLookupTable: eMBLookupTable;
+    SPHIPatternSearchBlk: ePhiLookupTable | ePhiNaLookupTable;
+    BlastRPSLookupTable: eRPSLookupTable;
+    BlastSmallNaLookupTable: eSmallNaLookupTable;
+    BlastNaLookupTable: eNaLookupTable;
+    BlastNaHashLookupTable: eNaHashLookupTable;
+    BlastAaLookupTable: eAaLookupTable;
+    BlastCompressedAaLookupTable: eCompressedAaLookupTable;
+}
+
 impl LookupTableWrap {
+    /// # Safety
+    /// `lut` is null or a table for `lut_type` that came from a `Box`, and nothing else frees it.
+    pub fn from_raw(lut_type: ELookupTableType, lut: *mut c_void) -> Self {
+        LookupTableWrap { lut_type, lut, ..Default::default() }
+    }
+
+    pub fn lut_type(&self) -> ELookupTableType {
+        self.lut_type
+    }
+
+    /// The table, which has to be one of this kind
+    #[inline]
+    pub fn table<T: LookupTable>(&self) -> &T {
+        // Safety: that is the kind of table it has
+        unsafe { &*self.table_ptr() }
+    }
+
+    #[inline]
+    pub fn table_mut<T: LookupTable>(&mut self) -> &mut T {
+        // Safety: as for `table()`
+        unsafe { &mut *self.table_ptr() }
+    }
+
+    #[inline]
+    pub fn table_ptr<T: LookupTable>(&self) -> *mut T {
+        assert!(T::TYPES.contains(&self.lut_type) && !self.lut.is_null(), "another kind of lookup table");
+        self.lut.cast()
+    }
+
     /// The table for `lut_type`, null if there is none
-    fn set_table<T>(&mut self, lut: Option<Box<T>>) {
+    fn set_table<T: LookupTable>(&mut self, lut: Option<Box<T>>) {
+        assert!(T::TYPES.contains(&self.lut_type) && self.lut.is_null());
         self.lut = lut.map_or(null_mut(), Box::into_raw).cast();
+    }
+
+    /// Lengths in bases of a full word match and of a word in the table, for the tables of nucleotides
+    pub fn word_lengths(&self) -> (i32, i32) {
+        match self.lut_type {
+            eMBLookupTable => (self.table::<BlastMBLookupTable>().word_length, self.table::<BlastMBLookupTable>().lut_word_length),
+            eSmallNaLookupTable => (self.table::<BlastSmallNaLookupTable>().word_length, self.table::<BlastSmallNaLookupTable>().lut_word_length),
+            eNaHashLookupTable => (self.table::<BlastNaHashLookupTable>().word_length, self.table::<BlastNaHashLookupTable>().lut_word_length),
+            _ => (self.table::<BlastNaLookupTable>().word_length, self.table::<BlastNaLookupTable>().lut_word_length),
+        }
     }
 }
 
@@ -215,8 +288,9 @@ pub unsafe fn lookup_table_wrap_init_mt(
                         &*query_options,
                         lut_width,
                     ) as i16;
-                    lookup_wrap.set_table(lut);
-                    if status != 0 {
+                    if status == 0 {
+                        lookup_wrap.set_table(lut);
+                    } else {
                         lookup_wrap.lut_type = eNaLookupTable;
                         let mut lut = None;
                         status = blast_na_lookup_table_new(
@@ -285,58 +359,76 @@ pub unsafe fn lookup_table_wrap_init_mt(
         _ => {}
     } /* end switch */
 
+    /* The original chooses them at the beginning of a search, which several threads do with the same table */
+    if !lookup_wrap.lut.is_null() {
+        match lookup_wrap.lut_type {
+            eAaLookupTable | eCompressedAaLookupTable => blast_choose_protein_scan_subject(lookup_wrap),
+            eMBLookupTable | eSmallNaLookupTable | eNaLookupTable | eNaHashLookupTable => {
+                blast_choose_nucleotide_scan_subject(lookup_wrap);
+                blast_choose_na_extend(lookup_wrap);
+            }
+            _ => {}
+        }
+    }
+
     status
 }
 
 impl Drop for LookupTableWrap {
     fn drop(&mut self) {
-        // SAFETY: `lut` is null or what set_table() got, which was a table of this type
-        unsafe {
-            match self.lut_type {
-                eMBLookupTable => free_box::<BlastMBLookupTable>(self.lut.cast()),
-                ePhiLookupTable | ePhiNaLookupTable => free_box::<SPHIPatternSearchBlk>(self.lut.cast()),
-                eRPSLookupTable => free_box::<BlastRPSLookupTable>(self.lut.cast()),
-                eSmallNaLookupTable => free_box::<BlastSmallNaLookupTable>(self.lut.cast()),
-                eNaLookupTable => free_box::<BlastNaLookupTable>(self.lut.cast()),
-                eNaHashLookupTable => free_box::<BlastNaHashLookupTable>(self.lut.cast()),
-                eAaLookupTable => free_box::<BlastAaLookupTable>(self.lut.cast()),
-                eCompressedAaLookupTable => free_box::<BlastCompressedAaLookupTable>(self.lut.cast()),
-                /* eIndexedMBLookupTable and eMixedMBLookupTable have none */
-                _ => {}
+        /// The table, if it is one of this kind
+        ///
+        /// # Safety
+        /// Nobody uses it any more.
+        fn free_table<T: LookupTable>(wrap: &LookupTableWrap) {
+            if T::TYPES.contains(&wrap.lut_type) {
+                // Safety: it is from set_table() or as from_raw() requires
+                unsafe { free_box(wrap.lut.cast::<T>()) };
             }
+        }
+        // Safety: this was its owner
+        {
+            free_table::<BlastMBLookupTable>(self);
+            free_table::<SPHIPatternSearchBlk>(self);
+            free_table::<BlastRPSLookupTable>(self);
+            free_table::<BlastSmallNaLookupTable>(self);
+            free_table::<BlastNaLookupTable>(self);
+            free_table::<BlastNaHashLookupTable>(self);
+            free_table::<BlastAaLookupTable>(self);
+            free_table::<BlastCompressedAaLookupTable>(self);
         }
     }
 }
 
 /// Determine the size of the offsets arrays to be filled by
 /// the ScanSubject function.
-pub unsafe extern "C-unwind" fn get_offset_array_size(lookup: &LookupTableWrap) -> i32 {
+pub extern "C-unwind" fn get_offset_array_size(lookup: &LookupTableWrap) -> i32 {
     let offset_array_size: i32;
 
     match lookup.lut_type {
         eMBLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastMBLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + lookup.table::<BlastMBLookupTable>().longest_chain;
         }
         eAaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastAaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + lookup.table::<BlastAaLookupTable>().longest_chain;
         }
         eCompressedAaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastCompressedAaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + lookup.table::<BlastCompressedAaLookupTable>().longest_chain;
         }
         eSmallNaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastSmallNaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + lookup.table::<BlastSmallNaLookupTable>().longest_chain;
         }
         eNaLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastNaLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + lookup.table::<BlastNaLookupTable>().longest_chain;
         }
         eNaHashLookupTable => {
             offset_array_size =
-                OFFSET_ARRAY_SIZE + (*lookup.lut.cast::<BlastNaHashLookupTable>()).longest_chain;
+                OFFSET_ARRAY_SIZE + lookup.table::<BlastNaHashLookupTable>().longest_chain;
         }
         _ => {
             offset_array_size = OFFSET_ARRAY_SIZE;

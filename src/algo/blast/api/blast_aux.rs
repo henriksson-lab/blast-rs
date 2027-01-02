@@ -4,11 +4,9 @@
 use super::blast_exception::CBlastException;
 use super::blast_options_handle::{CBlastOptionsFactory, eAll};
 use super::blast_types::*;
-use crate::algo::blast::core::blast_hits::{BlastHSPResults, blast_hsp_results_free};
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_extend::*;
-use crate::algo::blast::core::blast_gapalign::*;
 use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
@@ -128,11 +126,9 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastHitSavingOptions, BlastHitSavingOptions, free_box;
     CPSIBlastOptions, PSIBlastOptions, free_box;
     CBlastDatabaseOptions, BlastDatabaseOptions, free_box;
-    CBlastScoreBlk, BlastScoreBlk, blast_score_blk_free;
+    CBlastScoreBlk, BlastScoreBlk, free_box;
     CBlastScoringOptions, BlastScoringOptions, free_box;
     CBlastEffectiveLengthsOptions, BlastEffectiveLengthsOptions, free_box;
-    CBlastGapAlignStruct, BlastGapAlignStruct, blast_gap_align_struct_free;
-    CBlastHSPResults, BlastHSPResults, blast_hsp_results_free;
     CBlastSeqSrc, BlastSeqSrc, free_box;
     CBlastSeqSrcIterator, BlastSeqSrcIterator, free_box;
     CBlastMaskLoc, BlastMaskLoc, free_box;

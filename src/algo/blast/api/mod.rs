@@ -5,7 +5,6 @@ pub mod blast_aux_priv;
 pub mod blast_dbindex;
 pub mod blast_exception;
 pub mod blast_memento_priv;
-pub mod blast_mtlock;
 pub mod blast_node;
 pub mod blast_objmgr_tools;
 pub mod blast_options;

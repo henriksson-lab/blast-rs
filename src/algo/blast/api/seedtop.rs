@@ -11,6 +11,7 @@ use super::local_db_adapter::CLocalDbAdapter;
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use super::sseqloc::SSeqLoc;
 use ncbi_toolkit::NCBI_THROW;
+use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::{NCBISTDAA_TO_AMINOACID, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_options::*;
@@ -103,7 +104,7 @@ pub struct CSeedTop {
     /// seedtop pattern
     m_Pattern: string,
     m_Lookup: CLookupTableWrap,
-    m_ScoreBlk: CBlastScoreBlk,
+    m_ScoreBlk: Option<Box<BlastScoreBlk>>,
     m_Units: Vec<SPatternUnit>,
 }
 
@@ -111,7 +112,7 @@ const m_Program: EBlastProgramType = eBlastTypePhiBlastp;
 
 impl CSeedTop {
     pub fn new(pattern: &string) -> Result<Self, CException> {
-        let mut r = CSeedTop { m_Pattern: pattern.clone(), m_Lookup: CLookupTableWrap::default(), m_ScoreBlk: CBlastScoreBlk::default(), m_Units: vec![] };
+        let mut r = CSeedTop { m_Pattern: pattern.clone(), m_Lookup: CLookupTableWrap::default(), m_ScoreBlk: None, m_Units: vec![] };
         r.x_parse_pattern()?;
         r.x_make_score_blk();
         r.x_make_lookup_table();
@@ -147,19 +148,19 @@ impl CSeedTop {
         let mut lookup = None;
         // Safety: the table of PHI-BLAST needs the pattern and the scores only
         unsafe {
-            lookup_table_wrap_init(null_mut(), &*ptr(&lookup_options), null(), None, &*self.m_ScoreBlk.get(), &mut lookup, null(), None, null_mut());
+            lookup_table_wrap_init(null_mut(), &*ptr(&lookup_options), null(), None, self.m_ScoreBlk.as_deref().unwrap(), &mut lookup, null(), None, null_mut());
             self.m_Lookup.reset(lookup.map_or(null_mut(), Box::into_raw));
         }
     }
 
-    fn x_make_score_blk(&self) {
+    fn x_make_score_blk(&mut self) {
         let mut score_options = None;
         blast_scoring_options_new(m_Program, &mut score_options);
         let mut msg = vec![];
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
             let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1).map_or(null_mut(), Box::into_raw));
-            blast_setup_score_blk_init(null_mut(), &*query_info.get(), ptr(&score_options), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, &mut msg, Some(blast_find_matrix_path));
+            blast_setup_score_blk_init(null_mut(), &*query_info.get(), ptr(&score_options), m_Program, &mut self.m_ScoreBlk, 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }
 

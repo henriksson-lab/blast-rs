@@ -8,6 +8,8 @@ use super::blast_setup::{blast_find_matrix_path, get_sentinel_byte};
 use super::cdd_pssm_input::IPssmInputCdd;
 use super::core_own::TAutoUint1Ptr;
 use super::pssm_input::*;
+use crate::algo::blast::core::blast_stat::BlastScoreBlk;
+use crate::algo::blast::api::core_ref::CCoreMut;
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::core::blast_message::Blast_Message;
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
@@ -47,7 +49,7 @@ enum EInput<'a> {
 pub struct CPssmEngine<'a> {
     m_PssmInput: EInput<'a>,
     /// Blast score block structure
-    m_ScoreBlk: CBlastScoreBlk,
+    m_ScoreBlk: Box<BlastScoreBlk>,
 }
 
 /// Performs validation on data provided before invoking the CORE PSSM engine. Should be called after
@@ -136,7 +138,7 @@ impl<'a> CPssmEngine<'a> {
 
     /// Runs the PSSM engine to compute the PSSM
     pub fn run(&mut self) -> Result<CPssmWithParameters, CException> {
-        let sbp = self.m_ScoreBlk.get();
+        let sbp: *mut BlastScoreBlk = &raw mut *self.m_ScoreBlk;
         fn check<T>(pssm: Result<T, i32>) -> Result<T, CException> {
             match pssm {
                 Ok(pssm) => Ok(pssm),
@@ -216,9 +218,8 @@ impl<'a> CPssmEngine<'a> {
 
     /// Set the ungapped statistical parameters of the score block, which are used to compute the PSSM
     pub fn set_ungapped_statistical_params(&mut self, ancillary_data: &CBlastAncillaryData) {
-        let Some(mut sbp) = self.m_ScoreBlk.view_mut() else {
-            return;
-        };
+        // Safety: the core made it
+        let mut sbp = unsafe { CCoreMut::new(&raw mut *self.m_ScoreBlk) }.expect("not null");
         let from = [ancillary_data.get_psi_ungapped_karlin_blk(), ancillary_data.get_psi_gapped_karlin_blk()];
         for (to, from) in sbp.psi_karlin_blks_mut().into_iter().zip(from) {
             if let (Some(to), Some(from)) = (to, from) {
@@ -231,7 +232,7 @@ impl<'a> CPssmEngine<'a> {
     }
 
     /// Initializes the BlastScoreBlk data member required to run the PSSM engine.
-    fn x_initialize_score_block(query: &[u8], matrix_name: &CStr, gap_existence: i32, gap_extension: i32) -> Result<CBlastScoreBlk, CException> {
+    fn x_initialize_score_block(query: &[u8], matrix_name: &CStr, gap_existence: i32, gap_extension: i32) -> Result<Box<BlastScoreBlk>, CException> {
         const kProgramType: u32 = eBlastTypePsiBlast;
         let mut opts = None;
         if blast_scoring_options_new(kProgramType, &mut opts) != 0 {
@@ -251,11 +252,11 @@ impl<'a> CPssmEngine<'a> {
         // Setup the query info structure
         let query_info = Self::x_initialize_query_info(query.len() as u32)?;
 
-        let retval = CBlastScoreBlk::default();
+        let mut retval = None;
         let mut errors = vec![];
         const kScaleFactor: f64 = 1.0;
         // Safety: the structures were made above
-        let status = unsafe { blast_setup_score_blk_init(query_blk.get(), &*query_info.get(), &*opts, kProgramType, retval.as_ptr(), kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
+        let status = unsafe { blast_setup_score_blk_init(query_blk.get(), &*query_info.get(), &*opts, kProgramType, &mut retval, kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
         if status != 0 {
             if !errors.is_empty() {
                 NCBI_THROW!(CBlastException, eCoreBlastError, s_message(&errors));
@@ -263,7 +264,7 @@ impl<'a> CPssmEngine<'a> {
             NCBI_THROW!(CBlastException, eCoreBlastError, "Unknown error when setting up BlastScoreBlk");
         }
 
-        Ok(retval)
+        Ok(retval.expect("the core made the structure"))
     }
 
     /// Convert the PSIMatrix structure into a CPssmWithParameters object

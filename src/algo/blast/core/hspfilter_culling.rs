@@ -1,9 +1,8 @@
 //! Port of `include/algo/blast/core/hspfilter_culling.h` and `src/algo/blast/core/hspfilter_culling.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::NUM_STRANDS;
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_sort_by_evalue, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_sort_by_evalue, blast_hsp_list_sort_by_score};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hit_list_new, blast_hit_list_sort_by_evalue, blast_hsp_list_new, blast_hsp_list_sort_by_evalue, blast_hsp_list_sort_by_score};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeFilter, BlastHSPWriter};
 use crate::algo::blast::core::blast_options::{BlastHSPCullingOptions, BlastHitSavingOptions};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn};
@@ -358,43 +357,25 @@ pub struct BlastHSPCullingData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe fn s_blast_hsp_culling_init(data: &mut BlastHSPCullingData, _results: &BlastHSPResults) -> i32 {
-    let cull_data: *mut BlastHSPCullingData = data;
-    (*cull_data).c_tree = Some(CArray::with_defaults((*cull_data).num_contexts as usize));
+pub fn s_blast_hsp_culling_init(data: &mut BlastHSPCullingData, _results: &BlastHSPResults) -> i32 {
+    data.c_tree = Some(CArray::with_defaults(data.num_contexts as usize));
     0
 }
 
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_results: *mut BlastHSPResults) -> i32 {
-    let mut cid: i32;
-    let mut qid: i32;
-    let mut sid: i32;
-    let mut id: i32;
-    let mut new_allocated: i32;
-    let cull_data: *mut BlastHSPCullingData = data;
-    let results: *mut BlastHSPResults = hsp_results.cast();
-    let params: BlastHSPCullingParams = **(&(*cull_data).params).as_ref().unwrap();
-    let mut c_tree = (*cull_data).c_tree.take().unwrap();
-    let mut hitlist: *mut BlastHitList;
-    let mut list: *mut BlastHSPList = core::ptr::null_mut();
-    let mut allocated: Boolean;
-    let mut best_evalue: f64;
-    let mut worst_evalue: f64;
-    let mut low_score: i32;
+pub fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_results: &mut BlastHSPResults) -> i32 {
+    let params: BlastHSPCullingParams = **data.params.as_ref().unwrap();
+    let mut c_tree = data.c_tree.take().unwrap();
     let k_start_value: i32 = 100;
 
     /* rip best hits off the best_list and put them to results */
-    cid = 0;
-    while cid < (*cull_data).num_contexts {
+    for cid in 0..data.num_contexts {
         if let Some(mut tree) = c_tree[cid as usize].take() {
-            qid = blast_get_query_index_from_context(cid, params.program);
-            if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
-                *(*results).hit_lists_ptr().offset(qid as isize) =
-                    blast_hit_list_new(params.prelim_hitlist_size);
-            }
-            hitlist = *(*results).hit_lists_ptr().offset(qid as isize);
+            let qid: i32 = blast_get_query_index_from_context(cid, params.program);
+            let hitlist = hsp_results.hit_lists_mut()[qid as usize]
+                .get_or_insert_with(|| blast_hit_list_new(params.prelim_hitlist_size));
 
             /* collapse the linked hsps tree into one list and free the tree */
             let mut cull_list = s_rip_hsp_off_c_tree(Some(&mut tree));
@@ -403,63 +384,52 @@ pub unsafe fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_resu
             /* insert hsp list into results */
             while let Some(p) = cull_list {
                 /* test to see if new hsplist has already been allocated */
-                allocated = FALSE;
-                sid = 0;
-                while sid < (*hitlist).hsplist_count {
-                    list = *(*hitlist).lists_ptr().offset(sid as isize);
-                    if p.sid == (*list).oid {
-                        allocated = TRUE;
-                        break;
-                    }
-                    sid += 1;
-                }
-                if allocated == 0 {
+                let sid = hitlist
+                    .lists()
+                    .iter()
+                    .position(|list| list.as_ref().unwrap().oid == p.sid)
+                    .unwrap_or(hitlist.hsplist_count as usize);
+                if sid == hitlist.hsplist_count as usize {
                     /* we must allocate a new hsplist*/
-                    list = blast_hsp_list_new(0);
-                    (*list).oid = p.sid;
-                    (*list).query_index = qid;
-                    if sid >= (*hitlist).hsplist_current {
+                    let mut list = blast_hsp_list_new(0);
+                    list.oid = p.sid;
+                    list.query_index = qid;
+                    if sid as i32 >= hitlist.hsplist_current {
                         /* we must increase the pool size as well */
-                        new_allocated = MAX(k_start_value, 2 * sid);
-                        (*hitlist).reallocate(new_allocated);
+                        hitlist.reallocate(MAX(k_start_value, 2 * sid as i32));
                     }
-                    *(*hitlist).lists_ptr().offset(sid as isize) = list;
-                    (*hitlist).hsplist_count += 1;
+                    hitlist.hsplist_count += 1;
+                    hitlist.lists_mut()[sid] = Some(list);
                 }
                 /* put the new hsp into the array */
-                id = (*list).hspcnt;
-                if id >= (*list).allocated {
+                let list = hitlist.lists_mut()[sid].as_mut().unwrap();
+                let id: i32 = list.hspcnt;
+                if id >= list.allocated {
                     /* we must increase the list size */
-                    new_allocated = 2 * id;
-                    (*list).reallocate(new_allocated);
+                    list.reallocate(2 * id);
                 }
-                *(*list).hsps_ptr().offset(id as isize) = Box::into_raw(p.hsp);
-                (*list).hspcnt += 1;
+                list.hspcnt += 1;
+                list.hsps_mut()[id as usize] = Some(p.hsp);
                 cull_list = p.next;
             }
 
             /* sort hsplist */
-            worst_evalue = 0.0;
-            low_score = INT4_MAX;
-            sid = 0;
-            while sid < (*hitlist).hsplist_count {
-                list = *(*hitlist).lists_ptr().offset(sid as isize);
-                best_evalue = INT4_MAX as f64;
-                id = 0;
-                while id < (*list).hspcnt {
-                    best_evalue = MIN((**(*list).hsps_ptr().offset(id as isize)).evalue, best_evalue);
-                    id += 1;
+            let mut worst_evalue: f64 = 0.0;
+            let mut low_score: i32 = INT4_MAX;
+            for list in hitlist.lists_mut() {
+                let list = list.as_mut().unwrap();
+                let mut best_evalue: f64 = INT4_MAX as f64;
+                for hsp in list.hsps() {
+                    best_evalue = MIN(hsp.as_ref().unwrap().evalue, best_evalue);
                 }
-                blast_hsp_list_sort_by_score(list.as_mut());
-                (*list).best_evalue = best_evalue;
+                blast_hsp_list_sort_by_score(Some(list));
+                list.best_evalue = best_evalue;
                 worst_evalue = MAX(worst_evalue, best_evalue);
-                low_score = MIN((**(*list).hsps_ptr().add(0)).score, low_score);
-                sid += 1;
+                low_score = MIN(list.hsps()[0].as_ref().unwrap().score, low_score);
             }
-            (*hitlist).worst_evalue = worst_evalue;
-            (*hitlist).low_score = low_score;
+            hitlist.worst_evalue = worst_evalue;
+            hitlist.low_score = low_score;
         }
-        cid += 1;
     }
     0
 }
@@ -470,12 +440,12 @@ pub unsafe fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_resu
 /// the culling function.
 /// @param data To store results to [in][out]
 /// @param hsplist Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: Option<&mut BlastHSPList>) -> i32 {
+pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: Option<Box<BlastHSPList>>) -> i32 {
     let cull_data = data;
     let params: BlastHSPCullingParams = **cull_data.params.as_ref().unwrap();
     let query_info = &*cull_data.query_info;
     let is_blastn = params.program == eBlastTypeBlastn;
-    let Some(hsp_list) = hsp_list else {
+    let Some(mut hsp_list) = hsp_list else {
         return 0;
     };
 
@@ -497,7 +467,7 @@ pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: 
     }
 
     /* now all good hits have moved to tree, we can remove hsp_list */
-    blast_hsp_list_free(hsp_list);
+    drop(hsp_list);
 
     0
 }
@@ -522,50 +492,22 @@ pub unsafe fn s_blast_hsp_culling_pipe_run(
     data: &mut BlastHSPCullingData,
     results: &mut BlastHSPResults,
 ) -> i32 {
-    let mut qid: i32;
-    let mut sid: i32;
-    let mut num_list: i32;
-    let mut hsp_list: *mut BlastHSPList = null_mut();
     s_blast_hsp_culling_init(data, &*results);
-    qid = 0;
-    while qid < results.num_queries {
-        if (*results.hit_lists_ptr().offset(qid as isize)).is_null() {
-            qid += 1;
-            continue;
+    for hit_list in results.hit_lists_mut().iter_mut().flatten() {
+        for hsp_list in hit_list.lists_mut() {
+            blast_hsp_list_sort_by_evalue(hsp_list.as_deref_mut());
+            let hsp_list = hsp_list.as_mut().unwrap();
+            hsp_list.best_evalue = hsp_list.hsps()[0].as_ref().unwrap().evalue;
         }
-        num_list = (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count;
-        sid = 0;
-        while sid < num_list {
-            hsp_list = *(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize);
-            blast_hsp_list_sort_by_evalue(hsp_list.as_mut());
-            (*hsp_list).best_evalue = (**(*hsp_list).hsps_ptr().add(0)).evalue;
-            sid += 1;
-        }
-        blast_hit_list_sort_by_evalue(*results.hit_lists_ptr().offset(qid as isize));
-        qid += 1;
+        blast_hit_list_sort_by_evalue(Some(hit_list));
     }
 
-    qid = 0;
-    while qid < results.num_queries {
-        if (*results.hit_lists_ptr().offset(qid as isize)).is_null() {
-            qid += 1;
-            continue;
+    for qid in 0..results.num_queries as usize {
+        if let Some(mut hit_list) = results.hit_lists_mut()[qid].take() {
+            for hsp_list in hit_list.lists_mut() {
+                s_blast_hsp_culling_run(data, hsp_list.take());
+            }
         }
-        num_list = (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count;
-        sid = 0;
-        while sid < num_list {
-            s_blast_hsp_culling_run(
-                data,
-                (*(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize)).as_mut(),
-            );
-            *(**results.hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize) =
-                null_mut();
-            sid += 1;
-        }
-        (**results.hit_lists_ptr().offset(qid as isize)).hsplist_count = 0;
-        blast_hit_list_free(*results.hit_lists_ptr().offset(qid as isize));
-        *results.hit_lists_ptr().offset(qid as isize) = null_mut();
-        qid += 1;
     }
     s_blast_hsp_culling_final(data, results);
     0

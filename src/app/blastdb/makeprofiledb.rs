@@ -945,33 +945,32 @@ impl CMakeProfileDBApp {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Failed to compress lookup table");
             } else {
                 // Change the lookup table format to match that of the legacy BLAST lookup table
-                let overflow = lut.overflow.cast::<i32>();
+                let (cells, overflow) = lut.bones_mut::<AaLookupBackboneCell>();
                 let mut header: BlastRPSLookupFileHeader = std::mem::zeroed();
                 header.magic_number = RPS_DATABASE_VERSION;
 
                 // for each lookup table cell
                 let mut cursor = 0i32;
-                for index in 0..lut.backbone_size {
-                    let cell = lut.thick_backbone.cast::<AaLookupBackboneCell>().offset(index as isize);
-                    if (*cell).num_used == 0 {
+                for cell in &mut *cells {
+                    if cell.num_used == 0 {
                         continue;
                     }
 
                     // The cell contains hits
 
-                    if (*cell).num_used <= RPS_HITS_PER_CELL {
+                    if cell.num_used <= RPS_HITS_PER_CELL {
                         // if 3 hits or less, just update each hit offset to point to the end of the word rather than the beginning
-                        for i in 0..(*cell).num_used as usize {
-                            (*cell).payload.entries[i] += BLAST_WORDSIZE_PROT - 1;
+                        for i in 0..cell.num_used as usize {
+                            cell.payload.entries[i] += BLAST_WORDSIZE_PROT - 1;
                         }
                     } else {
                         // if more than 3 hits, pack the first hit into the backbone, and its remaining hits (their offsets updated)
                         // into the overflow array, closing the gap that the first leaves
-                        let old_cursor = (*cell).payload.overflow_cursor;
-                        (*cell).payload.entries[0] = *overflow.offset(old_cursor as isize) + BLAST_WORDSIZE_PROT - 1;
-                        (*cell).payload.entries[1] = cursor.wrapping_mul(size_of::<i32>() as i32);
-                        for i in 1..(*cell).num_used {
-                            *overflow.offset(cursor as isize) = *overflow.offset((old_cursor + i) as isize) + BLAST_WORDSIZE_PROT - 1;
+                        let old_cursor = cell.payload.overflow_cursor;
+                        cell.payload.entries[0] = overflow[old_cursor as usize] + BLAST_WORDSIZE_PROT - 1;
+                        cell.payload.entries[1] = cursor.wrapping_mul(size_of::<i32>() as i32);
+                        for i in 1..cell.num_used {
+                            overflow[cursor as usize] = overflow[(old_cursor + i) as usize] + BLAST_WORDSIZE_PROT - 1;
                             cursor += 1;
                         }
                     }
@@ -988,16 +987,16 @@ impl CMakeProfileDBApp {
                 rps_db_info.lookup_file.write(&s_bytes(&header, 1));
 
                 // write the thick backbone
-                rps_db_info.lookup_file.write(&s_bytes(lut.thick_backbone.cast::<RPSBackboneCell>(), lut.backbone_size as usize));
+                rps_db_info.lookup_file.write(&s_bytes(cells.as_ptr(), cells.len()));
 
                 // write extra backbone cells
-                for _ in lut.backbone_size..RPS_NUM_LOOKUP_CELLS + 1 {
+                for _ in cells.len() as i32..RPS_NUM_LOOKUP_CELLS + 1 {
                     rps_db_info.lookup_file.write(&[0; size_of::<RPSBackboneCell>()]);
                 }
 
                 // write the new overflow array
                 if cursor > 0 {
-                    rps_db_info.lookup_file.write(&s_bytes(overflow, cursor as usize));
+                    rps_db_info.lookup_file.write(&s_bytes(overflow.as_ptr(), cursor as usize));
                 }
             }
 

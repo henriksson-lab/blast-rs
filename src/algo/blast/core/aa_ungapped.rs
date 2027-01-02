@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/aa_ungapped.h` and `src/algo/blast/core/aa_ungapped.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
 use crate::algo::blast::core::c_array::{array_ptr, ptr_mut};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, RPSBucket};
 use crate::algo::blast::core::blast_aascan::{TAaScanSubjectFunction, blast_rps_scan_subject};
@@ -158,7 +157,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
     ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
-    let lookup: *mut BlastRPSLookupTable;
+    let lookup: &BlastRPSLookupTable;
     let wordsize: i32;
     let mut i: i32;
     let mut j: i32;
@@ -192,7 +191,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
     diag_mask = (*diag).diag_mask;
     window = (*diag).window;
 
-    lookup = (*lookup_wrap).lut.cast();
+    lookup = lookup_wrap.table();
     wordsize = (*lookup).wordsize;
     last_offset = subject.length - wordsize;
 
@@ -372,13 +371,13 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     diag_mask = (*diag).diag_mask;
     window = (*diag).window;
 
-    if lookup_wrap.lut_type == eAaLookupTable {
-        let lookup: *mut BlastAaLookupTable = lookup_wrap.lut.cast();
+    if lookup_wrap.lut_type() == eAaLookupTable {
+        let lookup = lookup_wrap.table::<BlastAaLookupTable>();
         scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
         use_pssm = (*lookup).use_pssm;
     } else {
-        let lookup: *mut BlastCompressedAaLookupTable = lookup_wrap.lut.cast();
+        let lookup = lookup_wrap.table::<BlastCompressedAaLookupTable>();
         scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
     }
@@ -542,7 +541,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
     ungapped_hsps: &mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
-    let mut lookup: *mut BlastRPSLookupTable = null_mut();
+    let lookup: &BlastRPSLookupTable;
     let wordsize: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
@@ -571,7 +570,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
 
     diag_mask = (*diag).diag_mask;
 
-    lookup = (*lookup_wrap).lut.cast();
+    lookup = lookup_wrap.table();
     wordsize = (*lookup).wordsize;
     last_offset = subject.length - wordsize;
 
@@ -687,13 +686,13 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
 
     diag_mask = (*diag).diag_mask;
 
-    if lookup_wrap.lut_type == eAaLookupTable {
-        let lookup: *mut BlastAaLookupTable = lookup_wrap.lut.cast();
+    if lookup_wrap.lut_type() == eAaLookupTable {
+        let lookup = lookup_wrap.table::<BlastAaLookupTable>();
         scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
         use_pssm = (*lookup).use_pssm;
     } else {
-        let lookup: *mut BlastCompressedAaLookupTable = lookup_wrap.lut.cast();
+        let lookup = lookup_wrap.table::<BlastCompressedAaLookupTable>();
         scansub = (*lookup).scansub_callback;
         wordsize = (*lookup).word_length;
     }

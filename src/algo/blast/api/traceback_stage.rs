@@ -1,14 +1,15 @@
 //! algo/blast/api/traceback_stage: the traceback stage of a search, which computes the alignments.
 //!
 //! The original also sets OMP_WAIT_POLICY for its OpenMP threads, which has no meaning here.
-use super::blast_aux::{CBlastHSPResults, CSBlastProgress};
+use super::blast_aux::{CSBlastProgress};
 use super::blast_aux_priv::blast_build_search_result_set;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_options::CBlastOptions;
 use super::blast_results::{CSearchResultSet, TQueryIdVector};
 use super::blast_seqalign::local_blast_results2_seq_align;
-use crate::algo::blast::core::blast_hits::s_blast_hits_parameters_new;
+use crate::algo::blast::api::core_ref::CCoreMut;
+use crate::algo::blast::core::blast_hits::{BlastHSPResults, s_blast_hits_parameters_new};
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::CCoreRef;
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
@@ -159,18 +160,18 @@ impl CBlastTracebackSearch {
     }
 
     /// Run the traceback stage, without conversion of its results.
-    pub fn run_simple(&mut self) -> Result<CBlastHSPResults, CException> {
+    pub fn run_simple(&mut self) -> Result<Option<Box<BlastHSPResults>>, CException> {
         let mut internal_data = self.m_InternalData.borrow_mut();
         let memento = &self.m_OptsMemento;
         let mut phi_lookup_table: *mut SPHIPatternSearchBlk = null_mut();
-        let hsp_results = CBlastHSPResults::default();
+        let mut hsp_results = None;
         // Safety: this object keeps all these structures, and they are complete
         unsafe {
             // For PHI BLAST we need to pass the pattern search items structure to the traceback code
             if blast_program_is_phi_blast(memento.m_ProgramType) != 0 {
                 let num_patterns_db = deref(self.m_DBscanInfo.as_ref())?.m_NumPatOccurInDB;
                 debug_assert!(num_patterns_db != kNoPhiBlastPattern);
-                phi_lookup_table = (*deref(internal_data.m_LookupTable.as_ref())?.get_pointer()).lut.cast();
+                phi_lookup_table = (*deref(internal_data.m_LookupTable.as_ref())?.get_pointer()).table_ptr();
                 (*phi_lookup_table).num_patterns_db = num_patterns_db;
             } else {
                 internal_data.m_LookupTable = None;
@@ -186,7 +187,7 @@ impl CBlastTracebackSearch {
 
             let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get_pointer();
             let score_blk = deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer();
-            let hsp_stream = deref(internal_data.m_HspStream.as_ref())?.get_pointer();
+            let mut hsp_stream = s_hsp_stream(deref(internal_data.m_HspStream.as_ref())?);
             let progress = deref(internal_data.m_ProgressMonitor.as_ref())?.get();
             let status = catch_thrown(|| blast_run_traceback_search_with_interrupt(
                 memento.m_ProgramType,
@@ -200,10 +201,10 @@ impl CBlastTracebackSearch {
                 &*memento.m_DbOpts,
                 memento.m_PSIBlastOpts,
                 score_blk,
-                hsp_stream,
+                &mut hsp_stream,
                 internal_data.m_RpsData.as_ref().map_or(null(), |r| r.get()),
                 phi_lookup_table,
-                hsp_results.as_ptr(),
+                &mut hsp_results,
                 internal_data.m_FnInterrupt,
                 progress,
                 self.base.get_number_of_threads(),
@@ -227,7 +228,7 @@ impl CBlastTracebackSearch {
         let mut subj_masks = vec![];
         let program = self.m_OptsMemento.m_ProgramType;
         let aligns = local_blast_results2_seq_align(
-            hsp_results.view_mut(),
+            hsp_results.as_deref_mut().map(CCoreMut::from),
             &*qdata,
             &*self.m_SeqInfoSrc,
             program,

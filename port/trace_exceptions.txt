@@ -94,3 +94,14 @@ s_Heapify | last? | a place in the slice
 s_Heapify | base | a place in the slice
 s_Blast_HSPGetNumIdentitiesAndPositives | hsp | its counters are separate variables in the port, which the caller puts into the HSP afterwards; num_ident_ptr and the HSP of the caller are compared
 s_Blast_HSPGetOOFNumIdentitiesAndPositives | hsp | its counters are separate variables in the port, which the caller puts into the HSP afterwards; num_ident_ptr and the HSP of the caller are compared
+BlastChooseProteinScanSubject | function | the port chooses the functions when it makes the table, the original when a search begins. Seen through the calls of the function chosen
+BlastChooseNucleotideScanSubject | function | the port chooses the functions when it makes the table, the original when a search begins. Seen through the calls of the function chosen
+s_NaChooseScanSubject | function | called by BlastChooseNucleotideScanSubject()
+s_NaHashChooseScanSubject | function | called by BlastChooseNucleotideScanSubject()
+s_SmallNaChooseScanSubject | function | called by BlastChooseNucleotideScanSubject()
+s_MBChooseScanSubject | function | called by BlastChooseNucleotideScanSubject()
+BlastChooseNaExtend | function | the port chooses the functions when it makes the table, the original when a search begins. Seen through the calls of the function chosen
+Blast_HSPListSaveHSP | function | the port adds an HSP to the interval tree before the list takes it, the original afterwards. Compared directly in tests/diff_direct_hits.rs
+s_Blast_HSPListInsertHSPInHeap | function | called by Blast_HSPListSaveHSP()
+Blast_HSPStreamResultBatchReset | function | the port empties the batch where it takes the lists out of it. Compared directly in tests/diff_direct_hits.rs
+HSPChainFree | function | results that own their chains do not call it, and the original does. Called for lists of both sides in tests/diff_direct_hits.rs

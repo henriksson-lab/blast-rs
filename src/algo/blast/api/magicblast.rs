@@ -12,13 +12,14 @@ use super::magicblast_options::CMagicBlastOptionsHandle;
 use super::prelim_stage::CBlastPrelimSearch;
 use super::query_data::{ILocalQueryData, IQueryFactory};
 use super::setup_factory::{CRefInternalData, CThreadable};
+use crate::algo::blast::api::setup_factory::s_hsp_stream;
 use crate::algo::blast::core::blast_def::NUM_STRANDS;
 use crate::algo::blast::core::blast_encoding::BLASTNA_TO_IUPACNA;
 use crate::algo::blast::core::blast_hits::BlastHSP;
 use crate::algo::blast::core::blast_hspstream::blast_hsp_stream_mapping_close;
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, eFirstSegment, eLastSegment};
 use crate::algo::blast::core::jumper::MAPPER_SPLICE_SIGNAL;
-use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain, blast_mapping_results_free, blast_mapping_results_new};
+use crate::algo::blast::core::spliced_hits::{BlastMappingResults, ChainId, HSPChain, HSPChains};
 use ncbi_toolkit::corelib::ncbi_param::get_env;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
@@ -51,22 +52,6 @@ pub struct CMagicBlast {
     m_BtopSpliceSignals: bool,
 }
 
-/// `CStructWrapper<BlastMappingResults>`
-struct SMappingResults(*mut BlastMappingResults);
-
-impl Drop for SMappingResults {
-    fn drop(&mut self) {
-        unsafe { blast_mapping_results_free(self.0) };
-    }
-}
-
-impl SMappingResults {
-    fn view(&self) -> Result<CCoreRef<'_, BlastMappingResults>, CException> {
-        // Safety: this object owns the structure
-        deref(unsafe { CCoreRef::new(self.0) })
-    }
-}
-
 impl CMagicBlast {
     /// Constructor to map short reads as queries to a genome as BLAST database
     pub fn new(query_factory: Arc<dyn IQueryFactory>, blastdb: Rc<CLocalDbAdapter>, options: &CMagicBlastOptionsHandle) -> Self {
@@ -95,10 +80,10 @@ impl CMagicBlast {
     }
 
     /// Closes the HSP stream and creates the internal results structure
-    fn x_close_stream(&self) -> Result<SMappingResults, CException> {
-        let results = SMappingResults(blast_mapping_results_new());
+    fn x_close_stream(&self) -> Result<BlastMappingResults, CException> {
+        let mut results = BlastMappingResults::default();
         let internal_data = deref(self.m_InternalData.as_ref())?.borrow();
-        unsafe { blast_hsp_stream_mapping_close(deref(internal_data.m_HspStream.as_ref())?.get_pointer(), &mut *results.0) };
+        blast_hsp_stream_mapping_close(&mut s_hsp_stream(deref(internal_data.m_HspStream.as_ref())?), &mut results);
         Ok(results)
     }
 
@@ -107,14 +92,14 @@ impl CMagicBlast {
         self.x_run()?;
         let results = self.x_close_stream()?;
         // build and return results
-        self.x_build_seq_align_set(results.view()?)
+        self.x_build_seq_align_set(&results)
     }
 
     pub fn run_ex(&mut self) -> Result<CMagicBlastResultSet, CException> {
         self.x_run()?;
         let results = self.x_close_stream()?;
         // build and return results
-        self.x_build_result_set(results.view()?)
+        self.x_build_result_set(&results)
     }
 
     fn x_run(&mut self) -> Result<i32, CException> {
@@ -136,21 +121,20 @@ impl CMagicBlast {
     }
 
     /// Create results
-    fn x_create_seq_align_set(chains: Option<CCoreRef<HSPChain>>, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: CCoreRef<BlastQueryInfo>, btop_splice_signals: bool) -> Result<CSeq_align_set, CException> {
+    fn x_create_seq_align_set(chains: &HSPChains, first: Option<ChainId>, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: CCoreRef<BlastQueryInfo>, btop_splice_signals: bool) -> Result<CSeq_align_set, CException> {
         let mut seq_aligns = CSeq_align_set::default();
 
         // single spliced alignment
-        let mut chain = chains;
-        while let Some(this) = chain {
-            chain = this.next();
+        for (_, this) in chains.list(first) {
+            let pair = this.pair.map(|pair| &chains[pair]);
 
             // mate pairs are processed together when the first one is encountered, so skip the second of the pair
-            if this.pair().is_some_and(|pair| this.context > pair.context) {
+            if pair.is_some_and(|pair| this.context > pair.context) {
                 continue;
             }
 
             // pairs are reported as disc seg alignment composed of two spliced segs
-            let align = if let Some(pair) = this.pair() {
+            let align = if let Some(pair) = pair {
                 let disc = vec![
                     Arc::new(s_create_seq_align(this, qdata, seqinfo_src, query_info, btop_splice_signals)?),
                     Arc::new(s_create_seq_align(pair, qdata, seqinfo_src, query_info, btop_splice_signals)?),
@@ -170,27 +154,26 @@ impl CMagicBlast {
         deref(unsafe { CCoreRef::new(deref(self.m_InternalData.as_ref())?.borrow().m_QueryInfo) })
     }
 
-    fn x_build_seq_align_set(&self, results: CCoreRef<BlastMappingResults>) -> Result<CSeq_align_set, CException> {
+    fn x_build_seq_align_set(&self, results: &BlastMappingResults) -> Result<CSeq_align_set, CException> {
         let query_data = self.m_Queries.make_local_query_data(&self.m_Options)?;
         let query_info = self.x_query_info()?;
         let seqinfo_src = self.m_LocalDbAdapter.make_seq_info_src()?;
-        debug_assert!(results.num_queries as usize == query_data.get_num_queries());
+        debug_assert!(results.chain_array.len() == query_data.get_num_queries());
 
         let mut retval = CSeq_align_set::default();
-        for chains in results.chains() {
-            let mut seq_aligns = Self::x_create_seq_align_set(chains, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
+        for &first in &results.chain_array {
+            let mut seq_aligns = Self::x_create_seq_align_set(&results.chains, first, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
             retval.append(&mut seq_aligns);
         }
         Ok(retval)
     }
 
-    fn x_build_result_set(&self, results: CCoreRef<BlastMappingResults>) -> Result<CMagicBlastResultSet, CException> {
+    fn x_build_result_set(&self, results: &BlastMappingResults) -> Result<CMagicBlastResultSet, CException> {
         let query_data = self.m_Queries.make_local_query_data(&self.m_Options)?;
         let seqinfo_src = self.m_LocalDbAdapter.make_seq_info_src()?;
 
         let query_info = self.x_query_info()?;
-        let num_queries = results.num_queries as usize;
-        let all_chains: Vec<_> = results.chains().collect();
+        let num_queries = results.chain_array.len();
         debug_assert!(num_queries == query_data.get_num_queries());
         let context = |index: usize| &query_info.contexts()[index * NUM_STRANDS as usize];
         let id = |index: usize| -> Result<CSeq_id, CException> { deref(query_data.get_seq_loc(index)?.get_id()).cloned() };
@@ -202,9 +185,9 @@ impl CMagicBlast {
 
         let mut index = 0;
         while index < num_queries {
-            let chains = all_chains[index];
+            let first = results.chain_array[index];
             let query_id = id(index)?;
-            let mut aligns = Self::x_create_seq_align_set(chains, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
+            let mut aligns = Self::x_create_seq_align_set(&results.chains, first, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
             let query_length = context(index).query_length;
 
             let res = if context(index).segment_flags == eFirstSegment as i32 {
@@ -212,8 +195,8 @@ impl CMagicBlast {
                 let mate_id = id(index + 1)?;
                 let mate_length = context(index + 1).query_length;
 
-                let chains = all_chains[index + 1];
-                let mut mate_aligns = Self::x_create_seq_align_set(chains, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
+                let first = results.chain_array[index + 1];
+                let mut mate_aligns = Self::x_create_seq_align_set(&results.chains, first, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
                 aligns.append(&mut mate_aligns);
 
                 // sort results so that pairs go first
@@ -329,7 +312,7 @@ fn s_compute_btop_and_identity(hsps: &[CCoreRef<BlastHSP>], btop: &mut string, m
     num_identical.wrapping_mul(100) as f64 / len as f64
 }
 
-fn s_create_seq_align(chain: CCoreRef<HSPChain>, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: CCoreRef<BlastQueryInfo>, btop_splice_signals: bool) -> Result<CSeq_align, CException> {
+fn s_create_seq_align(chain: &HSPChain, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: CCoreRef<BlastQueryInfo>, btop_splice_signals: bool) -> Result<CSeq_align, CException> {
     let query_index = chain.context as usize / NUM_STRANDS as usize;
     let query_loc: Arc<CSeq_loc> = qdata.get_seq_loc(query_index)?;
     let query_id = deref(query_loc.get_id())?;
@@ -337,7 +320,7 @@ fn s_create_seq_align(chain: CCoreRef<HSPChain>, qdata: &dyn ILocalQueryData, se
 
     let (subject_id, _subj_length) = get_sequence_length_and_id_ranked(seqinfo_src, chain.oid, CSeq_id::blast_score)?;
 
-    let hsps: Vec<_> = chain.hsps().collect();
+    let hsps: Vec<_> = chain.hits().map(CCoreRef::from).collect();
     let mut spliced = CSpliced_seg::default();
     make_spliced_seg(&mut spliced, query_id, deref(subject_id.as_ref())?, query_length, &hsps);
     let mut align = CSeq_align { type_: CSeq_align::eType_partial, dim: Some(2), segs: CSeq_align_C_Segs::e_Spliced(Box::new(spliced)), ..Default::default() };

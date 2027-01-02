@@ -2,12 +2,12 @@
 
 use core::slice::from_raw_parts;
 use core::ptr::null_mut;
-use ncbi_toolkit::c_compat::{qsort_array, qsort_slice};
+use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hsp_clone, blast_hsp_list_free};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hsp_clone};
 use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions, MAGICBLAST_MAX_INSERT_SIZE_NONSPLICED, MAGICBLAST_MAX_INSERT_SIZE_SPLICED};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
@@ -15,7 +15,7 @@ use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, eFirstSegment};
 use crate::algo::blast::core::gapinfo::{eGapAlignDel, eGapAlignIns, eGapAlignSub};
 use crate::algo::blast::core::jumper::{JUMP, JUMPER_DELETION, JUMPER_INSERTION, JumperEdit, JumperOpType, MAPPER_ADAPTER, MAPPER_EXON, MAPPER_POLY_A, MAPPER_SPLICE_SIGNAL, gap_edit_script_combine, get_cutoff_score, jumper_edits_block_combine, jumper_extend_right_with_traceback, jumper_find_edits, jumper_gap_align_new, jumper_prelim_edit_block_add, jumper_prelim_edit_block_to_gap_edit_script};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, SIGN, TRUE};
-use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain, HSPContainer, clone_chain, hsp_chain_free, hsp_chain_new, hsp_container_new};
+use crate::algo::blast::core::spliced_hits::{BlastMappingResults, ChainId, HSPChain, HSPChains, HSPContainer, clone_chain, hsp_chain_free, hsp_chain_new, hsp_container_new};
 
 // ===== include/algo/blast/core/hspfilter_mapper.h =====
 
@@ -68,13 +68,14 @@ pub const PAIR_PARALLEL: i32 = 2;
 
 pub const PAIR_NONE: i32 = 3;
 
-pub unsafe extern "C-unwind" fn s_get_chain_score(chain: Option<&HSPChain>) -> i32 {
+pub fn s_get_chain_score(chains: &HSPChains, chain: Option<ChainId>) -> i32 {
     let Some(chain) = chain else {
         return 0;
     };
+    let chain = &chains[chain];
 
-    if !chain.pair.is_null() {
-        return chain.score + (*chain.pair).score;
+    if let Some(pair) = chain.pair {
+        return chain.score + chains[pair].score;
     } else {
         return chain.score;
     }
@@ -82,67 +83,56 @@ pub unsafe extern "C-unwind" fn s_get_chain_score(chain: Option<&HSPChain>) -> i
 
 /// Insert a single chain into the list so that the list is sorted in decending
 /// order of chain scores.
-pub unsafe extern "C-unwind" fn s_hsp_chain_list_insert_one_old(
-    list: *mut *mut HSPChain,
-    mut chain: *mut HSPChain,
+pub fn s_hsp_chain_list_insert_one_old(
+    chains: &mut HSPChains,
+    list: &mut Option<ChainId>,
+    chain: ChainId,
     check_for_duplicates: Boolean,
 ) -> i32 {
-    let mut ch: *mut HSPChain = null_mut();
-
-    if list.is_null() || chain.is_null() {
-        return -1;
-    }
-    debug_assert!((*chain).next.is_null());
-
-    if (*list).is_null() {
-        *list = chain;
-        return 0;
-    }
-
-    ch = *list;
-    if (*ch).score < (*chain).score {
-        (*chain).next = ch;
-        *list = chain;
-        return 0;
-    }
-
     /* check for duplicate chain: the new chains may be the same as already
     saved; this may come from writing HSPs to HSP stream for each chunk */
-    if check_for_duplicates != 0
-        && (*ch).oid == (*chain).oid
-        && (*ch).score == (*chain).score
-        && (*ch).first().query.frame == (*chain).first().query.frame
-        && (*ch).first().subject.offset == (*chain).first().subject.offset
-    {
-        (*chain).next = null_mut();
-        chain = hsp_chain_free(chain);
+    let is_duplicate = |a: &HSPChain, b: &HSPChain| {
+        check_for_duplicates != 0
+            && a.oid == b.oid
+            && a.score == b.score
+            && a.first().query.frame == b.first().query.frame
+            && a.first().subject.offset == b.first().subject.offset
+    };
+    debug_assert!(chains[chain].next.is_none());
+
+    let Some(mut ch) = *list else {
+        *list = Some(chain);
+        return 0;
+    };
+
+    if chains[ch].score < chains[chain].score {
+        chains[chain].next = Some(ch);
+        *list = Some(chain);
         return 0;
     }
 
-    while !(*ch).next.is_null() && (*(*ch).next).score >= (*chain).score {
-        /* check for duplicate chain: the new chains may be the same as already
-        saved; this may come from writing HSPs to HSP stream for each chunk */
-        if check_for_duplicates != 0
-            && (*(*ch).next).oid == (*chain).oid
-            && (*(*ch).next).score == (*chain).score
-            && (*(*ch).next).first().query.frame == (*chain).first().query.frame
-            && (*(*ch).next).first().subject.offset == (*chain).first().subject.offset
-        {
-            (*chain).next = null_mut();
-            chain = hsp_chain_free(chain);
+    if is_duplicate(&chains[ch], &chains[chain]) {
+        hsp_chain_free(chains, Some(chain));
+        return 0;
+    }
+
+    while let Some(next) = chains[ch].next
+        && chains[next].score >= chains[chain].score
+    {
+        if is_duplicate(&chains[next], &chains[chain]) {
+            hsp_chain_free(chains, Some(chain));
             return 0;
         }
 
-        ch = (*ch).next;
+        ch = next;
     }
-    debug_assert!(!ch.is_null());
-    (*chain).next = (*ch).next;
-    (*ch).next = chain;
+    chains[chain].next = chains[ch].next;
+    chains[ch].next = Some(chain);
 
     0
 }
 
-pub extern "C-unwind" fn s_test_cutoffs(
+pub fn s_test_cutoffs(
     chain: Option<&HSPChain>,
     cutoff_score: i32,
     cutoff_edit_dist: i32,
@@ -178,145 +168,127 @@ pub extern "C-unwind" fn s_test_cutoffs(
 
 /// Compare the best scoring chains in the list and the new chain and leave
 /// only the best scoring chains in the list
-pub unsafe extern "C-unwind" fn s_hsp_chain_list_insert_one(
-    list: *mut *mut HSPChain,
-    mut chain: *mut HSPChain,
+pub fn s_hsp_chain_list_insert_one(
+    chains: &mut HSPChains,
+    list: &mut Option<ChainId>,
+    chain: ChainId,
     check_for_duplicates: Boolean,
 ) -> i32 {
     let list_score: i32;
     let chain_score: i32;
 
-    if list.is_null() || chain.is_null() {
-        return -1;
-    }
-
-    if (*list).is_null() {
-        *list = chain;
+    let Some(mut ch) = *list else {
+        *list = Some(chain);
         return 0;
-    }
+    };
 
-    list_score = s_get_chain_score((*list).as_ref());
-    chain_score = s_get_chain_score(chain.as_ref());
+    list_score = s_get_chain_score(chains, *list);
+    chain_score = s_get_chain_score(chains, Some(chain));
 
     if list_score > chain_score {
         /* delete the new chain */
-        hsp_chain_free(chain);
+        hsp_chain_free(chains, Some(chain));
     } else if list_score < chain_score {
         /* clear list */
-        hsp_chain_free(*list);
-        *list = chain;
+        hsp_chain_free(chains, *list);
+        *list = Some(chain);
     } else {
         /* add to list */
-        let mut ch: *mut HSPChain = *list;
 
         /* check for duplicate chain: the new chains may be the same as already
         saved; this may come from writing HSPs to HSP stream for each chunk */
-        if check_for_duplicates != 0
-            && (*ch).oid == (*chain).oid
-            && (*ch).score == (*chain).score
-            && (*ch).first().query.frame == (*chain).first().query.frame
-            && (*ch).first().subject.offset == (*chain).first().subject.offset
-        {
-            (*chain).next = null_mut();
-            chain = hsp_chain_free(chain);
+        let is_duplicate = |a: &HSPChain, b: &HSPChain| {
+            check_for_duplicates != 0
+                && a.oid == b.oid
+                && a.score == b.score
+                && a.first().query.frame == b.first().query.frame
+                && a.first().subject.offset == b.first().subject.offset
+        };
+        if is_duplicate(&chains[ch], &chains[chain]) {
+            hsp_chain_free(chains, Some(chain));
             return 0;
         }
 
-        while !(*ch).next.is_null() && (*(*ch).next).score >= (*chain).score {
-            /* check for duplicate chain: the new chains may be the same as already
-            saved; this may come from writing HSPs to HSP stream for each chunk */
-            if check_for_duplicates != 0
-                && (*(*ch).next).oid == (*chain).oid
-                && (*(*ch).next).score == (*chain).score
-                && (*(*ch).next).first().query.frame == (*chain).first().query.frame
-                && (*(*ch).next).first().subject.offset == (*chain).first().subject.offset
-            {
-                (*chain).next = null_mut();
-                chain = hsp_chain_free(chain);
+        while let Some(next) = chains[ch].next
+            && chains[next].score >= chains[chain].score
+        {
+            if is_duplicate(&chains[next], &chains[chain]) {
+                hsp_chain_free(chains, Some(chain));
                 return 0;
             }
 
-            ch = (*ch).next;
+            ch = next;
         }
 
-        while !(*ch).next.is_null() {
-            ch = (*ch).next;
+        while let Some(next) = chains[ch].next {
+            ch = next;
         }
-        (*ch).next = chain;
+        chains[ch].next = Some(chain);
     }
     0
 }
 
 /// Insert chains into the list so that only the best scoring chains are in
 /// the list,
-pub unsafe extern "C-unwind" fn hsp_chain_list_insert(
-    list: *mut *mut HSPChain,
-    chain: *mut *mut HSPChain,
+pub fn hsp_chain_list_insert(
+    chains: &mut HSPChains,
+    list: &mut Option<ChainId>,
+    chain: &mut Option<ChainId>,
     cutoff_score: i32,
     _cutoff_edit_dist: i32,
     check_for_duplicates: Boolean,
 ) -> i32 {
-    let mut ch: *mut HSPChain = null_mut();
     let mut status: i32 = 0;
 
-    if list.is_null() || chain.is_null() {
-        return -1;
-    }
-
-    ch = *chain;
-    while !ch.is_null() {
-        let next: *mut HSPChain = (*ch).next;
-        (*ch).next = null_mut();
+    while let Some(ch) = *chain {
+        *chain = chains[ch].next.take();
         /* for s_FindBestPairs() */
         /* FIXME: this list insertion should be handled in s_FindBestPairs */
         if cutoff_score <= 0 {
-            status = s_hsp_chain_list_insert_one_old(list, ch, check_for_duplicates);
-        } else if (*ch).score >= cutoff_score {
-            status = s_hsp_chain_list_insert_one(list, ch, check_for_duplicates);
+            status = s_hsp_chain_list_insert_one_old(chains, list, ch, check_for_duplicates);
+        } else if chains[ch].score >= cutoff_score {
+            status = s_hsp_chain_list_insert_one(chains, list, ch, check_for_duplicates);
         } else {
-            hsp_chain_free(ch);
+            hsp_chain_free(chains, Some(ch));
         }
         if status != 0 {
             return status;
         }
-        ch = next;
     }
 
-    *chain = null_mut();
     0
 }
 
 /// Remove from the list chains with scores lower than the best one by at least
 /// the given margin. The list must be sorted in descending order of scores.
-pub unsafe extern "C-unwind" fn hsp_chain_list_trim(list: Option<&mut HSPChain>, margin: i32) -> i32 {
-    let mut ch: *mut HSPChain = null_mut();
-    let best_score: i32;
-
+pub fn hsp_chain_list_trim(chains: &mut HSPChains, list: Option<ChainId>, margin: i32) -> i32 {
     let Some(list) = list else {
         return -1;
     };
 
-    best_score = list.score;
-    ch = list;
-    while !(*ch).next.is_null() && best_score - (*(*ch).next).score <= margin {
-        debug_assert!(best_score - (*(*ch).next).score >= 0);
-        ch = (*ch).next;
+    let best_score: i32 = chains[list].score;
+    let mut ch = list;
+    while let Some(next) = chains[ch].next
+        && best_score - chains[next].score <= margin
+    {
+        debug_assert!(best_score - chains[next].score >= 0);
+        ch = next;
     }
-    debug_assert!(!ch.is_null());
 
-    (*ch).next = hsp_chain_free((*ch).next);
+    let rest = chains[ch].next.take();
+    hsp_chain_free(chains, rest);
 
     0
 }
 
 /// Test that all pointers in the chain are set
-pub unsafe extern "C-unwind" fn s_test_chains(mut chain: *mut HSPChain) -> Boolean {
-    debug_assert!(!chain.is_null());
-    while !chain.is_null() {
-        debug_assert!((*chain).hsps.is_some());
+pub fn s_test_chains(chains: &HSPChains, chain: Option<ChainId>) -> Boolean {
+    debug_assert!(chain.is_some());
+    for (_, chain) in chains.list(chain) {
+        debug_assert!(chain.hsps.is_some());
         let mut prev: Option<&BlastHSP> = None;
-        for (i, hsp) in (*chain).hits().enumerate() {
-            debug_assert!(hsp.context == (*chain).context);
+        for (i, hsp) in chain.hits().enumerate() {
+            debug_assert!(hsp.context == chain.context);
 
             debug_assert!(
                 hsp.gaps().size() > 1
@@ -330,7 +302,6 @@ pub unsafe extern "C-unwind" fn s_test_chains(mut chain: *mut HSPChain) -> Boole
             }
             prev = Some(hsp);
         }
-        chain = (*chain).next;
     }
 
     TRUE
@@ -346,31 +317,23 @@ pub struct BlastHSPMapperData {
     /// information about queries
     pub query_info: *mut BlastQueryInfo,
     /// HSP chains are stored here
-    pub saved_chains: Option<CArray<*mut HSPChain>>,
-}
-
-impl Drop for BlastHSPMapperData {
-    fn drop(&mut self) {
-        for &chain in self.saved_chains.iter().flat_map(|chains| chains.iter()) {
-            // Safety: these are the chains that no results own
-            unsafe { hsp_chain_free(chain) };
-        }
-    }
+    pub saved_chains: Option<BlastMappingResults>,
 }
 
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe fn s_blast_hsp_mapper_paired_init(data: &mut BlastHSPMapperData, results: *mut BlastHSPResults) -> i32 {
-    let spl_data: *mut BlastHSPMapperData = data;
-    let r: *mut BlastHSPResults = results.cast();
-    (*spl_data).saved_chains = Some(CArray::new(null_mut(), (*r).num_queries as usize));
+pub fn s_blast_hsp_mapper_paired_init(data: &mut BlastHSPMapperData, results: &BlastHSPResults) -> i32 {
+    data.saved_chains = Some(BlastMappingResults {
+        chain_array: vec![None; results.num_queries as usize],
+        chains: HSPChains::default(),
+    });
 
     0
 }
 
 /// Get subject start position
-pub extern "C-unwind" fn s_find_fragment_start(chain: &HSPChain) -> i32 {
+pub fn s_find_fragment_start(chain: &HSPChain) -> i32 {
 
     let first = chain.first();
     if first.query.frame > 0 {
@@ -549,7 +512,7 @@ pub unsafe extern "C-unwind" fn s_get_overlap_cost(
 }
 
 /// Compute chain score
-pub extern "C-unwind" fn s_compute_chain_score(
+pub fn s_compute_chain_score(
     chain: Option<&mut HSPChain>,
     score_options: Option<&ScoringOptions>,
     _query_len: i32,
@@ -919,69 +882,64 @@ pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
 
 /// Set adapter position in the chain and trim alignments that span beyond
 /// adapter start position
-pub unsafe extern "C-unwind" fn s_set_adapter(
-    chains_ptr: *mut *mut HSPChain,
+pub unsafe fn s_set_adapter(
+    chains: &mut HSPChains,
+    chains_ptr: &mut Option<ChainId>,
     adapter_pos: i32,
     query: *const u8,
     query_len: i32,
     scores: &ScoringOptions,
 ) -> i16 {
-    let mut head: *mut HSPChain = null_mut();
-    let mut chain: *mut HSPChain = null_mut();
     let k_min_adapter_len: i32 = 3;
 
-    if chains_ptr.is_null() || (*chains_ptr).is_null() || adapter_pos < 0 {
+    if chains_ptr.is_none() || adapter_pos < 0 {
         return -1;
     }
 
-    head = *chains_ptr;
-    chain = *chains_ptr;
+    let mut head = *chains_ptr;
+    let mut next_chain = *chains_ptr;
+    /* the one before, which stays */
+    let mut prev: Option<ChainId> = None;
     /* iterate over chains */
-    while !chain.is_null() {
-        let positive = (*chain).first().query.frame > 0;
+    while let Some(id) = next_chain {
+        let chain = &mut chains[id];
+        next_chain = chain.next;
+        let positive = chain.first().query.frame > 0;
 
         /* check the 3' alignment extent on the query and skip this chain
         if the query is covered almost to the end */
         if if positive {
             /* for positive strand, check the last query position */
-            query_len - (*chain).last().query.end < k_min_adapter_len
+            query_len - chain.last().query.end < k_min_adapter_len
         } else {
             /* for negative strand, check the first query position */
-            (*chain).first().query.offset < k_min_adapter_len
+            chain.first().query.offset < k_min_adapter_len
         } {
-            chain = (*chain).next;
+            prev = Some(id);
             continue;
         }
 
         /* set adapter start position in the chain */
-        (*chain).adapter = adapter_pos;
+        chain.adapter = adapter_pos;
 
         /* Trim alignment that covers part of the adapter */
         /* for query on the positive strand */
         if positive {
             /* if all HSPs are behind the adapter, delete this chain;
             we require that HSP without adapter is at least 5 bases long */
-            if (*chain).first().query.offset >= adapter_pos - 5 {
-                let mut prev: *mut HSPChain = head;
-                let next: *mut HSPChain = (*chain).next;
-                while !prev.is_null() && (*prev).next != chain {
-                    prev = (*prev).next;
-                }
-
-                (*chain).next = null_mut();
-                hsp_chain_free(chain);
-                chain = next;
-                if !prev.is_null() {
-                    (*prev).next = next;
-                } else {
-                    head = chain;
+            if chain.first().query.offset >= adapter_pos - 5 {
+                chain.next = None;
+                hsp_chain_free(chains, Some(id));
+                match prev {
+                    Some(prev) => chains[prev].next = next_chain,
+                    None => head = next_chain,
                 }
 
                 continue;
             }
 
             /* find the first HSP with end position after adapter */
-            let mut h = &mut (*chain).hsps;
+            let mut h = &mut chain.hsps;
             while h.as_ref().is_some_and(|h| h.hsp().query.end <= adapter_pos) {
                 h = &mut h.as_mut().unwrap().next;
             }
@@ -1004,7 +962,7 @@ pub unsafe extern "C-unwind" fn s_set_adapter(
                         scores.gap_extend,
                         query,
                     );
-                    (*chain).score += hsp.score - old_score;
+                    chain.score += hsp.score - old_score;
 
                     /* remove HSPs after h as they are past the adapter */
                     found.next = None;
@@ -1014,11 +972,11 @@ pub unsafe extern "C-unwind" fn s_set_adapter(
                 }
 
                 /* compute the new chain score */
-                (*chain).score = s_compute_chain_score(chain.as_mut(), Some(scores), query_len, FALSE);
+                chain.score = s_compute_chain_score(Some(chain), Some(scores), query_len, FALSE);
             }
 
             /* mark adapter in the HSPs */
-            let mapping = (*chain).last_mut().mapping_mut();
+            let mapping = chain.last_mut().mapping_mut();
             mapping.right_edge |= MAPPER_ADAPTER as u8;
             mapping.right_edge |= MAPPER_EXON as u8;
         } else {
@@ -1026,24 +984,16 @@ pub unsafe extern "C-unwind" fn s_set_adapter(
             let pos_minus: i32 = query_len - adapter_pos - 1;
             /* find the first HSP with end position after adapter;
             we require that HSP without adapter is at least 5 bases long */
-            let before = (*chain).hits().take_while(|hsp| hsp.query.end <= pos_minus + 5).count();
+            let before = chain.hits().take_while(|hsp| hsp.query.end <= pos_minus + 5).count();
 
             /* if all HSPs are before the adapter, delete this chain */
-            if before == (*chain).hits().count() {
+            if before == chain.hits().count() {
                 /* remove chain */
-                let mut prev: *mut HSPChain = head;
-                let next: *mut HSPChain = (*chain).next;
-                while !prev.is_null() && (*prev).next != chain {
-                    prev = (*prev).next;
-                }
-
-                (*chain).next = null_mut();
-                hsp_chain_free(chain);
-                chain = next;
-                if !prev.is_null() {
-                    (*prev).next = next;
-                } else {
-                    head = chain;
+                chain.next = None;
+                hsp_chain_free(chains, Some(id));
+                match prev {
+                    Some(prev) => chains[prev].next = next_chain,
+                    None => head = next_chain,
                 }
 
                 continue;
@@ -1053,15 +1003,15 @@ pub unsafe extern "C-unwind" fn s_set_adapter(
             h */
             if before > 0 {
                 for _ in 0..before {
-                    (*chain).hsps = (&mut (*chain).hsps).take().unwrap().next;
+                    chain.hsps = chain.hsps.take().unwrap().next;
                 }
 
                 /* compute new chain score */
-                (*chain).score = s_compute_chain_score(chain.as_mut(), Some(scores), query_len, FALSE);
+                chain.score = s_compute_chain_score(Some(chain), Some(scores), query_len, FALSE);
             }
 
             /* set adapter information */
-            let hsp = (*chain).first_mut();
+            let hsp = chain.first_mut();
             hsp.mapping_mut().left_edge |= MAPPER_ADAPTER as u8;
             hsp.mapping_mut().left_edge |= MAPPER_EXON as u8;
 
@@ -1080,21 +1030,22 @@ pub unsafe extern "C-unwind" fn s_set_adapter(
                     query,
                 );
                 let new_score = hsp.score;
-                (*chain).score += new_score - old_score;
+                chain.score += new_score - old_score;
             }
         }
 
-        chain = (*chain).next;
+        prev = Some(id);
     }
 
-    debug_assert!(head.is_null() || s_test_chains(head) != 0);
+    debug_assert!(head.is_none() || s_test_chains(chains, head) != 0);
     *chains_ptr = head;
 
     0
 }
 
-pub unsafe extern "C-unwind" fn s_find_adapters(
-    saved: *mut *mut HSPChain,
+pub unsafe fn s_find_adapters(
+    chains: &mut HSPChains,
+    saved: &mut [Option<ChainId>],
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     score_opts: &ScoringOptions,
@@ -1103,8 +1054,6 @@ pub unsafe extern "C-unwind" fn s_find_adapters(
 
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        let mut chain: *mut HSPChain = null_mut();
-        let mut ch: *mut HSPChain = null_mut();
         let mut query: *mut u8 = null_mut();
         let query_len: i32;
         let mut from: i32 = -1;
@@ -1112,10 +1061,10 @@ pub unsafe extern "C-unwind" fn s_find_adapters(
         let mut overhang: i32 = 0;
         let mut adapter_pos: i32 = -1;
 
-        if (*saved.offset(query_idx as isize)).is_null() {
+        let Some(first) = saved[query_idx as usize] else {
             query_idx += 1;
             continue;
-        }
+        };
 
         /* we search for adapters and  only in the plus strand of the query */
         query = query_blk.sequence.offset(
@@ -1125,23 +1074,20 @@ pub unsafe extern "C-unwind" fn s_find_adapters(
         query_len = query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_length;
 
         /* find the best scoring chain */
-        chain = *saved.offset(query_idx as isize);
-        ch = (*chain).next;
-        while !ch.is_null() {
-            if (*ch).score > (*chain).score {
+        let mut chain = &chains[first];
+        for (_, ch) in chains.list(chain.next) {
+            if ch.score > chain.score {
                 chain = ch;
             }
-            ch = (*ch).next;
         }
-        debug_assert!(!chain.is_null());
 
         /* find query coverage by the whole chain */
-        if (*chain).first().query.frame > 0 {
-            from = (*chain).first().query.offset;
-            to = (*chain).last().query.end;
+        if chain.first().query.frame > 0 {
+            from = chain.first().query.offset;
+            to = chain.last().query.end;
         } else {
-            to = query_len - (*chain).first().query.offset;
-            from = query_len - (*chain).last().query.end;
+            to = query_len - chain.first().query.offset;
+            from = query_len - chain.last().query.end;
         }
         debug_assert!(from >= 0 && to >= 0);
 
@@ -1153,26 +1099,23 @@ pub unsafe extern "C-unwind" fn s_find_adapters(
         }
 
         /* find the chain with the longest overhang */
-        chain = *saved.offset(query_idx as isize);
-        ch = (*chain).next;
-        while !ch.is_null() {
-            let new = if (*ch).first().query.frame > 0 {
-                query_len - (*ch).last().query.end
+        let mut chain = &chains[first];
+        for (_, ch) in chains.list(chain.next) {
+            let new = if ch.first().query.frame > 0 {
+                query_len - ch.last().query.end
             } else {
-                (*ch).first().query.offset + 1
+                ch.first().query.offset + 1
             };
             if new > overhang {
                 overhang = new;
                 chain = ch;
             }
-            ch = (*ch).next;
         }
-        debug_assert!(!chain.is_null());
 
         /* find location from where to search for the adapter */
-        let mut hsp: &BlastHSP = (*chain).first();
+        let mut hsp: &BlastHSP = chain.first();
         if hsp.query.frame > 0 {
-            hsp = (*chain).last();
+            hsp = chain.last();
         }
 
         if hsp.query.frame > 0 {
@@ -1195,7 +1138,7 @@ pub unsafe extern "C-unwind" fn s_find_adapters(
         /* set adapter information in all chains and trim HSPs that extend
         into the adapter */
         if adapter_pos >= 0 {
-            s_set_adapter(saved.offset(query_idx as isize), adapter_pos, query, query_len, score_opts);
+            s_set_adapter(chains, &mut saved[query_idx as usize], adapter_pos, query, query_len, score_opts);
         }
         query_idx += 1;
     }
@@ -1247,24 +1190,24 @@ pub unsafe extern "C-unwind" fn s_find_poly_a_in_sequence(sequence: *mut u8, len
 }
 
 /// Set PolyA information in HSP chains
-pub unsafe extern "C-unwind" fn s_set_poly_a_tail(
-    chains: Option<&mut HSPChain>,
+pub fn s_set_poly_a_tail(
+    chains: &mut HSPChains,
+    first: Option<ChainId>,
     positive_start: i32,
     negative_start: i32,
     query_len: i32,
 ) -> i32 {
-    let mut ch: *mut HSPChain = null_mut();
-
-    let Some(chains) = chains else {
+    if first.is_none() {
         return -1;
-    };
+    }
 
-    ch = chains;
-    while !ch.is_null() {
-        let hsp = (*ch).last_mut();
+    let mut next = first;
+    while let Some(ch) = next {
+        let ch = &mut chains[ch];
+        next = ch.next;
+        let hsp = ch.last_mut();
 
         if query_len - hsp.query.end < 5 {
-            ch = (*ch).next;
             continue;
         }
 
@@ -1274,16 +1217,16 @@ pub unsafe extern "C-unwind" fn s_set_poly_a_tail(
 
             let start = if hsp.query.frame > 0 { positive_start } else { negative_start };
             let poly_a = MAX(start, hsp.query.end);
-            (*ch).poly_a = poly_a;
+            ch.poly_a = poly_a;
         }
-        ch = (*ch).next;
     }
 
     0
 }
 
-pub unsafe extern "C-unwind" fn s_find_poly_a_tails(
-    saved: *mut *mut HSPChain,
+pub unsafe fn s_find_poly_a_tails(
+    chains: &mut HSPChains,
+    saved: &[Option<ChainId>],
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
 ) -> i32 {
@@ -1292,8 +1235,6 @@ pub unsafe extern "C-unwind" fn s_find_poly_a_tails(
     /* for each query */
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        let mut chain: *mut HSPChain = null_mut();
-        let mut ch: *mut HSPChain = null_mut();
         let mut query: *mut u8 = null_mut();
         let query_len: i32;
         let mut from: i32 = -1;
@@ -1302,32 +1243,28 @@ pub unsafe extern "C-unwind" fn s_find_poly_a_tails(
         let negative_start: i32;
 
         /* skip queries with no results and those with adapters */
-        if (*saved.offset(query_idx as isize)).is_null() || (**saved.offset(query_idx as isize)).adapter >= 0
-        {
+        let Some(first) = saved[query_idx as usize].filter(|&first| chains[first].adapter < 0) else {
             query_idx += 1;
             continue;
-        }
+        };
 
         query_len = query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_length;
 
         /* find the best scoring chain */
-        chain = *saved.offset(query_idx as isize);
-        ch = (*chain).next;
-        while !ch.is_null() {
-            if (*ch).score > (*chain).score {
+        let mut chain = &chains[first];
+        for (_, ch) in chains.list(chain.next) {
+            if ch.score > chain.score {
                 chain = ch;
             }
-            ch = (*ch).next;
         }
-        debug_assert!(!chain.is_null());
 
         /* find query coverage by the whole chain */
-        if (*chain).first().query.frame > 0 {
-            from = (*chain).first().query.offset;
-            to = (*chain).last().query.end;
+        if chain.first().query.frame > 0 {
+            from = chain.first().query.offset;
+            to = chain.last().query.end;
         } else {
-            to = query_len - (*chain).first().query.offset;
-            from = query_len - (*chain).last().query.end;
+            to = query_len - chain.first().query.offset;
+            from = query_len - chain.last().query.end;
         }
         debug_assert!(from >= 0 && to >= 0);
 
@@ -1352,7 +1289,7 @@ pub unsafe extern "C-unwind" fn s_find_poly_a_tails(
 
         /* set polyA start positions and HSP flags in the saved chains */
         if positive_start >= 0 || negative_start >= 0 {
-            s_set_poly_a_tail((*saved.offset(query_idx as isize)).as_mut(), positive_start, negative_start, query_len);
+            s_set_poly_a_tail(chains, Some(first), positive_start, negative_start, query_len);
         }
         query_idx += 1;
     }
@@ -1367,8 +1304,7 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     second: *const BlastHSP,
     query: *const u8,
     score_opts: Option<&ScoringOptions>,
-) -> *mut BlastHSP {
-    let mut merged_hsp: *mut BlastHSP = null_mut(); /* this will be the result */
+) -> Option<Box<BlastHSP>> {
     let hsp: *const BlastHSP = second;
     let mut query_gap: i32;
     let mut subject_gap: i32;
@@ -1380,22 +1316,20 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     let k_gap: u8 = 15;
 
     let (Some(first), Some(score_opts)) = (first, score_opts) else {
-        return null_mut();
+        return None;
     };
     if second.is_null() || query.is_null() {
-        return null_mut();
+        return None;
     }
 
-    merged_hsp = blast_hsp_clone(Some(first));
-    if merged_hsp.is_null() {
-        return null_mut();
-    }
+    /* this will be the result */
+    let mut merged_hsp = blast_hsp_clone(Some(first))?;
 
     query_gap = (*second).subject.offset - (*first).subject.end;
     subject_gap = (*second).query.offset - (*first).query.end;
 
     if query_gap < 0 || subject_gap < 0 {
-        return null_mut();
+        return None;
     }
 
     if MAX(query_gap, subject_gap) < 4 {
@@ -1414,9 +1348,9 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
 
     /* FIXME: should be done through an API */
     /* reallocate memory for edit scripts */
-    (*merged_hsp).edits_mut().reserve(edits_size);
+    merged_hsp.edits_mut().reserve(edits_size);
 
-    let gap_info = (*merged_hsp).gaps_mut();
+    let gap_info = merged_hsp.gaps_mut();
 
     /* add mismatches to gap_info */
     if mismatches > 0 {
@@ -1441,12 +1375,12 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
 
     /* find translation of a query into the subject position:
     query pos + offset = subject pos */
-    offset = (*merged_hsp).subject.offset - (*merged_hsp).query.offset;
+    offset = merged_hsp.subject.offset - merged_hsp.query.offset;
     k = 0;
-    while k < (*merged_hsp).num_edits() {
-        if (*merged_hsp).edits()[k as usize].query_base == k_gap {
+    while k < merged_hsp.num_edits() {
+        if merged_hsp.edits()[k as usize].query_base == k_gap {
             offset += 1;
-        } else if (*merged_hsp).edits()[k as usize].subject_base == k_gap {
+        } else if merged_hsp.edits()[k as usize].subject_base == k_gap {
             offset -= 1;
         }
         k += 1;
@@ -1459,13 +1393,13 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
             let subject_pos: i32;
             let mut edit = JumperEdit::default();
 
-            edit.query_pos = (*merged_hsp).query.end + k;
+            edit.query_pos = merged_hsp.query.end + k;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
             edit.query_base = *query.offset(edit.query_pos as isize);
 
-            subject_pos = edit.query_pos + offset - (*merged_hsp).subject.end;
-            if let Some(overhangs) = &(*merged_hsp).mapping().subject_overhangs
+            subject_pos = edit.query_pos + offset - merged_hsp.subject.end;
+            if let Some(overhangs) = &merged_hsp.mapping().subject_overhangs
                 && overhangs.right.is_some()
                 && subject_pos < overhangs.right_len
             {
@@ -1473,9 +1407,9 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
             } else {
                 edit.subject_base = edit.query_base;
             }
-            (*merged_hsp).edits_mut().add(edit);
+            merged_hsp.edits_mut().add(edit);
 
-            debug_assert!((*merged_hsp).num_edits() <= edits_size);
+            debug_assert!(merged_hsp.num_edits() <= edits_size);
             k += 1;
         }
     }
@@ -1487,13 +1421,13 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
             let subject_pos: i32;
             let mut edit = JumperEdit::default();
 
-            edit.query_pos = (*merged_hsp).query.end + mismatches;
+            edit.query_pos = merged_hsp.query.end + mismatches;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
             edit.query_base = k_gap;
 
-            subject_pos = edit.query_pos + offset - (*merged_hsp).subject.end;
-            if let Some(overhangs) = &(*merged_hsp).mapping().subject_overhangs
+            subject_pos = edit.query_pos + offset - merged_hsp.subject.end;
+            if let Some(overhangs) = &merged_hsp.mapping().subject_overhangs
                 && overhangs.right.is_some()
                 && subject_pos < overhangs.right_len
             {
@@ -1501,10 +1435,10 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
             } else {
                 edit.subject_base = 0;
             }
-            (*merged_hsp).edits_mut().add(edit);
+            merged_hsp.edits_mut().add(edit);
             offset += 1;
 
-            debug_assert!((*merged_hsp).num_edits() <= edits_size);
+            debug_assert!(merged_hsp.num_edits() <= edits_size);
             k += 1;
         }
     }
@@ -1515,36 +1449,36 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         while k < subject_gap {
             let mut edit = JumperEdit::default();
 
-            edit.query_pos = (*merged_hsp).query.end + mismatches + k;
+            edit.query_pos = merged_hsp.query.end + mismatches + k;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
             edit.query_base = *query.offset(edit.query_pos as isize);
             edit.subject_base = k_gap;
-            (*merged_hsp).edits_mut().add(edit);
+            merged_hsp.edits_mut().add(edit);
 
-            debug_assert!((*merged_hsp).num_edits() <= edits_size);
+            debug_assert!(merged_hsp.num_edits() <= edits_size);
             k += 1;
         }
     }
 
     /* merge jumper edits */
     for &edit in (*hsp).edits() {
-        (*merged_hsp).edits_mut().add(edit);
+        merged_hsp.edits_mut().add(edit);
     }
 
     /* update alignment extents, scores, etc */
-    (*merged_hsp).query.end = (*hsp).query.end;
-    (*merged_hsp).subject.end = (*hsp).subject.end;
-    (*merged_hsp).score = s_compute_alignment_score(
+    merged_hsp.query.end = (*hsp).query.end;
+    merged_hsp.subject.end = (*hsp).subject.end;
+    merged_hsp.score = s_compute_alignment_score(
         &mut *merged_hsp,
         score_opts.penalty,
         score_opts.gap_open,
         score_opts.gap_extend,
     );
 
-    (*merged_hsp).mapping_mut().right_edge = (*hsp).mapping().right_edge;
-    let Some(overhangs) = &mut (*merged_hsp).mapping_mut().subject_overhangs else {
-        return merged_hsp;
+    merged_hsp.mapping_mut().right_edge = (*hsp).mapping().right_edge;
+    let Some(overhangs) = &mut merged_hsp.mapping_mut().subject_overhangs else {
+        return Some(merged_hsp);
     };
 
     match &(*hsp).mapping().subject_overhangs {
@@ -1562,12 +1496,13 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         }
     }
 
-    merged_hsp
+    Some(merged_hsp)
 }
 
 /// Find paired reads mapped to different database sequences
-pub unsafe extern "C-unwind" fn s_find_rearranged_pairs(
-    saved: *mut *mut HSPChain,
+pub fn s_find_rearranged_pairs(
+    chains: &mut HSPChains,
+    saved: &[Option<ChainId>],
     query_info: &BlastQueryInfo,
 ) -> i32 {
     let mut query_idx: i32;
@@ -1575,14 +1510,12 @@ pub unsafe extern "C-unwind" fn s_find_rearranged_pairs(
     /* iterate over single reads from each pair */
     query_idx = 0;
     while query_idx + 1 < query_info.num_queries {
-        let chain: *mut HSPChain = *saved.offset(query_idx as isize);
-        let thepair: *mut HSPChain = *saved.offset((query_idx + 1) as isize);
-
         /* skip queries with no results */
-        if chain.is_null() || thepair.is_null() {
+        let (Some(first), Some(second)) = (saved[query_idx as usize], saved[query_idx as usize + 1]) else {
             query_idx += 1;
             continue;
-        }
+        };
+        let (chain, thepair) = (&chains[first], &chains[second]);
 
         /* skip queries that do not have pairs */
         if query_info.contexts()[(query_idx * NUM_STRANDS) as usize].segment_flags
@@ -1594,32 +1527,30 @@ pub unsafe extern "C-unwind" fn s_find_rearranged_pairs(
 
         /* skip queries with more than one saved chain and ones that already
         have a pair */
-        if !(*chain).next.is_null() || !(*chain).pair.is_null() || !(*thepair).next.is_null() {
+        if chain.next.is_some() || chain.pair.is_some() || thepair.next.is_some() {
             query_idx += 1;
             continue;
         }
 
         /* skip chains aligned to the same subject; these are taken care of
         elsewhere */
-        if (*chain).oid == (*thepair).oid {
+        if chain.oid == thepair.oid {
             query_idx += 1;
             continue;
         }
 
         /* skip HSP chains aligned on the same strands */
-        if SIGN((*chain).first().query.frame as i32)
-            == SIGN((*thepair).first().query.frame as i32)
-        {
+        if SIGN(chain.first().query.frame as i32) == SIGN(thepair.first().query.frame as i32) {
             query_idx += 1;
             continue;
         }
 
         /* mark the pair */
-        (*chain).pair = thepair;
-        (*thepair).pair = chain;
+        chains[first].pair = Some(second);
+        chains[second].pair = Some(first);
 
-        (*chain).pair_conf = PAIR_PARALLEL as u8;
-        (*thepair).pair_conf = PAIR_PARALLEL as u8;
+        chains[first].pair_conf = PAIR_PARALLEL as u8;
+        chains[second].pair_conf = PAIR_PARALLEL as u8;
         query_idx += 1;
     }
 
@@ -1640,9 +1571,14 @@ pub fn s_compare_chains_by_score(a: &HSPChain, b: &HSPChain) -> i32 {
 /// Remove chains with scores below the these of the best ones considering
 /// score bonus for pairs and count the number of chains with same of better
 /// score for each chain
-pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_queries: i32, pair_bonus: i32) -> i32 {
+pub fn s_prune_chains(
+    chains: &mut HSPChains,
+    saved: &mut [Option<ChainId>],
+    num_queries: i32,
+    pair_bonus: i32,
+) -> i32 {
     let mut query_idx: i32;
-    let mut array: Vec<*mut HSPChain> = Vec::with_capacity(10);
+    let mut array: Vec<ChainId> = Vec::with_capacity(10);
 
     /* Prunning is done in two passes: first considering single chains,
     then considering pairs. The first pass breaks pairs where there is much
@@ -1656,45 +1592,39 @@ pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_qu
     pairs */
     query_idx = 0;
     while query_idx < num_queries {
-        let mut chain: *mut HSPChain = *saved.offset(query_idx as isize);
-        let mut prev: *mut HSPChain = null_mut();
+        let list = &mut saved[query_idx as usize];
+        let mut prev: Option<ChainId> = None;
         let mut best_score: i32 = 0;
 
-        if chain.is_null() || (*chain).next.is_null() {
+        if list.is_none_or(|first| chains[first].next.is_none()) {
             query_idx += 1;
             continue;
         }
 
         /* find the best single chain score */
-        chain = *saved.offset(query_idx as isize);
-        while !chain.is_null() {
-            if (*chain).score > best_score {
-                best_score = (*chain).score;
+        for (_, chain) in chains.list(*list) {
+            if chain.score > best_score {
+                best_score = chain.score;
             }
-            chain = (*chain).next;
         }
 
         /* remove chains with poor scores, considering pair bonus */
-        chain = *saved.offset(query_idx as isize);
-        while !chain.is_null() {
-            let score: i32 =
-                if !(*chain).pair.is_null() { (*chain).score + pair_bonus } else { (*chain).score };
+        let mut next_chain = *list;
+        while let Some(id) = next_chain {
+            let chain = &mut chains[id];
+            let score: i32 = if chain.pair.is_some() { chain.score + pair_bonus } else { chain.score };
+            next_chain = chain.next;
 
             if score < best_score {
-                let next: *mut HSPChain = (*chain).next;
+                chain.next = None;
+                hsp_chain_free(chains, Some(id));
 
-                (*chain).next = null_mut();
-                hsp_chain_free(chain);
-                chain = next;
-
-                if !prev.is_null() {
-                    (*prev).next = next;
-                } else {
-                    *saved.offset(query_idx as isize) = next;
+                match prev {
+                    Some(prev) => chains[prev].next = next_chain,
+                    None => *list = next_chain,
                 }
             } else {
-                prev = chain;
-                chain = (*chain).next;
+                prev = Some(id);
             }
         }
         query_idx += 1;
@@ -1704,46 +1634,45 @@ pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_qu
     ones considering pair bonus */
     query_idx = 0;
     while query_idx < num_queries {
-        let mut chain: *mut HSPChain = *saved.offset(query_idx as isize);
-        let mut prev: *mut HSPChain = null_mut();
+        let list = &mut saved[query_idx as usize];
+        let mut prev: Option<ChainId> = None;
         let mut best_score: i32 = 0;
         let mut best_pair_score: i32 = 0;
         let mut i: usize;
         let mut count: i32 = 0;
 
-        if chain.is_null() {
+        let Some(first) = *list else {
             query_idx += 1;
             continue;
-        }
+        };
 
-        if (*chain).next.is_null() {
-            (*chain).count = 1;
+        if chains[first].next.is_none() {
+            chains[first].count = 1;
             query_idx += 1;
             continue;
         }
 
         /* find the best scores for single chains and pairs */
         array.clear();
-        chain = *saved.offset(query_idx as isize);
-        while !chain.is_null() {
-            let score: i32 =
-                if !(*chain).pair.is_null() { (*chain).score + pair_bonus } else { (*chain).score };
+        for (id, chain) in chains.list(*list) {
+            let score: i32 = if chain.pair.is_some() { chain.score + pair_bonus } else { chain.score };
             if score >= best_score {
                 best_score = score;
             }
 
-            if !(*chain).pair.is_null() && (*chain).score + (*(*chain).pair).score >= best_pair_score {
-                best_pair_score = (*chain).score + (*(*chain).pair).score;
+            if let Some(pair) = chain.pair
+                && chain.score + chains[pair].score >= best_pair_score
+            {
+                best_pair_score = chain.score + chains[pair].score;
             }
 
             /* collect chains in the array */
-            array.push(chain);
-            chain = (*chain).next;
+            array.push(id);
         }
 
         /* sort chains by scores in descending order */
         debug_assert!(array.len() > 1);
-        qsort_slice(&mut array, |&a, &b| s_compare_chains_by_score(&*a, &*b));
+        qsort_slice(&mut array, |&a, &b| s_compare_chains_by_score(&chains[a], &chains[b]));
 
         /* find multiplicity for each chain: number of chains with same or
         larger score */
@@ -1754,24 +1683,25 @@ pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_qu
             count += 1;
             /* check for chains with the same score */
             let mut k = i + 1;
-            while k < array.len() && (*array[k]).score == (*array[i]).score {
+            while k < array.len() && chains[array[k]].score == chains[array[i]].score {
                 k += 1;
                 count += 1;
             }
 
             /* save multiplicity */
             for &chain in &array[i..k] {
-                (*chain).count = count;
+                chains[chain].count = count;
             }
             i = k;
         }
 
         /* remove chains with poor score and count chains with equal or better
         score to the minimum pair one */
-        chain = *saved.offset(query_idx as isize);
-        while !chain.is_null() {
-            let score: i32 =
-                if !(*chain).pair.is_null() { (*chain).score + pair_bonus } else { (*chain).score };
+        let mut next_chain = *list;
+        while let Some(id) = next_chain {
+            let chain = &mut chains[id];
+            let score: i32 = if chain.pair.is_some() { chain.score + pair_bonus } else { chain.score };
+            next_chain = chain.next;
 
             /* We compare single chains with single chains and pairs with
             pairs. There may be pairs with one strong and one weak hit.
@@ -1779,23 +1709,20 @@ pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_qu
             from different pairs. This comparison aviods that. The first
             pass ensures that pairs with poor scoring chains are removed,
             so we do not have to compare singles with pairs. */
-            if (*chain).pair.is_null() && score < best_score
-                || !(*chain).pair.is_null() && (*chain).score + (*(*chain).pair).score < best_pair_score
-            {
-                let next: *mut HSPChain = (*chain).next;
+            let (pair, single_score) = (chain.pair, chain.score);
+            if match pair {
+                None => score < best_score,
+                Some(pair) => single_score + chains[pair].score < best_pair_score,
+            } {
+                chains[id].next = None;
+                hsp_chain_free(chains, Some(id));
 
-                (*chain).next = null_mut();
-                hsp_chain_free(chain);
-                chain = next;
-
-                if !prev.is_null() {
-                    (*prev).next = next;
-                } else {
-                    *saved.offset(query_idx as isize) = next;
+                match prev {
+                    Some(prev) => chains[prev].next = next_chain,
+                    None => *list = next_chain,
                 }
             } else {
-                prev = chain;
-                chain = (*chain).next;
+                prev = Some(id);
             }
         }
         query_idx += 1;
@@ -1821,38 +1748,30 @@ pub fn s_compare_chains_by_oid(a: &HSPChain, b: &HSPChain) -> i32 {
 
 /// Sort chains by subject oid and position and HSPs in the chains by query and
 /// subject positions
-pub unsafe fn s_sort_chains(
-    saved: *mut *mut HSPChain,
-    num_queries: i32,
+pub fn s_sort_chains(
+    chains: &mut HSPChains,
+    saved: &mut [Option<ChainId>],
     comp: fn(&HSPChain, &HSPChain) -> i32,
 ) -> i32 {
-    if saved.is_null() || num_queries < 0 {
-        return -1;
-    }
-
-    let mut chain_array: Vec<*mut HSPChain> = Vec::with_capacity(50);
+    let mut chain_array: Vec<ChainId> = Vec::with_capacity(50);
 
     /* for each query */
-    for first in core::slice::from_raw_parts_mut(saved, num_queries as usize) {
-        /* create an array of pointer to chains */
+    for first in saved {
+        /* create an array of chains */
         chain_array.clear();
-        let mut chain: *mut HSPChain = *first;
-        while !chain.is_null() {
-            chain_array.push(chain);
-            chain = (*chain).next;
-        }
+        chain_array.extend(chains.list(*first).map(|(id, _)| id));
 
         if chain_array.len() > 1 {
             /* sort chains */
-            qsort_slice(&mut chain_array, |&a, &b| comp(&*a, &*b));
+            qsort_slice(&mut chain_array, |&a, &b| comp(&chains[a], &chains[b]));
 
             /* create the list of chains in the new order */
             for pair in chain_array.windows(2) {
-                (*pair[0]).next = pair[1];
+                chains[pair[0]].next = Some(pair[1]);
             }
-            (**chain_array.last().unwrap()).next = null_mut();
+            chains[*chain_array.last().unwrap()].next = None;
 
-            *first = chain_array[0];
+            *first = Some(chain_array[0]);
         }
     }
 
@@ -1861,89 +1780,85 @@ pub unsafe fn s_sort_chains(
 
 /// Separate HSPs that overlap on the query to different chains (most output
 /// formats do not support query overlaps)
-pub unsafe extern "C-unwind" fn s_remove_overlaps(
-    mut chain: *mut HSPChain,
+pub fn s_remove_overlaps(
+    chains: &mut HSPChains,
+    chain: ChainId,
     score_opts: &ScoringOptions,
     query_len: i32,
 ) -> i32 {
-    let tail: *mut HSPChain = (*chain).next;
-    let mut head: *mut HSPChain = chain;
+    let tail = chains[chain].next;
+    let mut head = chain;
     let mut rescore: Boolean = FALSE;
 
-    if chain.is_null() {
-        return -1;
-    }
-
-    let mut prev = (&mut (*chain).hsps).as_mut().unwrap();
-
-    while let Some(h) = &prev.next {
-        /* if HSPs overlap on the query */
-        if prev.hsp().query.end > h.hsp().query.offset {
-            /* do a flat copy of the chain */
-            let new_chain: *mut HSPChain = hsp_chain_new((*chain).context);
-            (*new_chain).oid = (*chain).oid;
-            (*new_chain).score = (*chain).score;
-            (*new_chain).count = (*chain).count;
-            (*new_chain).pair_conf = (*chain).pair_conf;
-            (*new_chain).adapter = (*chain).adapter;
-            (*new_chain).poly_a = (*chain).poly_a;
-
-            /* new chain starts with h, the original chain ends on the previous HSP */
-            (*new_chain).hsps = prev.next.take();
-
-            /* add new chain to the list */
-            (*head).next = new_chain;
-            head = new_chain;
-
-            rescore = TRUE;
-            prev = (&mut (*new_chain).hsps).as_mut().unwrap();
-        } else {
+    loop {
+        /* find HSPs that overlap on the query */
+        let this = &mut chains[head];
+        let mut prev = this.hsps.as_mut().unwrap();
+        while prev.next.as_ref().is_some_and(|h| prev.hsp().query.end <= h.hsp().query.offset) {
             prev = prev.next.as_mut().unwrap();
         }
+        /* new chain starts with h, the original chain ends on the previous HSP */
+        let Some(h) = prev.next.take() else {
+            break;
+        };
+
+        /* do a flat copy of the chain */
+        let mut new_chain = hsp_chain_new(this.context);
+        new_chain.oid = this.oid;
+        new_chain.score = this.score;
+        new_chain.count = this.count;
+        new_chain.pair_conf = this.pair_conf;
+        new_chain.adapter = this.adapter;
+        new_chain.poly_a = this.poly_a;
+        new_chain.hsps = Some(h);
+
+        /* add new chain to the list */
+        let new_chain = chains.add(new_chain);
+        chains[head].next = Some(new_chain);
+        head = new_chain;
+
+        rescore = TRUE;
     }
 
     /* compute chains scores */
     if rescore != 0 {
-        while !chain.is_null() {
-            (*chain).score = s_compute_chain_score(chain.as_mut(), Some(score_opts), query_len, FALSE);
-            chain = (*chain).next;
+        let mut next = Some(chain);
+        while let Some(chain) = next {
+            let chain = &mut chains[chain];
+            chain.score = s_compute_chain_score(Some(chain), Some(score_opts), query_len, FALSE);
+            next = chain.next;
         }
     }
 
     /* re-attach other chains to the list */
-    (*head).next = tail;
+    chains[head].next = tail;
 
     0
 }
 
 /// Removes chains with scores below the cutoff
-pub unsafe extern "C-unwind" fn s_filter_chains(
-    chains_ptr: *mut *mut HSPChain,
+pub fn s_filter_chains(
+    chains: &mut HSPChains,
+    chains_ptr: &mut Option<ChainId>,
     cutoff_score: i32,
     cutoff_edit_distance: i32,
 ) -> i32 {
-    let mut chain: *mut HSPChain = *chains_ptr;
+    /* the last one that stays */
+    let mut chain: Option<ChainId> = None;
+    let mut next_chain = *chains_ptr;
 
-    while !chain.is_null() && s_test_cutoffs(chain.as_ref(), cutoff_score, cutoff_edit_distance) == 0 {
-        /*chain->score < cutoff_score*/
-        let next: *mut HSPChain = (*chain).next;
-        (*chain).next = null_mut();
-        hsp_chain_free(chain);
-        chain = next;
-    }
-    *chains_ptr = chain;
-
-    if !chain.is_null() {
-        while !chain.is_null() && !(*chain).next.is_null() {
-            if s_test_cutoffs((*chain).next.as_ref(), cutoff_score, cutoff_edit_distance) == 0 {
-                /*chain->next->score < cutoff_score*/
-                let next: *mut HSPChain = (*(*chain).next).next;
-                (*(*chain).next).next = null_mut();
-                hsp_chain_free((*chain).next);
-                (*chain).next = next;
-            } else {
-                chain = (*chain).next;
+    while let Some(id) = next_chain {
+        next_chain = chains[id].next;
+        if s_test_cutoffs(Some(&chains[id]), cutoff_score, cutoff_edit_distance) == 0 {
+            /*chain->score < cutoff_score*/
+            chains[id].next = None;
+            hsp_chain_free(chains, Some(id));
+            match chain {
+                Some(chain) => chains[chain].next = next_chain,
+                None => *chains_ptr = next_chain,
             }
+        } else {
+            chain = Some(id);
         }
     }
 
@@ -1952,7 +1867,7 @@ pub unsafe extern "C-unwind" fn s_filter_chains(
 
 /// Populate HSP data and save final results
 pub unsafe fn s_finalize(
-    mut saved_chains: CArray<*mut HSPChain>,
+    mut saved_chains: BlastMappingResults,
     results: &mut BlastMappingResults,
     query_info: &BlastQueryInfo,
     query_blk: &BLAST_SequenceBlk,
@@ -1961,45 +1876,45 @@ pub unsafe fn s_finalize(
     cutoff_score: i32,
     cutoff_edit_dist: i32,
 ) -> i32 {
-    let saved: *mut *mut HSPChain = saved_chains.as_mut_ptr();
+    let BlastMappingResults { chain_array: saved, chains } = &mut saved_chains;
     let mut query_idx: i32;
     let k_pair_bonus: i32 = 21;
 
     /* remove poor scoring chains and find chain multiplicity */
     if !getenv("MAPPER_NO_PRUNNING").is_some() {
-        s_prune_chains(saved, query_info.num_queries, k_pair_bonus);
+        s_prune_chains(chains, saved, query_info.num_queries, k_pair_bonus);
     }
 
     /* find adapters in query sequences */
-    s_find_adapters(saved, query_blk, query_info, score_opts);
+    s_find_adapters(chains, saved, query_blk, query_info, score_opts);
 
     /* find polyA tails in query sequences */
-    s_find_poly_a_tails(saved, query_blk, query_info);
+    s_find_poly_a_tails(chains, saved, query_blk, query_info);
 
     /* find pairs of chains aligned to different subjects */
-    s_find_rearranged_pairs(saved, query_info);
+    s_find_rearranged_pairs(chains, saved, query_info);
 
     /* sort chains by subject oid to ensure stable results for multithreaded
     runs; sorting must be done here so that compartment numbers are stable */
     /* FIXME: this may not be needed */
-    s_sort_chains(saved, query_info.num_queries, s_compare_chains_by_oid);
+    s_sort_chains(chains, saved, s_compare_chains_by_oid);
 
     /* separate HSPs that overlap on the query into different chains */
     if getenv("MAPPER_NO_OVERLAPPED_HSP_MERGE").is_some() {
         query_idx = 0;
         while query_idx < query_info.num_queries {
-            let mut chain: *mut HSPChain = *saved.offset(query_idx as isize);
             let query_len: i32;
 
-            if chain.is_null() {
+            let Some(first) = saved[query_idx as usize] else {
                 query_idx += 1;
                 continue;
-            }
+            };
 
-            query_len = query_info.contexts()[(*chain).context as usize].query_length;
-            while !chain.is_null() {
-                s_remove_overlaps(chain, score_opts, query_len);
-                chain = (*chain).next;
+            query_len = query_info.contexts()[chains[first].context as usize].query_length;
+            let mut next = Some(first);
+            while let Some(chain) = next {
+                s_remove_overlaps(chains, chain, score_opts, query_len);
+                next = chains[chain].next;
             }
             query_idx += 1;
         }
@@ -2008,7 +1923,7 @@ pub unsafe fn s_finalize(
     /* remove chains with score below cutoff */
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        s_filter_chains(saved.offset(query_idx as isize), cutoff_score, cutoff_edit_dist);
+        s_filter_chains(chains, &mut saved[query_idx as usize], cutoff_score, cutoff_edit_dist);
         query_idx += 1;
     }
 
@@ -2017,35 +1932,31 @@ pub unsafe fn s_finalize(
     /* count number of unique mappings */
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        let mut chain: *mut HSPChain = *saved.offset(query_idx as isize);
-        let mut prev: *mut HSPChain = chain;
         let mut num_unique: i32 = 1;
 
-        if chain.is_null() {
+        let first = saved[query_idx as usize];
+        if first.is_none() {
             query_idx += 1;
             continue;
         }
 
-        chain = (*chain).next;
-        while !chain.is_null() {
-            if (*prev).oid != (*chain).oid || s_find_fragment_start(&*prev) != s_find_fragment_start(&*chain) {
+        let list = chains.list(first).map(|(_, chain)| chain);
+        for (prev, chain) in list.clone().zip(list.skip(1)) {
+            if prev.oid != chain.oid || s_find_fragment_start(prev) != s_find_fragment_start(chain) {
                 num_unique += 1;
             }
-            chain = (*chain).next;
-            prev = (*prev).next;
         }
 
         /* FIXME: for tabular output check count computed earlier */
-        chain = *saved.offset(query_idx as isize);
-        while !chain.is_null() {
-            (*chain).count = num_unique;
-            chain = (*chain).next;
+        let mut next = first;
+        while let Some(chain) = next {
+            chains[chain].count = num_unique;
+            next = chains[chain].next;
         }
         query_idx += 1;
     }
 
-    results.chain_array = Some(saved_chains);
-    results.num_queries = query_info.num_queries;
+    *results = saved_chains;
 
     0
 }
@@ -2053,17 +1964,16 @@ pub unsafe fn s_finalize(
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe fn s_blast_hsp_mapper_final(data: &mut BlastHSPMapperData, mapping_results: *mut BlastMappingResults) -> i32 {
+pub unsafe fn s_blast_hsp_mapper_final(data: &mut BlastHSPMapperData, mapping_results: &mut BlastMappingResults) -> i32 {
     let spl_data = data;
     let params: &BlastHSPMapperParams = spl_data.params.as_deref().unwrap();
-    let results: *mut BlastMappingResults = mapping_results.cast();
 
     debug_assert!(spl_data.saved_chains.is_some());
 
     if let Some(saved_chains) = spl_data.saved_chains.take() {
         s_finalize(
             saved_chains,
-            &mut *results,
+            mapping_results,
             &*spl_data.query_info,
             &*spl_data.query,
             &params.scoring_options,
@@ -3081,12 +2991,12 @@ pub unsafe fn s_intron_to_gap(h: &mut HSPContainer, query: *const u8, scoring_op
     s_trim_overlap(&mut **first, second, query);
 
     /* merge HSPs */
-    let new_hsp: *mut BlastHSP = s_merge_hs_ps(Some(&**first), second, query, Some(scoring_opts));
+    let new_hsp = s_merge_hs_ps(Some(&**first), second, query, Some(scoring_opts));
 
-    if !new_hsp.is_null() {
+    if new_hsp.is_some() {
         /* replace the two processed HSPs with the combined one */
         let following = next.next.take();
-        h.hsp = Some(Box::from_raw(new_hsp));
+        h.hsp = new_hsp;
         h.next = following;
     } else {
         /* something went wrong with merging, use the initial HSPs */
@@ -3100,27 +3010,27 @@ pub unsafe fn s_intron_to_gap(h: &mut HSPContainer, query: *const u8, scoring_op
 
 /// Search for splice signals between two HSPs in a chain. The HSPs in the
 /// chain must be sorted by query position in asceding order.
-pub unsafe extern "C-unwind" fn s_find_splice_junctions(
-    chains: Option<&mut HSPChain>,
+pub unsafe fn s_find_splice_junctions(
+    chains: &mut HSPChains,
+    first: Option<ChainId>,
     query_blk: Option<&BLAST_SequenceBlk>,
     query_info: Option<&BlastQueryInfo>,
     scoring_opts: Option<&ScoringOptions>,
 ) -> i32 {
-    let mut ch: *mut HSPChain = null_mut();
-
-    let (Some(chains), Some(query_blk), Some(query_info), Some(scoring_opts)) = (chains, query_blk, query_info, scoring_opts) else {
+    let (Some(_), Some(query_blk), Some(query_info), Some(scoring_opts)) = (first, query_blk, query_info, scoring_opts) else {
         return -1;
     };
 
     /* iterate over HSPs in the chain */
-    ch = chains;
-    while !ch.is_null() {
-        let context: i32 = (*ch).first().context;
+    let mut next_chain = first;
+    while let Some(ch) = next_chain {
+        let ch = &mut chains[ch];
+        let context: i32 = ch.first().context;
         let query: *mut u8 = (*query_blk)
             .sequence
             .offset(query_info.contexts()[context as usize].query_offset as isize);
         let query_len: i32 = query_info.contexts()[context as usize].query_length;
-        let mut h = (&mut (*ch).hsps).as_mut().unwrap();
+        let mut h = ch.hsps.as_mut().unwrap();
 
         while let HSPContainer { hsp: Some(first), next: Some(next) } = &mut **h {
             let first: &mut BlastHSP = first;
@@ -3151,12 +3061,12 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions(
                 }
 
                 /* merge HSPs */
-                let new_hsp: *mut BlastHSP = s_merge_hs_ps(Some(first), second, query, Some(scoring_opts));
+                let new_hsp = s_merge_hs_ps(Some(first), second, query, Some(scoring_opts));
 
-                if !new_hsp.is_null() {
+                if new_hsp.is_some() {
                     /* replace the two processed HSPs with the combined one */
                     let following = next.next.take();
-                    h.hsp = Some(Box::from_raw(new_hsp));
+                    h.hsp = new_hsp;
                     h.next = following;
                 } else {
                     /* something went wrong with merging, use the initial
@@ -3203,11 +3113,11 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions(
         }
 
         /* recalculated chain score */
-        (*ch).score = s_compute_chain_score(ch.as_mut(), Some(scoring_opts), query_len, TRUE);
-        ch = (*ch).next;
+        ch.score = s_compute_chain_score(Some(ch), Some(scoring_opts), query_len, TRUE);
+        next_chain = ch.next;
     }
 
-    s_test_chains(chains);
+    s_test_chains(chains, first);
 
     0
 }
@@ -3215,6 +3125,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions(
 /// Find the best scoring chain of HSPs for aligning a single RNA-Seq read to
 /// a genome on a single strand, returns all top scoring chains
 pub unsafe fn s_find_best_path(
+    chains: &mut HSPChains,
     nodes: &mut [HSPNode],
     hsps: &mut [Option<Box<BlastHSP>>],
     path: &mut HSPPath,
@@ -3225,14 +3136,14 @@ pub unsafe fn s_find_best_path(
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     scoring_opts: &ScoringOptions,
-) -> *mut HSPChain {
+) -> Option<ChainId> {
     let num = nodes.len();
     let mut best_score: i32 = 0;
     let k_max_intron_length: i32 = longest_intron;
     /* FIXME: use mismatch and/or gap extend penalty here */
 
     if num == 0 {
-        return null_mut();
+        return None;
     }
     path.start.clear();
     path.score = 0;
@@ -3276,22 +3187,23 @@ pub unsafe fn s_find_best_path(
                 if newhsp.subject.offset - hsp.subject.end > 1 {
                     /* The function that finds splice signals modifies
                     HSPs, so we need to clone HSPs here. */
-                    let mut hsp_copy = Some(Box::from_raw(blast_hsp_clone(Some(hsp))));
-                    let mut newhsp_copy = Some(Box::from_raw(blast_hsp_clone(Some(newhsp))));
+                    let mut hsp_copy = blast_hsp_clone(Some(hsp));
+                    let mut newhsp_copy = blast_hsp_clone(Some(newhsp));
 
-                    let chain: *mut HSPChain = hsp_chain_new(hsp.context);
+                    let mut chain = hsp_chain_new(hsp.context);
                     let mut hc = hsp_container_new(&mut hsp_copy);
                     hc.next = Some(hsp_container_new(&mut newhsp_copy));
-                    (*chain).hsps = Some(hc);
+                    chain.hsps = Some(hc);
+                    let chain = Some(chains.add(chain));
 
-                    s_find_splice_junctions(chain.as_mut(), Some(query_blk), Some(query_info), Some(scoring_opts));
+                    s_find_splice_junctions(chains, chain, Some(query_blk), Some(query_info), Some(scoring_opts));
 
                     /* update score: add the difference between sum of
                     two HSP scores minus overalp and the new score
                     for the merged HSP */
-                    new_score += (*chain).score + overlap_cost - (newhsp.score + self_score);
+                    new_score += chains[chain.unwrap()].score + overlap_cost - (newhsp.score + self_score);
 
-                    hsp_chain_free(chain);
+                    hsp_chain_free(chains, chain);
                 } else if newhsp.query.offset - hsp.query.end == 1 {
                     /* FIXME: this is a temporary hack, we need to increase
                     the score of combining two HSP into one with a
@@ -3337,8 +3249,8 @@ pub unsafe fn s_find_best_path(
     }
 
     /* conver from HSPPath to HSPChain structure */
-    let mut retval: *mut HSPChain = null_mut();
-    let mut ch: *mut *mut HSPChain = &raw mut retval;
+    let mut retval: Option<ChainId> = None;
+    let mut ch: Option<ChainId> = None;
     for (i, &start) in path.start.iter().enumerate() {
         let Some(start) = start else {
             continue;
@@ -3349,18 +3261,22 @@ pub unsafe fn s_find_best_path(
             continue;
         }
 
-        let new = hsp_chain_new(hsps[nodes[start as usize].hsp].as_ref().unwrap().context);
-        (*new).oid = oid;
-        (*new).score = path.score;
-        let mut hc = &mut (*new).hsps;
+        let mut new = hsp_chain_new(hsps[nodes[start as usize].hsp].as_ref().unwrap().context);
+        new.oid = oid;
+        new.score = path.score;
+        let mut hc = &mut new.hsps;
         for node in along(Some(start)) {
             hc = &mut hc.insert(hsp_container_new(&mut hsps[nodes[node as usize].hsp])).next;
         }
-        *ch = new;
-        ch = &raw mut (*new).next;
+        let new = Some(chains.add(new));
+        match ch {
+            Some(ch) => chains[ch].next = new,
+            None => retval = new,
+        }
+        ch = new;
     }
 
-    debug_assert!(s_test_chains(retval) != 0);
+    debug_assert!(s_test_chains(chains, retval) != 0);
 
     retval
 }
@@ -3449,11 +3365,10 @@ pub fn s_compare_hs_ps_by_context_subject_offset(h1: Option<&BlastHSP>, h2: Opti
 }
 
 /// Pair data, used for selecting optimal pairs of aligned chains
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Pairinfo {
-    pub first: *mut HSPChain,
-    pub second: *mut HSPChain,
+    pub first: ChainId,
+    pub second: ChainId,
     pub distance: i32,
     pub conf: i32,
     pub score: i32,
@@ -3492,7 +3407,7 @@ pub fn s_compare_pairs(a: &Pairinfo, b: &Pairinfo) -> i32 {
 }
 
 /// Trim beginning of a chain alignment up to the given subject position
-pub unsafe extern "C-unwind" fn s_trim_chain_start_to_subj_pos(
+pub unsafe fn s_trim_chain_start_to_subj_pos(
     chain: Option<&mut HSPChain>,
     subj_pos: i32,
     mismatch_score: i32,
@@ -3555,7 +3470,7 @@ pub unsafe extern "C-unwind" fn s_trim_chain_start_to_subj_pos(
 }
 
 /// Trim chain alignment end up the the given subject position
-pub unsafe extern "C-unwind" fn s_trim_chain_end_to_subj_pos(
+pub unsafe fn s_trim_chain_end_to_subj_pos(
     chain: Option<&mut HSPChain>,
     subj_pos: i32,
     mismatch_score: i32,
@@ -3629,8 +3544,9 @@ pub unsafe extern "C-unwind" fn s_trim_chain_end_to_subj_pos(
 
 /// Find optimal pairs
 pub unsafe fn s_find_best_pairs(
-    first_list: *mut *mut HSPChain,
-    second_list: *mut *mut HSPChain,
+    chains: &mut HSPChains,
+    first_list: &mut Option<ChainId>,
+    second_list: &mut Option<ChainId>,
     min_score: i32,
     pair_info_ptr: &mut Vec<Pairinfo>,
     is_spliced: Boolean,
@@ -3638,8 +3554,6 @@ pub unsafe fn s_find_best_pairs(
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
 ) -> Boolean {
-    let mut first: *mut HSPChain;
-    let mut second: *mut HSPChain;
     let pair_info: &mut Vec<Pairinfo> = pair_info_ptr;
     let conv_bonus: i32 = 0;
     let mut found: Boolean = FALSE;
@@ -3652,20 +3566,18 @@ pub unsafe fn s_find_best_pairs(
     /* iterate over all pairs of HSP chains for the first and second read of
     the pair and collect pair information */
     pair_info.clear();
-    first = *first_list;
-    while !first.is_null() {
-        second = *second_list;
-        while !second.is_null() {
-            let first_frame: i16 = (*first).first().query.frame;
-            let second_frame: i16 = (*second).first().query.frame;
+    for (first_id, first) in chains.list(*first_list) {
+        for (second_id, second) in chains.list(*second_list) {
+            let first_frame: i16 = first.first().query.frame;
+            let second_frame: i16 = second.first().query.frame;
 
             /* collect pair information */
             let mut info = Pairinfo {
-                first,
-                second,
+                first: first_id,
+                second: second_id,
                 distance: 0,
                 conf: PAIR_PARALLEL,
-                score: (*first).score + (*second).score,
+                score: first.score + second.score,
                 trim_first: 0,
                 trim_second: 0,
                 valid_pair: FALSE,
@@ -3674,32 +3586,21 @@ pub unsafe fn s_find_best_pairs(
             /* if the chains align on the opposite strands */
             debug_assert!(first_frame != 0 && second_frame != 0);
             if SIGN(first_frame as i32) != SIGN(second_frame as i32) {
-                let mut plus: *mut HSPChain = null_mut();
-                let mut minus: *mut HSPChain = null_mut();
                 let plus_start: i32;
                 let minus_start: i32;
                 let mut distance: i32 = 0;
 
                 /* find which query aligns to plus and which to minus strand
                 on the subject */
-                if first_frame > 0 {
-                    plus = first;
-                } else {
-                    minus = first;
-                }
-                if second_frame > 0 {
-                    plus = second;
-                } else {
-                    minus = second;
-                }
-                debug_assert!(!plus.is_null() && !minus.is_null());
+                let plus_is_first = first_frame > 0;
+                let (plus, minus) = if plus_is_first { (first, second) } else { (second, first) };
 
                 /* find start positions on the subject, for the minus strand we
                 are interested subject start position on the minus strand,
                 but the HSP has subject on plus and query on the minus
                 strand, so we need to flip the query */
-                plus_start = (*plus).first().subject.offset;
-                minus_start = (*minus).last().subject.end;
+                plus_start = plus.first().subject.offset;
+                minus_start = minus.last().subject.end;
 
                 /* this is also fragment length */
                 distance = minus_start - plus_start;
@@ -3709,16 +3610,14 @@ pub unsafe fn s_find_best_pairs(
                 if distance > 0 && distance < k_max_insert_size {
                     let plus_end: i32;
                     let minus_end: i32;
-                    plus_end = (*plus).last().subject.end;
-                    minus_end = (*minus).first().subject.offset;
+                    plus_end = plus.last().subject.end;
+                    minus_end = minus.first().subject.offset;
 
                     /* HSP chain end going past the beginning of the chain
                     for the pair, indicates that the this end of the
                     query may be aligned to an adapater instead of a real
                     sequence and needs to be trimmed */
                     if plus_end > minus_start || minus_end < plus_start {
-                        debug_assert!(!plus.is_null() && !minus.is_null());
-
                         /* check the 3' (right) side of the fragment */
                         if plus_end > minus_start {
                             debug_assert!(plus_end - minus_start > 0);
@@ -3734,7 +3633,7 @@ pub unsafe fn s_find_best_pairs(
                             needs to be trimmed. We cannot trim here,
                             because pair_info holds poiners to chains that
                             may be part of better pairs */
-                            if plus == info.first {
+                            if plus_is_first {
                                 info.trim_first = minus_start;
                             } else {
                                 info.trim_second = minus_start;
@@ -3747,7 +3646,7 @@ pub unsafe fn s_find_best_pairs(
 
                             info.score -= plus_start - minus_end;
 
-                            if minus == info.first {
+                            if !plus_is_first {
                                 info.trim_first = plus_start;
                             } else {
                                 info.trim_second = plus_start;
@@ -3768,7 +3667,6 @@ pub unsafe fn s_find_best_pairs(
                 /* skip pairs with a score smaller than one found for a
                 different subject */
                 if info.score < min_score {
-                    second = (*second).next;
                     continue;
                 }
 
@@ -3779,9 +3677,7 @@ pub unsafe fn s_find_best_pairs(
                 info.score -= 1;
                 pair_info.push(info);
             }
-            second = (*second).next;
         }
-        first = (*first).next;
     }
 
     if !pair_info.is_empty() {
@@ -3789,7 +3685,6 @@ pub unsafe fn s_find_best_pairs(
         let mut i: usize;
         let best_score: i32 = pair_info[0].score;
         let margin: i32 = 5;
-        let mut ch: *mut HSPChain = null_mut();
         let mut convergent_found: Boolean = FALSE;
 
         /* sort pair information by score, configuration distance */
@@ -3798,13 +3693,13 @@ pub unsafe fn s_find_best_pairs(
         /* iterate over pair information and collect pairs */
         i = 0;
         while i < num_pairs {
-            let f: *mut HSPChain = pair_info[i].first;
-            let s: *mut HSPChain = pair_info[i].second;
+            let f: ChainId = pair_info[i].first;
+            let s: ChainId = pair_info[i].second;
 
             /* skip pairs with chains already used in other pairs
             and other configurations when convergent one was found */
-            if !(*pair_info[i].first).pair.is_null()
-                || !(*pair_info[i].second).pair.is_null()
+            if chains[f].pair.is_some()
+                || chains[s].pair.is_some()
                 || convergent_found != 0 && pair_info[i].conf != PAIR_CONVERGENT
             {
                 i += 1;
@@ -3822,10 +3717,10 @@ pub unsafe fn s_find_best_pairs(
             }
 
             /* link chains as a pair */
-            (*f).pair = s;
-            (*s).pair = f;
-            (*s).pair_conf = pair_info[i].conf as u8;
-            (*f).pair_conf = (*s).pair_conf;
+            chains[f].pair = Some(s);
+            chains[s].pair = Some(f);
+            chains[s].pair_conf = pair_info[i].conf as u8;
+            chains[f].pair_conf = pair_info[i].conf as u8;
             pair_info[i].valid_pair = TRUE;
             found = TRUE;
             i += 1;
@@ -3833,86 +3728,82 @@ pub unsafe fn s_find_best_pairs(
 
         /* for chains that pair with already paired chains, clone the paired
         chain */
-        ch = *first_list;
-        while !ch.is_null() {
-            let mut pair: *mut HSPChain = null_mut();
-
-            if !(*ch).pair.is_null() {
-                ch = (*ch).next;
+        let mut next_chain = *first_list;
+        while let Some(ch) = next_chain {
+            if chains[ch].pair.is_some() {
+                next_chain = chains[ch].next;
                 continue;
             }
 
             i = 0;
             while i < num_pairs
                 && (pair_info[i].first != ch
-                    || (*pair_info[i].second).pair.is_null()
+                    || chains[pair_info[i].second].pair.is_none()
                     || pair_info[i].conf != PAIR_CONVERGENT
                     || best_score - pair_info[i].score > margin)
             {
                 i += 1;
             }
             if i >= num_pairs {
-                ch = (*ch).next;
+                next_chain = chains[ch].next;
                 continue;
             }
-            debug_assert!(!(*pair_info[i].second).pair.is_null());
+            debug_assert!(chains[pair_info[i].second].pair.is_some());
 
-            pair = clone_chain((pair_info[i].second).as_ref());
-            debug_assert!(!pair.is_null());
-            debug_assert!(s_test_chains(pair) != 0);
+            let pair = clone_chain(&chains[pair_info[i].second]);
+            let pair = chains.add(pair);
+            debug_assert!(s_test_chains(chains, Some(pair)) != 0);
             pair_info[i].second = pair;
-            (*ch).pair = pair;
-            (*pair).pair = ch;
-            (*pair).pair_conf = pair_info[i].conf as u8;
-            (*ch).pair_conf = (*pair).pair_conf;
+            chains[ch].pair = Some(pair);
+            chains[pair].pair = Some(ch);
+            chains[pair].pair_conf = pair_info[i].conf as u8;
+            chains[ch].pair_conf = pair_info[i].conf as u8;
             pair_info[i].valid_pair = TRUE;
-            hsp_chain_list_insert(second_list, &raw mut pair, 0, -1, FALSE);
-            ch = (*ch).next;
+            hsp_chain_list_insert(chains, second_list, &mut Some(pair), 0, -1, FALSE);
+            next_chain = chains[ch].next;
         }
 
-        ch = *second_list;
-        while !ch.is_null() {
-            let mut pair: *mut HSPChain = null_mut();
-
-            if !(*ch).pair.is_null() {
-                ch = (*ch).next;
+        let mut next_chain = *second_list;
+        while let Some(ch) = next_chain {
+            if chains[ch].pair.is_some() {
+                next_chain = chains[ch].next;
                 continue;
             }
 
             i = 0;
             while i < num_pairs
                 && (pair_info[i].second != ch
-                    || (*pair_info[i].first).pair.is_null()
+                    || chains[pair_info[i].first].pair.is_none()
                     || pair_info[i].conf != PAIR_CONVERGENT
                     || best_score - pair_info[i].score > margin)
             {
                 i += 1;
             }
             if i >= num_pairs {
-                ch = (*ch).next;
+                next_chain = chains[ch].next;
                 continue;
             }
-            debug_assert!(!(*pair_info[i].first).pair.is_null());
+            debug_assert!(chains[pair_info[i].first].pair.is_some());
 
-            pair = clone_chain((pair_info[i].first).as_ref());
-            debug_assert!(!pair.is_null());
-            debug_assert!(s_test_chains(pair) != 0);
+            let pair = clone_chain(&chains[pair_info[i].first]);
+            let pair = chains.add(pair);
+            debug_assert!(s_test_chains(chains, Some(pair)) != 0);
             pair_info[i].first = pair;
-            (*ch).pair = pair;
-            (*pair).pair = ch;
-            (*pair).pair_conf = pair_info[i].conf as u8;
-            (*ch).pair_conf = (*pair).pair_conf;
+            chains[ch].pair = Some(pair);
+            chains[pair].pair = Some(ch);
+            chains[pair].pair_conf = pair_info[i].conf as u8;
+            chains[ch].pair_conf = pair_info[i].conf as u8;
             pair_info[i].valid_pair = TRUE;
-            hsp_chain_list_insert(first_list, &raw mut pair, 0, -1, FALSE);
-            ch = (*ch).next;
+            hsp_chain_list_insert(chains, first_list, &mut Some(pair), 0, -1, FALSE);
+            next_chain = chains[ch].next;
         }
 
         /* trim the alignments that overextend beyond the pair */
         i = 0;
         while i < num_pairs {
             if pair_info[i].valid_pair == 0
-                || (*pair_info[i].first).pair.is_null()
-                || (*pair_info[i].second).pair.is_null()
+                || chains[pair_info[i].first].pair.is_none()
+                || chains[pair_info[i].second].pair.is_none()
             {
                 i += 1;
                 continue;
@@ -3921,9 +3812,9 @@ pub unsafe fn s_find_best_pairs(
             /* trim the first chain if its end goes beyond the start of
             second on the subject */
             if pair_info[i].trim_first > 0 {
-                if (*pair_info[i].first).first().query.frame > 0 {
+                if chains[pair_info[i].first].first().query.frame > 0 {
                     s_trim_chain_end_to_subj_pos(
-                        (pair_info[i].first).as_mut(),
+                        Some(&mut chains[pair_info[i].first]),
                         pair_info[i].trim_first,
                         scoring_options.penalty,
                         scoring_options.gap_open,
@@ -3937,7 +3828,7 @@ pub unsafe fn s_find_best_pairs(
                     strand, so the end of the chain is really the beginnig
                     by query coordinates */
                     s_trim_chain_start_to_subj_pos(
-                        (pair_info[i].first).as_mut(),
+                        Some(&mut chains[pair_info[i].first]),
                         pair_info[i].trim_first,
                         scoring_options.penalty,
                         scoring_options.gap_open,
@@ -3951,9 +3842,9 @@ pub unsafe fn s_find_best_pairs(
             /* trim the second chain if its end goes beyond the start of the
             first on the subject */
             if pair_info[i].trim_second > 0 {
-                if (*pair_info[i].second).first().query.frame > 0 {
+                if chains[pair_info[i].second].first().query.frame > 0 {
                     s_trim_chain_end_to_subj_pos(
-                        (pair_info[i].second).as_mut(),
+                        Some(&mut chains[pair_info[i].second]),
                         pair_info[i].trim_second,
                         scoring_options.penalty,
                         scoring_options.gap_open,
@@ -3963,7 +3854,7 @@ pub unsafe fn s_find_best_pairs(
                     );
                 } else {
                     s_trim_chain_start_to_subj_pos(
-                        (pair_info[i].second).as_mut(),
+                        Some(&mut chains[pair_info[i].second]),
                         pair_info[i].trim_second,
                         scoring_options.penalty,
                         scoring_options.gap_open,
@@ -3983,45 +3874,31 @@ pub unsafe fn s_find_best_pairs(
 /// Find HSP chains that do not cover full extend of queries for a given
 /// subject
 pub unsafe fn find_partialy_covered_queries(
-    data: &mut BlastHSPMapperData,
+    data: &BlastHSPMapperData,
     oid: i32,
     word_size: i32,
-) -> *mut HSPChain {
-    let spl_data: *mut BlastHSPMapperData = data;
-    let query_info: *mut BlastQueryInfo = (*spl_data).query_info;
-    let saved: &[*mut HSPChain] = (&(*spl_data).saved_chains).as_deref().unwrap();
-    let mut retval: *mut HSPChain = null_mut();
-    let mut last: *mut HSPChain = core::ptr::null_mut();
+) -> Vec<HSPChain> {
+    let query_info: &BlastQueryInfo = &*data.query_info;
+    let saved = data.saved_chains.as_ref().unwrap();
+    let mut retval = vec![];
     let mut i: i32;
 
     i = 0;
-    while i < (*query_info).num_queries {
-        let mut chain: *mut HSPChain = saved[i as usize];
-        while !chain.is_null() {
-            if (*chain).oid != oid {
-                chain = (*chain).next;
+    while i < query_info.num_queries {
+        for (_, chain) in saved.chains.list(saved.chain_array[i as usize]) {
+            if chain.oid != oid {
                 continue;
             }
 
-            if (*chain).score < 30 {
-                chain = (*chain).next;
+            if chain.score < 30 {
                 continue;
             }
 
-            if (*chain).first().query.offset > word_size
-                || (*query_info).contexts()[(*chain).last().context as usize].query_length
-                    - (*chain).last().query.end
-                    > word_size
+            if chain.first().query.offset > word_size
+                || query_info.contexts()[chain.last().context as usize].query_length - chain.last().query.end > word_size
             {
-                if retval.is_null() {
-                    retval = clone_chain(chain.as_ref());
-                    last = retval;
-                } else {
-                    (*last).next = clone_chain(chain.as_ref());
-                    last = (*last).next;
-                }
+                retval.push(clone_chain(chain));
             }
-            chain = (*chain).next;
         }
         i += 1;
     }
@@ -4035,7 +3912,7 @@ pub unsafe fn find_partialy_covered_queries(
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
 pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
     data: &mut BlastHSPMapperData,
-    hsp_list: *mut BlastHSPList,
+    hsp_list: Option<Box<BlastHSPList>>,
 ) -> i32 {
     let spl_data = data;
     let params: &BlastHSPMapperParams = spl_data.params.as_deref().unwrap();
@@ -4050,35 +3927,32 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
     let k_default_max_hsps: usize = 1000;
     let mut i: usize;
 
-    let mut chain_array: [*mut HSPChain; 2] = [null_mut(); 2];
-    let mut first: *mut HSPChain = null_mut();
-    let mut second: *mut HSPChain = null_mut();
+    let mut chain_array: [Option<ChainId>; 2] = [None; 2];
     /* the score bonus needs to include exon pars that were to short to be
     aligned (at either end of the chain) */
     let k_pair_bonus: i32 = if is_spliced != 0 { 21 } else { 5 };
 
-    if hsp_list.is_null() {
+    let Some(mut hsp_list) = hsp_list else {
         return 0;
-    }
+    };
 
-    let saved_chains: *mut *mut HSPChain = spl_data.saved_chains.as_mut().unwrap().as_mut_ptr();
+    let BlastMappingResults { chain_array: saved_chains, chains } = spl_data.saved_chains.as_mut().unwrap();
     let mut nodes: Vec<HSPNode> = Vec::with_capacity(k_default_max_hsps);
     let mut pair_workspace: Vec<Pairinfo> = Vec::with_capacity(40);
     let mut path = HSPPath { start: Vec::with_capacity(MAX_NUM_HSP_PATHS as usize), score: 0 };
 
-    let oid: i32 = (*hsp_list).oid;
-    let hsp_array: *mut *mut BlastHSP = (*hsp_list).hsps_ptr();
-    let hspcnt: usize = (*hsp_list).hspcnt as usize;
+    let oid: i32 = hsp_list.oid;
+    let hsps: &mut [Option<Box<BlastHSP>>] = hsp_list.hsps_mut();
+    let hspcnt: usize = hsps.len();
 
     /* sort HSPs by query context and subject position for spliced aligments */
     if is_spliced != 0 {
-        qsort_array::<*mut BlastHSP>(hsp_array, hspcnt, |a, b| s_compare_hs_ps_by_context_subject_offset((*a).as_ref(), (*b).as_ref()));
+        qsort_slice(hsps, |a, b| s_compare_hs_ps_by_context_subject_offset(a.as_deref(), b.as_deref()));
     } else {
         /* for non spliced alignments, sort HSPs by query context and score */
-        qsort_array::<*mut BlastHSP>(hsp_array, hspcnt, |a, b| s_compare_hs_ps_by_context_score((*a).as_ref(), (*b).as_ref()));
+        qsort_slice(hsps, |a, b| s_compare_hs_ps_by_context_score(a.as_deref(), b.as_deref()));
     }
 
-    let hsps: &mut [Option<Box<BlastHSP>>] = (*hsp_list).hsps_mut();
     i = 0;
     while i < hspcnt {
         let mut context: i32 = hsps[i].as_ref().unwrap().context;
@@ -4090,7 +3964,7 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
         let context_next_fragment: i32 =
             if has_pair != 0 { (query_idx + 2) * NUM_STRANDS } else { (query_idx + 1) * NUM_STRANDS };
 
-        let mut new_chains: *mut HSPChain = null_mut();
+        let mut new_chains: Option<ChainId> = None;
 
         /* iterate over contexts that belong to a read pair */
         while i < hspcnt && hsps[i].as_ref().unwrap().context < context_next_fragment {
@@ -4133,6 +4007,7 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
             /* find the best scoring chain of HSPs that align to exons
             parts of the query and the subject */
             new_chains = s_find_best_path(
+                chains,
                 &mut nodes,
                 hsps,
                 &mut path,
@@ -4145,10 +4020,11 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
                 &*scoring_opts,
             );
 
-            debug_assert!(!new_chains.is_null());
+            debug_assert!(new_chains.is_some());
             hsp_chain_list_insert(
-                &raw mut chain_array[((context - first_context) / NUM_STRANDS) as usize],
-                &raw mut new_chains,
+                chains,
+                &mut chain_array[((context - first_context) / NUM_STRANDS) as usize],
+                &mut new_chains,
                 cutoff_score,
                 cutoff_edit_dist,
                 FALSE,
@@ -4161,24 +4037,25 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
             }
         }
 
-        if is_spliced != 0 && !chain_array[0].is_null() {
-            s_find_splice_junctions((chain_array[0]).as_mut(), query_blk.as_ref(), query_info.as_ref(), scoring_opts.as_ref());
+        if is_spliced != 0 && chain_array[0].is_some() {
+            s_find_splice_junctions(chains, chain_array[0], query_blk.as_ref(), query_info.as_ref(), scoring_opts.as_ref());
         }
 
-        if is_spliced != 0 && !chain_array[1].is_null() {
-            s_find_splice_junctions((chain_array[1]).as_mut(), query_blk.as_ref(), query_info.as_ref(), scoring_opts.as_ref());
+        if is_spliced != 0 && chain_array[1].is_some() {
+            s_find_splice_junctions(chains, chain_array[1], query_blk.as_ref(), query_info.as_ref(), scoring_opts.as_ref());
         }
 
-        first = chain_array[0];
-        second = chain_array[1];
+        /* this makes the temporary lists empty */
+        let [mut first, mut second] = core::mem::take(&mut chain_array);
 
         /* If the chains provide sufficient score check for pairs.
         The score bonus is added to prefer a pair with a slightly smaller
         score to single chains with a better one. */
-        if !first.is_null() && !second.is_null() {
+        if first.is_some() && second.is_some() {
             s_find_best_pairs(
-                &raw mut first,
-                &raw mut second,
+                chains,
+                &mut first,
+                &mut second,
                 0,
                 &mut pair_workspace,
                 is_spliced,
@@ -4187,40 +4064,38 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
                 &*query_info,
             );
 
-            debug_assert!(s_test_chains(first) != 0);
-            debug_assert!(s_test_chains(second) != 0);
+            debug_assert!(s_test_chains(chains, first) != 0);
+            debug_assert!(s_test_chains(chains, second) != 0);
         }
 
         /* save all chains and remove ones with scores lower than
         best score - kPairBonus */
-        if !first.is_null() {
+        if first.is_some() {
             hsp_chain_list_insert(
-                saved_chains.offset(query_idx as isize),
-                &raw mut first,
+                chains,
+                &mut saved_chains[query_idx as usize],
+                &mut first,
                 cutoff_score,
                 cutoff_edit_dist,
                 TRUE,
             );
-            hsp_chain_list_trim((*saved_chains.offset(query_idx as isize)).as_mut(), k_pair_bonus);
+            hsp_chain_list_trim(chains, saved_chains[query_idx as usize], k_pair_bonus);
         }
-        if !second.is_null() {
+        if second.is_some() {
             hsp_chain_list_insert(
-                saved_chains.offset((query_idx + 1) as isize),
-                &raw mut second,
+                chains,
+                &mut saved_chains[query_idx as usize + 1],
+                &mut second,
                 cutoff_score,
                 cutoff_edit_dist,
                 TRUE,
             );
-            hsp_chain_list_trim((*saved_chains.offset((query_idx + 1) as isize)).as_mut(), k_pair_bonus);
+            hsp_chain_list_trim(chains, saved_chains[query_idx as usize + 1], k_pair_bonus);
         }
-
-        /* make temporary lists empty */
-        chain_array[1] = null_mut();
-        chain_array[0] = chain_array[1];
     }
 
     /* delete HSPs that were not saved in results */
-    blast_hsp_list_free(hsp_list);
+    drop(hsp_list);
 
     0
 }

@@ -84,12 +84,12 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_8_4(
     let mut s: *mut u8;
     let abs_start: *mut u8;
     let s_end: *mut u8;
-    let lookup: *mut BlastNaLookupTable;
+    let lookup: &BlastNaLookupTable;
     let mut num_hits: i32;
     let mut total_hits: i32 = 0;
 
-    debug_assert!(lookup_wrap.lut_type == eNaLookupTable);
-    lookup = lookup_wrap.lut.cast();
+    debug_assert!(lookup_wrap.lut_type() == eNaLookupTable);
+    lookup = lookup_wrap.table();
 
     debug_assert!((*lookup).lut_word_length == 8);
 
@@ -140,7 +140,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
     max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastNaLookupTable;
+    let lookup: &BlastNaLookupTable;
     let mut s: *mut u8;
     let abs_start: *mut u8;
     let mut num_hits: i32;
@@ -150,8 +150,8 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
     let mask: i32;
     let lut_word_length: i32;
 
-    debug_assert!(lookup_wrap.lut_type == eNaLookupTable);
-    lookup = lookup_wrap.lut.cast();
+    debug_assert!(lookup_wrap.lut_type() == eNaLookupTable);
+    lookup = lookup_wrap.table();
 
     abs_start = subject.sequence;
     mask = (*lookup).mask;
@@ -281,10 +281,10 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a standard blastn lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C-unwind" fn s_na_choose_scan_subject(lookup_wrap: &LookupTableWrap) {
-    let lookup: *mut BlastNaLookupTable = lookup_wrap.lut.cast();
+pub extern "C-unwind" fn s_na_choose_scan_subject(lookup_wrap: &mut LookupTableWrap) {
+    debug_assert!(lookup_wrap.lut_type() == eNaLookupTable);
+    let lookup = lookup_wrap.table_mut::<BlastNaLookupTable>();
 
-    debug_assert!(lookup_wrap.lut_type == eNaLookupTable);
 
     if (*lookup).lut_word_length == 8 && (*lookup).scan_step == 4 {
         (*lookup).scansub_callback = Some(s_blast_na_scan_subject_8_4);
@@ -352,7 +352,7 @@ macro_rules! SMALL_NA_ACCESS_HITS {
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
 pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_4(lookup_wrap: &LookupTableWrap, subject: &BLAST_SequenceBlk, offset_pairs: *mut BlastOffsetPair, mut max_hits: i32, scan_range: *mut i32) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     const kLutWordLength: i32 = 8;
     const kLutWordMask: i32 = (1 << (2 * kLutWordLength)) - 1;
     let num_words: i32 = (*scan_range.add(1) - *scan_range.add(0)) / 4 + 1;
@@ -363,7 +363,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_4(lookup_wrap: &
     let mut init_index: i32;
     let mut index: i32;
 
-    debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+    debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
     debug_assert!((*lookup).lut_word_length == 8);
     debug_assert!((*lookup).scan_step == 4);
     max_hits -= (*lookup).longest_chain;
@@ -433,7 +433,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_any(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let abs_start: *mut u8 = subject.sequence;
     let mut s: *mut u8;
     let mut s_off: i32;
@@ -445,7 +445,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_any(
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
 
-    debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+    debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
     debug_assert!(scan_step > 0);
     max_hits -= (*lookup).longest_chain;
 
@@ -542,7 +542,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_4_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 4;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
@@ -555,7 +555,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_4_1(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 4);
         debug_assert!((*lookup).scan_step == 1);
 
@@ -638,7 +638,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_5_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 5;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
@@ -651,7 +651,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_5_1(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 5);
         debug_assert!((*lookup).scan_step == 1);
 
@@ -732,7 +732,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 6;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
@@ -745,7 +745,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_1(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 6);
         debug_assert!((*lookup).scan_step == 1);
 
@@ -827,7 +827,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_2(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 6;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
@@ -840,7 +840,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_2(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 6);
         debug_assert!((*lookup).scan_step == 2);
 
@@ -890,7 +890,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 7;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
@@ -903,7 +903,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_1(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 7);
         debug_assert!((*lookup).scan_step == 1);
 
@@ -985,7 +985,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_2(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 7;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
@@ -998,7 +998,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_2(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 7);
         debug_assert!((*lookup).scan_step == 2);
 
@@ -1049,7 +1049,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_3(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 7;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
@@ -1062,7 +1062,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_3(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 7);
         debug_assert!((*lookup).scan_step == 3);
 
@@ -1148,7 +1148,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_1_mod4(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 8;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let scan_step: i32 = (*lookup).scan_step;
@@ -1162,7 +1162,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_1_mod4(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 8);
         debug_assert!((*lookup).scan_step % COMPRESSION_RATIO == 1);
 
@@ -1247,7 +1247,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_2_mod4(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 8;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let scan_step: i32 = (*lookup).scan_step;
@@ -1261,7 +1261,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_2_mod4(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 8);
         debug_assert!((*lookup).scan_step % COMPRESSION_RATIO == 2);
 
@@ -1313,7 +1313,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_3_mod4(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 8;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let scan_step: i32 = (*lookup).scan_step;
@@ -1327,7 +1327,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_3_mod4(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*lookup).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
         debug_assert!((*lookup).lut_word_length == 8);
         debug_assert!((*lookup).scan_step % COMPRESSION_RATIO == 3);
 
@@ -1399,7 +1399,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_3_mod4(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a small-query blastn lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C-unwind" fn s_small_na_choose_scan_subject(lookup_wrap: &LookupTableWrap) {
+pub extern "C-unwind" fn s_small_na_choose_scan_subject(lookup_wrap: &mut LookupTableWrap) {
     /* the specialized scanning routines below account for
     anything the nucleotide lookup table construction
     currently chooses. If a specialized routine is not
@@ -1410,10 +1410,10 @@ pub unsafe extern "C-unwind" fn s_small_na_choose_scan_subject(lookup_wrap: &Loo
     possible, except when the stride is exactly 4; in
     that case there is a specialized routine for word
     size 8 (the most common) */
-    let lookup: *mut BlastSmallNaLookupTable = lookup_wrap.lut.cast();
+    debug_assert!(lookup_wrap.lut_type() == eSmallNaLookupTable);
+    let lookup = lookup_wrap.table_mut::<BlastSmallNaLookupTable>();
     let scan_step: i32 = (*lookup).scan_step;
 
-    debug_assert!(lookup_wrap.lut_type == eSmallNaLookupTable);
 
     match (*lookup).lut_word_length {
         4 => {
@@ -1591,7 +1591,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_any(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let mut s: *mut u8;
     let abs_start: *mut u8 = subject.sequence;
     let mut s_off: i32;
@@ -1601,7 +1601,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_any(
     let lut_word_length: i32 = (*mb_lt).lut_word_length;
     let mut scan_step: i32 = (*mb_lt).scan_step;
 
-    debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+    debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
     debug_assert!(
         lut_word_length == 9
             || lut_word_length == 10
@@ -1747,7 +1747,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 9;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -1758,7 +1758,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_1(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 9);
         debug_assert!((*mb_lt).scan_step == 1);
 
@@ -1839,7 +1839,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_2(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 9;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -1850,7 +1850,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_2(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 9);
         debug_assert!((*mb_lt).scan_step == 2);
 
@@ -1900,7 +1900,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 10;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -1911,7 +1911,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_1(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 10);
         debug_assert!((*mb_lt).scan_step == 1);
 
@@ -1993,7 +1993,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_2(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 10;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -2004,7 +2004,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_2(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 10);
         debug_assert!((*mb_lt).scan_step == 2);
 
@@ -2054,7 +2054,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_3(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 10;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -2065,7 +2065,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_3(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 10);
         debug_assert!((*mb_lt).scan_step == 3);
 
@@ -2150,7 +2150,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_1_mod4(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 11;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -2162,7 +2162,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_1_mod4(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 11);
         debug_assert!(scan_step % COMPRESSION_RATIO == 1);
 
@@ -2250,7 +2250,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_2_mod4(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 11;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -2264,7 +2264,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_2_mod4(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 11);
         debug_assert!(scan_step % COMPRESSION_RATIO == 2);
 
@@ -2324,7 +2324,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_3_mod4(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let k_lut_word_length: i32 = 11;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
@@ -2336,7 +2336,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_3_mod4(
     let mut entry: i32 = 0;
     'enter: {
         max_hits -= (*mb_lt).longest_chain;
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 11);
         debug_assert!(scan_step % COMPRESSION_RATIO == 3);
 
@@ -2428,7 +2428,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
@@ -2438,7 +2438,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_1(
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         max_hits -= (*mb_lt).longest_chain;
 
         /* fill the accumulator */
@@ -2531,7 +2531,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_two_templates_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
@@ -2543,7 +2543,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_two_templates_1(
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         max_hits -= (*mb_lt).longest_chain;
 
         /* fill the accumulator */
@@ -2639,7 +2639,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_18_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
@@ -2649,7 +2649,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_18_1(
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 11);
         debug_assert!((*mb_lt).template_length == 18);
         debug_assert!((*mb_lt).template_type == eDiscTemplate_11_18_Coding);
@@ -2767,7 +2767,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_21_1(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
     let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
@@ -2777,7 +2777,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_21_1(
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
-        debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
+        debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
         debug_assert!((*mb_lt).lut_word_length == 11);
         debug_assert!((*mb_lt).template_length == 21);
         debug_assert!((*mb_lt).template_type == eDiscTemplate_11_21_Coding);
@@ -2883,7 +2883,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_21_1(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a megablast lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C-unwind" fn s_mb_choose_scan_subject(lookup_wrap: &LookupTableWrap) {
+pub extern "C-unwind" fn s_mb_choose_scan_subject(lookup_wrap: &mut LookupTableWrap) {
     /* the specialized scanning routines below account for
     anything the nucleotide lookup table construction
     currently chooses. If a specialized routine is not
@@ -2892,9 +2892,9 @@ pub unsafe extern "C-unwind" fn s_mb_choose_scan_subject(lookup_wrap: &LookupTab
     Note that when the stride is a multiple of 4, the
     general-purpose routine is about as efficient as
     possible */
-    let mb_lt: *mut BlastMBLookupTable = lookup_wrap.lut.cast();
+    debug_assert!(lookup_wrap.lut_type() == eMBLookupTable);
+    let mb_lt = lookup_wrap.table_mut::<BlastMBLookupTable>();
 
-    debug_assert!(lookup_wrap.lut_type == eMBLookupTable);
 
     if (*mb_lt).discontiguous != 0 {
         if (*mb_lt).two_templates != 0 {
@@ -3101,7 +3101,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_scan_subject_any(
     mut max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let lookup: *mut BlastNaHashLookupTable = lookup_wrap.lut.cast();
+    let lookup = lookup_wrap.table::<BlastNaHashLookupTable>();
     let mut s: *mut u8;
     let abs_start: *mut u8 = subject.sequence;
     let mask: i64 = ((1u64 << 32) - 1) as i64;
@@ -3110,7 +3110,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_scan_subject_any(
     let scan_step: i32 = (*lookup).scan_step;
     let diags: SNaHashLookupScanDiags = core::mem::zeroed();
 
-    debug_assert!(lookup_wrap.lut_type == eNaHashLookupTable);
+    debug_assert!(lookup_wrap.lut_type() == eNaHashLookupTable);
     debug_assert!(lut_word_length == 16);
 
     /* Since the test for number of hits here is done after adding them,
@@ -3199,10 +3199,10 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_scan_subject_any(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a standard blastn lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C-unwind" fn s_na_hash_choose_scan_subject(lookup_wrap: &LookupTableWrap) {
-    let lookup: *mut BlastNaHashLookupTable = lookup_wrap.lut.cast();
+pub extern "C-unwind" fn s_na_hash_choose_scan_subject(lookup_wrap: &mut LookupTableWrap) {
+    debug_assert!(lookup_wrap.lut_type() == eNaHashLookupTable);
+    let lookup = lookup_wrap.table_mut::<BlastNaHashLookupTable>();
 
-    debug_assert!(lookup_wrap.lut_type == eNaHashLookupTable);
 
     (*lookup).scansub_callback = Some(s_blast_na_hash_scan_subject_any);
 }
@@ -3210,12 +3210,12 @@ pub unsafe extern "C-unwind" fn s_na_hash_choose_scan_subject(lookup_wrap: &Look
 /// Choose the most appropriate function to scan through
 /// nucleotide subject sequences
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C-unwind" fn blast_choose_nucleotide_scan_subject(lookup_wrap: &LookupTableWrap) {
-    if lookup_wrap.lut_type == eNaLookupTable {
+pub extern "C-unwind" fn blast_choose_nucleotide_scan_subject(lookup_wrap: &mut LookupTableWrap) {
+    if lookup_wrap.lut_type() == eNaLookupTable {
         s_na_choose_scan_subject(lookup_wrap);
-    } else if lookup_wrap.lut_type == eSmallNaLookupTable {
+    } else if lookup_wrap.lut_type() == eSmallNaLookupTable {
         s_small_na_choose_scan_subject(lookup_wrap);
-    } else if lookup_wrap.lut_type == eNaHashLookupTable {
+    } else if lookup_wrap.lut_type() == eNaHashLookupTable {
         s_na_hash_choose_scan_subject(lookup_wrap);
     } else {
         s_mb_choose_scan_subject(lookup_wrap);
@@ -3225,15 +3225,15 @@ pub unsafe extern "C-unwind" fn blast_choose_nucleotide_scan_subject(lookup_wrap
 pub extern "C-unwind" fn blast_choose_nucleotide_scan_subject_any(
     lookup_wrap: &LookupTableWrap,
 ) -> TNaScanSubjectFunction {
-    if lookup_wrap.lut_type == eNaLookupTable {
+    if lookup_wrap.lut_type() == eNaLookupTable {
         return Some(s_blast_na_scan_subject_any);
     }
 
-    if lookup_wrap.lut_type == eSmallNaLookupTable {
+    if lookup_wrap.lut_type() == eSmallNaLookupTable {
         return Some(s_blast_small_na_scan_subject_any);
     }
 
-    if lookup_wrap.lut_type == eNaHashLookupTable {
+    if lookup_wrap.lut_type() == eNaHashLookupTable {
         return Some(s_blast_na_hash_scan_subject_any);
     }
 

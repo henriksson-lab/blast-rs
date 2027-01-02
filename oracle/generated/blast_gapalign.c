@@ -5,19 +5,6 @@
 
 void oracle_report_blast_gapalign(oracle_sink sink, void* ctx)
 {
-    R("SIntervalNode", sizeof((*(SIntervalNode*)0)), 0, _Alignof(__typeof__((*(SIntervalNode*)0))));
-    F("SIntervalNode", "leftend", (*(SIntervalNode*)0), leftend);
-    F("SIntervalNode", "rightend", (*(SIntervalNode*)0), rightend);
-    F("SIntervalNode", "leftptr", (*(SIntervalNode*)0), leftptr);
-    F("SIntervalNode", "midptr", (*(SIntervalNode*)0), midptr);
-    F("SIntervalNode", "rightptr", (*(SIntervalNode*)0), rightptr);
-    F("SIntervalNode", "hsp", (*(SIntervalNode*)0), hsp);
-    R("BlastIntervalTree", sizeof((*(BlastIntervalTree*)0)), 0, _Alignof(__typeof__((*(BlastIntervalTree*)0))));
-    F("BlastIntervalTree", "nodes", (*(BlastIntervalTree*)0), nodes);
-    F("BlastIntervalTree", "num_alloc", (*(BlastIntervalTree*)0), num_alloc);
-    F("BlastIntervalTree", "num_used", (*(BlastIntervalTree*)0), num_used);
-    F("BlastIntervalTree", "s_min", (*(BlastIntervalTree*)0), s_min);
-    F("BlastIntervalTree", "s_max", (*(BlastIntervalTree*)0), s_max);
     K("MAX_DBSEQ_LEN@blast_gapalign", MAX_DBSEQ_LEN);
     K("MININT@blast_gapalign", MININT);
     K("CHUNKSIZE@blast_gapalign", CHUNKSIZE);

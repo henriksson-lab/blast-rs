@@ -6,7 +6,7 @@ use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::BlastInitHitList;
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, BlastGapDP};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_adjust_subject_offset, blast_hsp_free, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_num_max, blast_hsp_test_identity_and_length};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_adjust_subject_offset, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_num_max, blast_hsp_test_identity_and_length};
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions};
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast, eBlastTypeBlastn, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypeRpsTblastn};
@@ -309,7 +309,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     let mut curr_score: i32 = -best_score;
     let is_pssm: Boolean = gap_align.position_based;
     let prelim_tback = &mut gap_align.fwd_prelim_tback;
-    let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
+    let mut new_hsp: Option<Box<BlastHSP>> = None;
 
     i = a_end;
     j = b_end;
@@ -422,13 +422,14 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
         template_hsp.subject.frame,
         best_score,
         Some(&mut final_tback),
-        &raw mut new_hsp,
+        &mut new_hsp,
     );
+    let mut new_hsp = new_hsp.unwrap();
 
-    if blast_hsp_test_identity_and_length(program_number, &mut *new_hsp, a, b, score_options, hit_options) != 0 {
-        blast_hsp_free(new_hsp.as_mut());
+    if blast_hsp_test_identity_and_length(program_number, &mut new_hsp, a, b, score_options, hit_options) != 0 {
+        drop(new_hsp);
     } else {
-        blast_hsp_adjust_subject_offset(&mut *new_hsp, start_shift);
+        blast_hsp_adjust_subject_offset(&mut new_hsp, start_shift);
         blast_hsp_list_save_hsp(hsp_list, new_hsp);
     }
 }
@@ -733,12 +734,11 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     hit_params: Option<&BlastHitSavingParameters>,
     _word_params: &BlastInitialWordParameters,
     init_hitlist: Option<&mut BlastInitHitList>,
-    hsp_list_ptr: *mut *mut BlastHSPList,
+    hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
     _gapped_stats: *mut BlastGappedStats,
     _fence_hit: *mut Boolean,
 ) -> i16 {
     let is_prot: Boolean;
-    let mut hsp_list: *mut BlastHSPList = null_mut();
     let mut cutoff_score: i32 = 0;
     let mut context: i32;
     /* Pointer to concatenated PSSMs in
@@ -750,9 +750,6 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     else {
         return 1;
     };
-    if hsp_list_ptr.is_null() {
-        return 1;
-    }
     let hit_options: *const BlastHitSavingOptions = hit_params.options;
     let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, &*hit_options);
 
@@ -770,12 +767,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
         cutoff_score = (&hit_params.cutoffs)[rps_context as usize].cutoff_score;
     }
 
-    if (*hsp_list_ptr).is_null() {
-        hsp_list = blast_hsp_list_new(k_hsp_num_max);
-        *hsp_list_ptr = hsp_list;
-    } else {
-        hsp_list = *hsp_list_ptr;
-    }
+    let hsp_list = hsp_list_ptr.get_or_insert_with(|| blast_hsp_list_new(k_hsp_num_max));
 
     /* ignore any initial ungapped alignments; just search
     all contexts against the subject sequence, one context
@@ -784,7 +776,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     while context <= query_info.last_context() {
         let curr_ctx: &BlastContextInfo = &query_info.contexts()[context as usize];
         let score: i32;
-        let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
+        let mut new_hsp: Option<Box<BlastHSP>> = None;
 
         if curr_ctx.is_valid == 0 {
             context += 1;
@@ -835,9 +827,9 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
                 subject.frame,
                 score,
                 None,
-                &raw mut new_hsp,
+                &mut new_hsp,
             );
-            blast_hsp_list_save_hsp(&mut *hsp_list, new_hsp);
+            blast_hsp_list_save_hsp(hsp_list, new_hsp.unwrap());
         }
         context += 1;
     }
@@ -846,6 +838,5 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
         lend_pssm_data(gap_align.sbp, rpsblast_pssms);
     }
 
-    *hsp_list_ptr = hsp_list;
     0
 }

@@ -33,7 +33,7 @@ Blast_SmithWatermanScoreOnly | -subject_length | the slice has the length
 Blast_SmithWatermanScoreOnly | -query_length | the slice has the length
 Blast_ForbiddenRangesRelease | gone | Blast_ForbiddenRanges owns its memory
 Blast_ForbiddenRangesInitialize | -self | it returns the ranges
-BlastCompo_AlignmentsFree | -free_context | the alignments own their context
+BlastCompo_AlignmentsFree | gone | the alignments own their context and the next one
 s_WithDistinctEnds | -free_align_context | the alignments own their context
 s_WindowsFromTranslatedAligns | -nWindows | the Vec has the length
 s_WindowsFromProteinAligns | -nWindows | the Vec has the length
@@ -322,7 +322,7 @@ BLAST_PackDNA | -length | the slice has the length
 BLAST_PackDNA | -packed_seq | it returns the array
 s_SubjectIndexNewCleanup | -sequence | the caller owns the sequence block
 SubjectSplitStruct | gone | it owns the ranges that it allocates
-Blast_IntervalTreeFree | gone | a Box
+Blast_IntervalTreeFree | gone | BlastIntervalTree owns its memory
 s_LinkHSPStructReset | +hsp | the structure doesn't own its HSP
 s_MergeLinkedHSPSets | -merged_size | the array has the length
 s_LinkedHSPSetArrayCleanUp | gone | arrays that free themselves
@@ -370,3 +370,57 @@ s_CreateHeap | -width | the elements have a type
 BlastSeqSrcNew | gone | BlastSeqSrc::new() gets the implementation instead of a constructor for it
 BlastSeqSrc | gone | has an implementation of a trait in place of function pointers and data
 BlastSeqSrcNewInfo | gone | there is no constructor to call
+Blast_HSPFree | gone | a Box owns it
+Blast_HSPListFree | gone | the list owns its HSPs, and a Box owns the list
+Blast_HitListFree | gone | the hit list owns its lists, and a Box owns the hit list
+Blast_HSPResultsFree | gone | the results own their hit lists, and a Box owns the results
+BlastHSPStreamFree | gone | BlastHSPStream owns its memory
+BlastHSPStreamRegisterMTLock | gone | threads share the stream in a Mutex
+BlastHSPStreamResultsBatchArrayFree | gone | BlastHSPStreamResultsBatchArray owns its memory
+BLAST_SetupPartialFetching | -num_hsplists | the slice has the length
+s_BlastHSPCollectorRun | +results | the writer doesn't keep a pointer to the results
+s_BlastHSPCollectorRun_RPS | +results | the writer doesn't keep a pointer to the results
+s_HitlistReapContained | -hsp_array | it takes the list
+s_HitlistReapContained | -hspcnt | it takes the list
+s_HitlistReapContained | +hsp_list | it takes the list
+s_IntervalNodeInit | -ret_status | adding a node to a Vec can't fail
+s_IntervalRootNodeInit | -retval | adding a node to a Vec can't fail
+eMT_Lock | gone | a Mutex locks what threads share
+eMT_LockRead | gone | a Mutex locks what threads share
+eMT_Unlock | gone | a Mutex locks what threads share
+eMT_TryLock | gone | a Mutex locks what threads share
+eMT_TryLockRead | gone | a Mutex locks what threads share
+BLAST_GapAlignStructFree | gone | a Box
+s_BlastGapAlignStruct_Free | gone | a Box
+BlastScoreBlkFree | gone | a Box
+s_BlastRunFullSearchCleanUp | gone | everything it frees is in a Box
+LookupTableWrap | gone | its table is private, so that it fits its type
+BlastAaLookupTable | gone | its untyped arrays are private, so that they fit the type of their cells
+s_ResultHspToDistinctAlign | -hspcnt | the slice has the length
+HSPChain | gone | chains are kept in HSPChains, and lists and pairs are their numbers
+BlastMappingResults | gone | the chains belong to it; chains are kept in HSPChains, and lists and pairs are their numbers
+Pairinfo | gone | chains are kept in HSPChains, and lists and pairs are their numbers
+Blast_MappingResultsNew | gone | BlastMappingResults is a value
+Blast_MappingResultsFree | gone | BlastMappingResults owns its memory
+s_GetChainScore | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_HSPChainListInsertOne_OLD | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_HSPChainListInsertOne | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+HSPChainListInsert | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+HSPChainListTrim | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_TestChains | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_SetAdapter | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_FindAdapters | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_SetPolyATail | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_FindPolyATails | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_FindRearrangedPairs | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_PruneChains | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_SortChains | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_RemoveOverlaps | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_FilterChains | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_FindSpliceJunctions | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_FindBestPath | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_FindBestPairs | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+HSPChainFree | +chains | chains are kept in HSPChains, and lists and pairs are their numbers
+s_SortChains | -num_queries | the slice has the length
+s_WindowInfoFree | gone | the window owns its alignments
+BlastHSPMapperData | gone | it owns the chains as BlastMappingResults

@@ -5,7 +5,7 @@
 //! ended; the original's threads only report it, and the search goes on.
 use ncbi_toolkit::corelib::ncbithr::CThread;
 use super::blast_dbindex::*;
-use super::blast_aux::{CBlastHSPResults, CBlastQueryInfo, CSBlastProgress};
+use super::blast_aux::{CBlastQueryInfo, CSBlastProgress};
 use super::blast_aux_priv::*;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::{CBlastOptionsMemento, CEffectiveSearchSpacesMemento};
@@ -20,7 +20,7 @@ use super::split_query::CQuerySplitter;
 use super::split_query_aux_priv::*;
 use super::uniform_search::CSearchDatabase;
 use ncbi_toolkit::NCBI_THROW;
-use crate::algo::blast::core::blast_hits::{BlastHSPList, BlastHitList, blast_hsp_results_from_hsp_stream_with_limit_ex, blast_hsp_results_sort_by_evalue, s_blast_hits_parameters_new};
+use crate::algo::blast::core::blast_hits::{BlastHSPList, BlastHSPResults, BlastHitList, blast_hsp_results_from_hsp_stream_with_limit_ex, blast_hsp_results_sort_by_evalue, s_blast_hits_parameters_new};
 use crate::algo::blast::core::blast_def::TInterruptFnPtr;
 use crate::algo::blast::core::blast_engine::blast_run_preliminary_search_with_interrupt;
 use crate::algo::blast::core::blast_hspstream::*;
@@ -58,14 +58,14 @@ fn x_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOp
             deref(internal_data.m_SeqSrc.as_ref())?.get_pointer(),
             &*opts_memento.m_ScoringOpts,
             deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer(),
-            deref(internal_data.m_LookupTable.as_ref())?.get_pointer(),
+            &*deref(internal_data.m_LookupTable.as_ref())?.get_pointer(),
             &*opts_memento.m_InitWordOpts,
             &*opts_memento.m_ExtnOpts,
             &*opts_memento.m_HitSaveOpts,
             &*opts_memento.m_EffLenOpts,
             &*opts_memento.m_PSIBlastOpts,
             &*opts_memento.m_DbOpts,
-            deref(internal_data.m_HspStream.as_ref())?.get_pointer(),
+            deref(internal_data.m_HspStream.as_ref())?,
             deref(internal_data.m_Diagnostics.as_ref())?,
             internal_data.m_FnInterrupt,
             progress,
@@ -204,9 +204,6 @@ impl CBlastPrelimSearch {
         if was_multithreaded != is_multi_threaded {
             let mut internal_data = self.m_InternalData.borrow_mut();
             internal_data.m_Diagnostics = Some(Arc::default());
-            if let (true, Some(hsp_stream)) = (is_multi_threaded, &internal_data.m_HspStream) {
-                hsp_stream.register_mt_lock();
-            }
         }
     }
 
@@ -303,11 +300,10 @@ impl CBlastPrelimSearch {
                     let chunk_data = chunk_data.borrow().clone();
                     self.x_search(&chunk_data, &opts_memento)?;
 
-                    let from = deref(chunk_data.m_HspStream.as_ref())?.get_pointer();
-                    let to = deref(self.m_InternalData.borrow().m_HspStream.clone())?.get_pointer();
-                    debug_assert!(!from.is_null() && !to.is_null());
+                    let from = deref(chunk_data.m_HspStream.as_ref())?;
+                    let to = deref(self.m_InternalData.borrow().m_HspStream.clone())?;
                     // Safety: these are the streams of the chunk and of the whole search
-                    unsafe { blast_hsp_stream_merge(split_query_blk.get_cstruct(), i, from, to) };
+                    blast_hsp_stream_merge(split_query_blk.get_cstruct(), i, &mut s_hsp_stream(from), &mut s_hsp_stream(&to));
 
                     // free this as the query_splitter keeps a reference to the chunk factories, which in turn
                     // keep a reference to the local query data.
@@ -356,7 +352,7 @@ impl CBlastPrelimSearch {
     ///
     /// `max_num_hsps`: maximum number of HSPs per database sequence, 0 for no limit; `rm_hsps` is set if
     /// any were removed because of it, and `rm_hsps_info` to the queries that this happened to.
-    pub fn compute_blast_hsp_results(&self, stream: &TBlastHSPStream, max_num_hsps: u32, rm_hsps: Option<&mut bool>, rm_hsps_info: Option<&mut Vec<bool>>) -> CBlastHSPResults {
+    pub fn compute_blast_hsp_results(&self, stream: &TBlastHSPStream, max_num_hsps: u32, rm_hsps: Option<&mut bool>, rm_hsps_info: Option<&mut Vec<bool>>) -> Box<BlastHSPResults> {
         let opts_memento = self.m_Options.create_snapshot();
         // Safety: the query information and the options are complete; the results are new
         unsafe {
@@ -365,7 +361,7 @@ impl CBlastPrelimSearch {
             let mut removed_hsps: Vec<Boolean> = vec![FALSE; num_queries as usize];
             let mut hit_param = None;
             s_blast_hits_parameters_new(opts_memento.m_HitSaveOpts.as_ref(), opts_memento.m_ExtnOpts.as_ref(), opts_memento.m_ScoringOpts.as_ref(), &mut hit_param);
-            let retval = blast_hsp_results_from_hsp_stream_with_limit_ex(stream.get_pointer(), num_queries as u32, hit_param.expect("there are options"), max_num_hsps, removed_hsps.as_mut_ptr());
+            let mut retval = blast_hsp_results_from_hsp_stream_with_limit_ex(&mut s_hsp_stream(stream), num_queries as u32, hit_param.expect("there are options"), max_num_hsps, Some(&mut removed_hsps));
 
             let mut any_query_hsp_limited = false;
             if let Some(rm_hsps_info) = rm_hsps_info {
@@ -377,8 +373,8 @@ impl CBlastPrelimSearch {
             }
 
             // applies the fence_hit cutoff
-            blast_hsp_results_sort_by_evalue(retval.as_ref());
-            CBlastHSPResults::new(retval)
+            blast_hsp_results_sort_by_evalue(Some(&mut retval));
+            retval
         }
     }
 
@@ -402,11 +398,9 @@ impl CBlastPrelimSearch {
         };
 
         let s_seqInfoSrc = db_adapter.make_seq_info_src()?;
-        let program = hsp_stream.get_program();
+        let program = s_hsp_stream(&hsp_stream).program;
         let mut results = self.compute_blast_hsp_results(&hsp_stream, 0, None, None);
-        let Some(mut results) = results.view_mut() else {
-            return Ok(false);
-        };
+        let mut results = CCoreMut::from(&mut *results);
 
         let local_query_data = self.m_QueryFactory.make_local_query_data(&self.m_Options)?;
         let sbp = deref(self.m_InternalData.borrow().m_ScoreBlk.clone())?;

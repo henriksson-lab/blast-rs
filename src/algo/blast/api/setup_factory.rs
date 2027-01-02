@@ -4,12 +4,10 @@ use super::blast_aux_priv::blast_message2_t_search_messages;
 use super::blast_dbindex::{db_index_init, get_db_index_set_query_info_fn};
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
-use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::*;
 use crate::algo::blast::core::hspfilter_mapper::{blast_hsp_mapper_params_new, s_blast_hsp_mapper_paired_new};
-use crate::algo::blast::core::c_array::free_box;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::{CCoreMut, CCoreRef};
 use super::query_data::ILocalQueryData;
@@ -28,7 +26,7 @@ use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_setup::{blast_main_set_up, blast_set_phi_pattern_info};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check, blast_score_blk_free};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check};
 use crate::algo::blast::core::hspfilter_besthit::*;
 use crate::algo::blast::core::hspfilter_collector::*;
 use crate::algo::blast::core::hspfilter_culling::*;
@@ -45,48 +43,33 @@ use ncbi_toolkit::{NCBI_THROW, STR};
 use core::ptr::{NonNull, null_mut};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// Wraps a pointer to a C structure together with the function that frees it. Only this module makes them, from what the core made.
+/// Owns a structure of the core, which several objects and threads use through its pointer
 pub struct CStructWrapper<T> {
     m_Data: NonNull<T>,
-    m_DeleteFunction: Option<unsafe extern "C-unwind" fn(*mut T) -> *mut T>,
 }
 
 unsafe impl<T> Send for CStructWrapper<T> {}
 unsafe impl<T> Sync for CStructWrapper<T> {}
 
 impl<T> CStructWrapper<T> {
-    /// # Safety
-    /// The core made the structure, nothing else owns it, and `dfun` frees it.
-    unsafe fn new(obj: *mut T, dfun: Option<unsafe extern "C-unwind" fn(*mut T) -> *mut T>) -> Self {
-        CStructWrapper { m_Data: NonNull::new(obj).expect("the core made the structure"), m_DeleteFunction: dfun }
-    }
-
     /// The pointer managed by this object
     pub fn get_pointer(&self) -> *mut T {
         self.m_Data.as_ptr()
     }
 }
 
-/// For structures that free themselves
 impl<T> From<Box<T>> for CStructWrapper<T> {
     fn from(obj: Box<T>) -> Self {
-        unsafe extern "C-unwind" fn free<T>(obj: *mut T) -> *mut T {
-            // Safety: it is from the box below
-            unsafe { free_box(obj) };
-            null_mut()
-        }
-        CStructWrapper { m_Data: NonNull::from(Box::leak(obj)), m_DeleteFunction: Some(free) }
+        CStructWrapper { m_Data: NonNull::from(Box::leak(obj)) }
     }
 }
 
 impl<T> Drop for CStructWrapper<T> {
     fn drop(&mut self) {
-        if let Some(delete) = self.m_DeleteFunction {
-            // Safety: that of `new()`
-            unsafe { delete(self.get_pointer()) };
-        }
+        // Safety: it is from the box in `from()`
+        drop(unsafe { Box::from_raw(self.get_pointer()) });
     }
 }
 
@@ -125,7 +108,8 @@ impl CThreadable {
 pub type TBlastScoreBlk = CStructWrapper<BlastScoreBlk>;
 pub type TLookupTableWrap = CStructWrapper<LookupTableWrap>;
 pub type TBlastDiagnostics = Mutex<BlastDiagnostics>;
-pub type TBlastHSPStream = CStructWrapper<BlastHSPStream>;
+/// The threads of a search write to it
+pub type TBlastHSPStream = Mutex<BlastHSPStream>;
 pub type TBlastHSPWriter = Box<BlastHSPWriter>;
 pub type TBlastHSPPipe = Box<BlastHSPPipe>;
 pub type TBlastSeqSrc = CSeqSrc;
@@ -154,23 +138,9 @@ pub fn s_ungapped_stat(diagnostics: &TBlastDiagnostics) -> BlastUngappedStats {
     diagnostics.lock().unwrap_or_else(PoisonError::into_inner).ungapped_stat
 }
 
-impl TBlastHSPStream {
-    /// `BlastHSPStreamRegisterMTLock()`, for searches with several threads
-    pub fn register_mt_lock(&self) {
-        // Safety: the stream owns the lock
-        unsafe { blast_hsp_stream_register_mt_lock(self.get_pointer(), blast_cmt_lockinit()) };
-    }
-
-    /// `BlastHSPStreamRegisterPipe()`
-    pub fn register_pipe(&self, pipe: Option<TBlastHSPPipe>, stage: EBlastStage) {
-        // Safety: the stream owns the pipe
-        unsafe { blast_hsp_stream_register_pipe(self.get_pointer(), pipe, stage) };
-    }
-
-    pub fn get_program(&self) -> EBlastProgramType {
-        // Safety: this object owns the structure
-        unsafe { (*self.get_pointer()).program }
-    }
+/// The stream, which no other thread uses as long as the result exists
+pub fn s_hsp_stream(hsp_stream: &TBlastHSPStream) -> MutexGuard<'_, BlastHSPStream> {
+    hsp_stream.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Structure to hold results of the preliminary (databases scanning phase) part of the search that are
@@ -294,7 +264,7 @@ impl CSetupFactory {
                 search_messages.add_message_all_queries(eBlastSevWarning, 0, os);
             }
 
-            let mut retval: *mut BlastScoreBlk = null_mut();
+            let mut retval = None;
             let mut segments = None;
             let status = blast_main_set_up(
                 opts_memento.m_ProgramType,
@@ -312,7 +282,6 @@ impl CSetupFactory {
 
             // Everything has an owner now, also after an error
             let segments = CBlastSeqLoc::from_list(segments);
-            let retval = CBlastScoreBlk::new(retval);
 
             // Retrieve warnings and/or errors
             blast_message2_t_search_messages(&blast_msg, deref(query_data.query_info()?)?, search_messages);
@@ -330,7 +299,7 @@ impl CSetupFactory {
             if let Some(lookup_segments) = lookup_segments {
                 *lookup_segments = segments;
             }
-            Ok(CStructWrapper::new(retval.release(), Some(blast_score_blk_free)))
+            Ok(retval.expect("the core made the structure").into())
         }
     }
 
@@ -363,7 +332,7 @@ impl CSetupFactory {
 
             // For PHI BLAST, save information about pattern occurrences in query in the BlastQueryInfo structure
             if blast_program_is_phi_blast(opts_memento.m_ProgramType) != 0 {
-                let phi_lookup_table = retval.lut.cast::<SPHIPatternSearchBlk>();
+                let phi_lookup_table = retval.table_ptr::<SPHIPatternSearchBlk>();
                 let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, &*queries, lookup_segments, query_data.get_query_info()?, Some(&mut blast_msg));
                 if status != 0 {
                     NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "Blast_SetPHIPatternInfo", status)?);
@@ -379,8 +348,8 @@ impl CSetupFactory {
 
     /// Create and initialize the BlastHSPStream structure
     pub fn create_hsp_stream(opts_memento: &CBlastOptionsMemento, number_of_queries: usize, writer: TBlastHSPWriter) -> TBlastHSPStream {
-        // Safety: the stream owns the writer
-        unsafe { CStructWrapper::new(blast_hsp_stream_new(opts_memento.m_ProgramType, &*opts_memento.m_ExtnOpts, TRUE, number_of_queries as i32, Some(writer)), Some(blast_hsp_stream_free)) }
+        // Safety: there are options
+        Mutex::new(blast_hsp_stream_new(opts_memento.m_ProgramType, unsafe { &*opts_memento.m_ExtnOpts }, TRUE, number_of_queries as i32, Some(writer)))
     }
 
     /// Create a writer to be registered for use by stream. The query data have to exist as long as the stream.

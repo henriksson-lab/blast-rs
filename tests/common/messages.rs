@@ -53,6 +53,15 @@ macro_rules! swapped {
             $crate::common::search::Side::Rust => rust($($a,)* $r $(, $b)*),
         }
     }};
+    // two such parameters
+    ($side:expr, $($p:ident)::+, $sym:ident, ($($A:ident $a:expr),*; $t:ty, $r:expr; $ct:ty, $c:expr; $($B:ident $b:expr),*; $t2:ty, $r2:expr; $ct2:ty, $c2:expr; $($C:ident $d:expr),*)) => {{
+        unsafe fn typed<$($A,)* $($B,)* $($C,)* R>(_: unsafe fn($($A,)* $t, $($B,)* $t2 $(, $C)*) -> R, p: *const std::ffi::c_void) -> unsafe extern "C-unwind" fn($($A,)* $ct, $($B,)* $ct2 $(, $C)*) -> R { unsafe { std::mem::transmute(p) } }
+        let rust: unsafe fn($($crate::swapped!(_ $A),)* $t, $($crate::swapped!(_ $B),)* $t2 $(, $crate::swapped!(_ $C))*) -> _ = blast_rs::algo::blast::core::$($p)::+;
+        match $side {
+            $crate::common::search::Side::C => typed(rust, blast_oracle::generated::$sym as *const std::ffi::c_void)($($a,)* $c, $($b,)* $c2 $(, $d)*),
+            $crate::common::search::Side::Rust => rust($($a,)* $r, $($b,)* $r2 $(, $d)*),
+        }
+    }};
     (_ $A:ident) => { _ };
 }
 /// `with_messages!(side, module::function, oracle function, (A first, B second; messages; C fourth))` for a list of messages.

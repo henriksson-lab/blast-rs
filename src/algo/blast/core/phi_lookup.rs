@@ -793,11 +793,11 @@ pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
     _array_size: i32,
 ) -> i32 {
     let mut hit_array = HitArray::new();
-    let k_is_dna: Boolean = (lookup_wrap.lut_type == ePhiNaLookupTable) as Boolean;
+    let k_is_dna: Boolean = (lookup_wrap.lut_type() == ePhiNaLookupTable) as Boolean;
 
-    debug_assert!(lookup_wrap.lut_type == ePhiNaLookupTable || lookup_wrap.lut_type == ePhiLookupTable);
+    debug_assert!(lookup_wrap.lut_type() == ePhiNaLookupTable || lookup_wrap.lut_type() == ePhiLookupTable);
 
-    let pattern_blk = &*lookup_wrap.lut.cast::<SPHIPatternSearchBlk>();
+    let pattern_blk = lookup_wrap.table::<SPHIPatternSearchBlk>();
 
     let length = subject_blk.length;
     let bytes = if k_is_dna != 0 { (length + 3) / 4 } else { length };

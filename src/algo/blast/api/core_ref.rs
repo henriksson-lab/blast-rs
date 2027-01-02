@@ -2,7 +2,7 @@
 //!
 //! A view is made once from a pointer, which is the unsafe step; what the structure points to is then reached without `unsafe`. A view derefs
 //! to its structure for the plain members, but can't replace pointers in it.
-use super::blast_aux::{CBlastHSPResults, CSPHIQueryInfo};
+use super::blast_aux::{CSPHIQueryInfo};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPMappingInfo, BlastHSPResults, BlastHitList, blast_hsp_get_query_coverage, blast_hsp_list_get_bit_scores, blast_hsp_list_sort_by_evalue, phi_blast_hsp_results_split};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows_mut;
 use crate::algo::blast::core::c_array::ptr;
@@ -14,11 +14,16 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast
 use crate::algo::blast::core::gapinfo::EGapAlignOpType;
 use crate::algo::blast::core::jumper::JumperEdit;
 use crate::algo::blast::core::ncbi_std::Boolean;
-use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain};
 use core::ops::Deref;
 
 /// A structure of the core that nothing changes while the view exists
 pub struct CCoreRef<'a, T>(&'a T);
+
+impl<'a, T> From<&'a T> for CCoreRef<'a, T> {
+    fn from(structure: &'a T) -> Self {
+        CCoreRef(structure)
+    }
+}
 
 impl<T> Clone for CCoreRef<'_, T> {
     fn clone(&self) -> Self {
@@ -90,26 +95,24 @@ impl<'a, T> CCoreMut<'a, T> {
     pub fn as_ref(&self) -> CCoreRef<'_, T> {
         CCoreRef(self.0)
     }
+}
 
-    fn x_array<U: 'static>(&mut self, p: *mut *mut U, n: i32) -> impl Iterator<Item = Option<CCoreMut<'_, U>>> {
-        // Safety: that of `new()` includes all that the structure leads to, and the pointers in an array are different
-        (0..if p.is_null() { 0 } else { n.max(0) as usize }).map(move |i| unsafe { CCoreMut::new(*p.add(i)) })
+/// Results own all that they consist of, so there is nothing to promise
+impl<'a> From<&'a mut BlastHSPResults> for CCoreMut<'a, BlastHSPResults> {
+    fn from(results: &'a mut BlastHSPResults) -> Self {
+        CCoreMut(results)
     }
 }
 
 impl CCoreMut<'_, BlastHSPResults> {
     /// The hits of each query
     pub fn hit_lists(&mut self) -> impl Iterator<Item = Option<CCoreMut<'_, BlastHitList>>> {
-        self.x_array(self.hit_lists_ptr(), self.num_queries)
+        self.0.hit_lists_mut().iter_mut().map(|hit_list| hit_list.as_deref_mut().map(CCoreMut))
     }
 
     /// `PHIBlast_HSPResultsSplit()`: results of their own for each occurrence of the pattern. Empty if there are no results
-    pub fn split(&self, pattern_info: CCoreRef<SPHIQueryInfo>) -> Vec<CBlastHSPResults> {
-        // Safety: the function returns an array with its own copies
-        unsafe {
-            let phi_results = phi_blast_hsp_results_split(self.0, Some(pattern_info.0));
-            phi_results.iter().flat_map(|results| results.iter()).map(|&results| CBlastHSPResults::new(results)).collect()
-        }
+    pub fn split(&self, pattern_info: CCoreRef<SPHIQueryInfo>) -> Vec<Option<Box<BlastHSPResults>>> {
+        phi_blast_hsp_results_split(Some(self.0), Some(pattern_info.0)).map_or(vec![], |mut results| results.iter_mut().map(Option::take).collect())
     }
 }
 
@@ -130,13 +133,13 @@ impl CCoreMut<'_, BlastQueryInfo> {
 
 impl CCoreMut<'_, BlastHitList> {
     pub fn hsp_lists(&mut self) -> impl Iterator<Item = Option<CCoreMut<'_, BlastHSPList>>> {
-        self.x_array(self.lists_ptr(), self.hsplist_count)
+        self.0.lists_mut().iter_mut().map(|hsp_list| hsp_list.as_deref_mut().map(CCoreMut))
     }
 }
 
 impl CCoreMut<'_, BlastHSPList> {
     pub fn hsps(&mut self) -> impl Iterator<Item = CCoreMut<'_, BlastHSP>> {
-        self.x_array(self.hsps_ptr(), self.hspcnt).flatten()
+        self.0.hsps_mut().iter_mut().filter_map(|hsp| hsp.as_deref_mut().map(CCoreMut))
     }
 
     /// `Blast_HSPListSortByEvalue()`
@@ -235,7 +238,7 @@ impl<'a> CCoreRef<'a, BlastEffectiveLengthsOptions> {
 
 impl<'a> CCoreRef<'a, BlastHSPList> {
     pub fn hsps(self) -> impl Iterator<Item = CCoreRef<'a, BlastHSP>> {
-        self.x_array(self.hsps_ptr(), self.hspcnt).flatten()
+        self.get_ref().hsps().iter().filter_map(|hsp| hsp.as_deref().map(CCoreRef))
     }
 }
 
@@ -264,28 +267,6 @@ impl<'a> CCoreRef<'a, BlastHSP> {
     pub fn query_coverage(self, query_length: i32) -> f64 {
         // Safety: it only reads the structure
         blast_hsp_get_query_coverage(self.0, query_length)
-    }
-}
-
-impl<'a> CCoreRef<'a, BlastMappingResults> {
-    /// The first of the chains of each query
-    pub fn chains(self) -> impl ExactSizeIterator<Item = Option<CCoreRef<'a, HSPChain>>> + Clone {
-        self.x_array(self.chain_array.as_ref().map_or(core::ptr::null_mut(), |chains| chains.as_ptr().cast_mut()), self.num_queries)
-    }
-}
-
-impl<'a> CCoreRef<'a, HSPChain> {
-    pub fn next(self) -> Option<Self> {
-        self.x_ref(self.next)
-    }
-
-    /// The chain of the mate
-    pub fn pair(self) -> Option<Self> {
-        self.x_ref(self.pair)
-    }
-
-    pub fn hsps(self) -> impl Iterator<Item = CCoreRef<'a, BlastHSP>> {
-        self.0.hits().map(CCoreRef)
     }
 }
 

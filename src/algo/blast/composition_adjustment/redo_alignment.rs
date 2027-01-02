@@ -409,11 +409,6 @@ pub fn blast_compo_alignment_new<C>(
     })
 }
 
-/// Documented in redo_alignment.h.
-pub fn blast_compo_alignments_free<C>(palign: &mut AlignmentList<C>) {
-    *palign = None;
-}
-
 /// Reverse a list of BlastCompo_Alignments.
 pub fn s_alignments_rev<C>(plist: &mut AlignmentList<C>) {
     let mut list = plist.take(); /* the forward list */
@@ -644,7 +639,6 @@ pub fn s_with_distinct_ends<C>(
             {
                 /* The alignment shares an end with newAlign; */
                 /* delete it. */
-                blast_compo_alignments_free(&mut Some(this_align));
             } else {
                 /* The alignment does not share an end with newAlign; */
                 /* add it to the output list. */
@@ -652,10 +646,7 @@ pub fn s_with_distinct_ends<C>(
             }
         } /* end while align != NULL */
         *p_old_alignments = Some(new_align);
-    } else {
-        /* do not include_new_align */
-        blast_compo_alignments_free(&mut Some(new_align));
-    } /* end else do not include newAlign */
+    } /* else do not include newAlign */
 }
 
 /// Release the data associated with this object.
@@ -693,13 +684,6 @@ pub fn s_window_swap_range<C>(self_: &mut s_WindowInfo<C>) {
     core::mem::swap(&mut self_.subject_range, &mut self_.query_range);
 }
 
-/// Free an instance of s_WindowInfo.
-///
-/// @param window   the window to be freed
-pub fn s_window_info_free<C>(mut window: s_WindowInfo<C>) {
-    blast_compo_alignments_free(&mut window.align);
-}
-
 /// Join two instance of s_WindowInfo into a single window
 ///
 /// @param win1      on entry, one of the two windows to be joined; on exit
@@ -722,8 +706,6 @@ pub fn s_window_info_join<C>(win1: &mut s_WindowInfo<C>, mut win2: s_WindowInfo<
         tail = &mut align.next;
     }
     *tail = win2.align.take();
-
-    s_window_info_free(win2);
 }
 
 /// A comparison routine used to sort a list of windows, first by frame
@@ -1307,8 +1289,6 @@ pub fn blast_redo_one_match<K: Blast_RedoAlignCallbacks>(
                         );
                         if new_align.as_ref().is_some_and(|new_align| new_align.score >= params.cutoff_s) {
                             s_with_distinct_ends(&mut new_align, &mut alignments[query_index], num_adjustments == 1);
-                        } else {
-                            blast_compo_alignments_free(&mut new_align);
                         }
                     }
                 } /* end if in_align is not contained...*/
@@ -1326,9 +1306,8 @@ pub fn blast_redo_one_match<K: Blast_RedoAlignCallbacks>(
         }
     } /* end for all windows */
     if status != 0 {
-        alignments[..num_queries as usize].iter_mut().for_each(blast_compo_alignments_free);
+        alignments[..num_queries as usize].fill_with(|| None);
     }
-    windows.into_iter().for_each(s_window_info_free);
 
     status
 }
@@ -1619,9 +1598,8 @@ pub fn blast_redo_one_match_smith_waterman<K: Blast_RedoAlignCallbacks, A>(
         }
     } /* end for all windows */
     if status != 0 {
-        alignments[..num_queries as usize].iter_mut().for_each(blast_compo_alignments_free);
+        alignments[..num_queries as usize].fill_with(|| None);
     }
-    windows.into_iter().for_each(s_window_info_free);
 
     status
 }

@@ -5,9 +5,6 @@
 
 void oracle_report_blast_hits(oracle_sink sink, void* ctx)
 {
-    R("SHspWrap", sizeof((*(SHspWrap*)0)), 0, _Alignof(__typeof__((*(SHspWrap*)0))));
-    F("SHspWrap", "hsplist", (*(SHspWrap*)0), hsplist);
-    F("SHspWrap", "hsp", (*(SHspWrap*)0), hsp);
     R("BlastHSPwOid", sizeof((*(BlastHSPwOid*)0)), 0, _Alignof(__typeof__((*(BlastHSPwOid*)0))));
     F("BlastHSPwOid", "hsp", (*(BlastHSPwOid*)0), hsp);
     F("BlastHSPwOid", "oid", (*(BlastHSPwOid*)0), oid);

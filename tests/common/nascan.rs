@@ -44,9 +44,7 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
         let mut lut = std::ptr::null_mut();
         assert_eq!(new(&mut *query, &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
         // the table is that of the original
-        let mut wrap = std::mem::ManuallyDrop::new(LookupTableWrap::default());
-        wrap.lut_type = eSmallNaLookupTable;
-        wrap.lut = lut.cast();
+        let wrap = std::mem::ManuallyDrop::new(LookupTableWrap::from_raw(eSmallNaLookupTable, lut.cast()));
         let mut subject: BLAST_SequenceBlk = std::mem::zeroed();
         subject.sequence = packed.as_mut_ptr();
         subject.length = bases as i32;

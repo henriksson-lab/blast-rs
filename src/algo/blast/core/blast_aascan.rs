@@ -41,17 +41,18 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
     let mut numhits: i32 = 0;
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
     let pv: *mut u32;
-    let lookup: *mut BlastAaLookupTable;
-    let bbc: *mut AaLookupBackboneCell;
-    let ovfl: *mut i32;
+    let lookup: &BlastAaLookupTable;
+    let bbc: *const AaLookupBackboneCell;
+    let ovfl: *const i32;
     let word_length: i32;
 
-    debug_assert!(lookup_wrap.lut_type == eAaLookupTable);
-    lookup = lookup_wrap.lut.cast();
-    debug_assert!((*lookup).bone_type == eBackbone);
+    debug_assert!(lookup_wrap.lut_type() == eAaLookupTable);
+    lookup = lookup_wrap.table();
+    debug_assert!((*lookup).bone_type() == eBackbone);
     pv = array_ptr(&(*lookup).pv);
-    bbc = (*lookup).thick_backbone.cast();
-    ovfl = (*lookup).overflow.cast();
+    let (thick_backbone, overflow) = (*lookup).bones();
+    bbc = thick_backbone.as_ptr();
+    ovfl = overflow.as_ptr();
     word_length = (*lookup).word_length;
     let charsize = (*lookup).charsize;
     let mask = (*lookup).mask;
@@ -152,17 +153,18 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
     let mut numhits: i32 = 0;
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
     let pv: *mut u32;
-    let lookup: *mut BlastAaLookupTable;
-    let bbc: *mut AaLookupSmallboneCell;
-    let ovfl: *mut u16;
+    let lookup: &BlastAaLookupTable;
+    let bbc: *const AaLookupSmallboneCell;
+    let ovfl: *const u16;
     let word_length: i32;
 
-    debug_assert!(lookup_wrap.lut_type == eAaLookupTable);
-    lookup = lookup_wrap.lut.cast();
-    debug_assert!((*lookup).bone_type == eSmallbone);
+    debug_assert!(lookup_wrap.lut_type() == eAaLookupTable);
+    lookup = lookup_wrap.table();
+    debug_assert!((*lookup).bone_type() == eSmallbone);
     pv = array_ptr(&(*lookup).pv);
-    bbc = (*lookup).thick_backbone.cast();
-    ovfl = (*lookup).overflow.cast();
+    let (thick_backbone, overflow) = (*lookup).bones();
+    bbc = thick_backbone.as_ptr();
+    ovfl = overflow.as_ptr();
     word_length = (*lookup).word_length;
     let charsize = (*lookup).charsize;
     let mask = (*lookup).mask;
@@ -274,7 +276,7 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
     let mut pv: *mut u32;
     let mut pv_array_bts: i32;
-    let lookup: *mut BlastCompressedAaLookupTable;
+    let lookup: &BlastCompressedAaLookupTable;
 
     let word_length: i32;
     let mut recip: i32; /* reciprocal of compressed word size */
@@ -284,8 +286,8 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
     let mut compressed_char: i32; /* translated letter */
     let mut compressed_alphabet_size: i32;
 
-    debug_assert!(lookup_wrap.lut_type == eCompressedAaLookupTable);
-    lookup = lookup_wrap.lut.cast();
+    debug_assert!(lookup_wrap.lut_type() == eCompressedAaLookupTable);
+    lookup = lookup_wrap.table();
     word_length = (*lookup).word_length;
     /// Words that are looked up before their hits are copied
     const BLOCK: usize = 128;
@@ -524,7 +526,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
     offset */
     let mut numhits: i32 = 0;
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
-    let lookup: *mut BlastRPSLookupTable;
+    let lookup: &BlastRPSLookupTable;
     let mut cell: *mut RPSBackboneCell;
     let bucket_array: *mut RPSBucket;
     let pv: *mut u32;
@@ -535,8 +537,8 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
     database are available at any given time */
     let max_hits: i32 = 4000000;
 
-    debug_assert!(lookup_wrap.lut_type == eRPSLookupTable);
-    lookup = lookup_wrap.lut.cast();
+    debug_assert!(lookup_wrap.lut_type() == eRPSLookupTable);
+    lookup = lookup_wrap.table();
     bucket_array = array_ptr(&(*lookup).bucket_array);
 
     /* empty the previous collection of hits */
@@ -627,18 +629,18 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
 /// Choose the most appropriate function to scan through
 /// protein subject sequences
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C-unwind" fn blast_choose_protein_scan_subject(lookup_wrap: &LookupTableWrap) {
-    if lookup_wrap.lut_type == eAaLookupTable {
-        let lut: *mut BlastAaLookupTable = lookup_wrap.lut.cast();
+pub extern "C-unwind" fn blast_choose_protein_scan_subject(lookup_wrap: &mut LookupTableWrap) {
+    if lookup_wrap.lut_type() == eAaLookupTable {
+        let lut = lookup_wrap.table_mut::<BlastAaLookupTable>();
         /* normal backbone */
-        if (*lut).bone_type == eBackbone {
+        if lut.bone_type() == eBackbone {
             (*lut).scansub_callback = Some(s_blast_aa_scan_subject);
         } else {
             /* small bone*/
             (*lut).scansub_callback = Some(s_blast_small_aa_scan_subject);
         }
-    } else if lookup_wrap.lut_type == eCompressedAaLookupTable {
-        let lut: *mut BlastCompressedAaLookupTable = lookup_wrap.lut.cast();
+    } else if lookup_wrap.lut_type() == eCompressedAaLookupTable {
+        let lut = lookup_wrap.table_mut::<BlastCompressedAaLookupTable>();
         (*lut).scansub_callback = Some(s_blast_compressed_aa_scan_subject);
     }
 }
